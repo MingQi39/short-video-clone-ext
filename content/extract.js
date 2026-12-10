@@ -33,13 +33,23 @@ function metaContent(names) {
   return "";
 }
 
+function sleep(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
 /** 与 shared/comments.js 保持同步（content script 非 module） */
-function isUsefulCommentText(raw) {
+function clipCommentText(raw, maxLen = 200) {
   const t = String(raw || "")
     .replace(/\s+/g, " ")
     .trim();
-  if (!t) return false;
-  if (t.length < 2 || t.length > 180) return false;
+  if (!t) return "";
+  if (t.length <= maxLen) return t;
+  return t.slice(0, maxLen);
+}
+
+function isUsefulCommentText(raw) {
+  const t = clipCommentText(raw, 200);
+  if (!t || t.length < 2) return false;
   const exact = new Set([
     "回复",
     "展开",
@@ -54,6 +64,22 @@ function isUsefulCommentText(raw) {
     "已关注",
     "查看更多",
     "暂无评论",
+    "说说你的看法",
+    "留下你的想法",
+    "加载中",
+    "加载中...",
+    "加载中…",
+    "正在加载",
+    "正在加载...",
+    "正在加载…",
+    "评论加载中",
+    "加载评论中",
+    "Loading",
+    "loading",
+    "没有更多了",
+    "暂无更多评论",
+    "点击加载更多",
+    "下拉加载更多",
   ]);
   if (exact.has(t)) return false;
   if (/^https?:\/\//i.test(t)) return false;
@@ -70,6 +96,8 @@ function isUsefulCommentText(raw) {
     /^IP\s*属地[:：]?/,
     /^来自[·•]/,
     /^[\d.]+万?\s*(赞|回复|评论)?$/,
+    /^(正在)?加载(中|评论)?[.…]*$/i,
+    /^loading[.…]*$/i,
   ];
   for (const re of patterns) {
     if (re.test(t)) return false;
@@ -82,39 +110,215 @@ function normalizeHotComments(list, limit = 10) {
   const out = [];
   const seen = new Set();
   for (const item of list || []) {
-    const t = String(item || "")
-      .replace(/\s+/g, " ")
-      .trim();
-    if (!isUsefulCommentText(t) || seen.has(t)) continue;
-    seen.add(t);
-    out.push(t);
+    const lines = String(item || "")
+      .split(/\r?\n/)
+      .map((s) => s.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    // 一块 DOM 文案里可能混有时间/展开回复，取有效行
+    let useful = lines.filter(isUsefulCommentText);
+    let pick = useful.sort((a, b) => b.length - a.length)[0] || "";
+    if (!pick) {
+      const blob = clipCommentText(String(item || ""), 200);
+      if (blob.length >= 4 && isUsefulCommentText(blob)) pick = blob;
+    }
+    if (!pick || seen.has(pick)) continue;
+    seen.add(pick);
+    out.push(pick);
     if (out.length >= limit) break;
   }
   return out;
 }
 
-function collectComments(limit = 8) {
-  // 优先评论正文节点，避免扫到时间/地点/展开回复等附属 span
-  const preferred = [
-    '[data-e2e="comment-item"] [data-e2e="comment-content"]',
-    '[data-e2e="comment-content"]',
-    '[data-e2e="comment-level-1"] [class*="content"]',
-    '[class*="CommentContent"]',
-    '[class*="comment-content"]',
-    '[class*="CommentText"]',
-    '[class*="comment-text"]',
-  ];
-  const fallback = [
-    '[data-e2e="comment-item"] p',
-    "[class*='comment-item'] p",
-    "[class*='CommentItem'] p",
-  ];
+function commentTextFromItem(el) {
+  if (!el) return "";
+  const preferred = el.querySelector?.(
+    [
+      '[data-e2e="comment-content"]',
+      '[data-e2e="comment-level-1"]',
+      '[class*="CommentContent"]',
+      '[class*="comment-content"]',
+      '[class*="CommentText"]',
+      '[class*="comment-text"]',
+      "p",
+    ].join(",")
+  );
+  if (preferred) return textOf(preferred);
 
+  const clone = el.cloneNode(true);
+  clone
+    .querySelectorAll(
+      [
+        "button",
+        "svg",
+        "img",
+        '[data-e2e*="like"]',
+        '[data-e2e*="reply"]',
+        '[class*="Reply"]',
+        '[class*="Time"]',
+        '[class*="time"]',
+        '[class*="Action"]',
+        '[class*="action"]',
+      ].join(",")
+    )
+    .forEach((n) => n.remove());
+  return textOf(clone);
+}
+
+function usefulCommentCountFromDom(minUseful = 1, limit = 10) {
+  return collectCommentsFromDom(limit).length >= minUseful;
+}
+
+function commentPanelTriggerSelectors() {
+  const host = String(location.hostname || "").toLowerCase();
+  if (host.includes("xiaohongshu.com")) {
+    return [
+      '[class*="comment"] [class*="count"]',
+      '[class*="comment"][class*="btn"]',
+      'span[class*="chat-wrapper"]',
+      '[class*="engage-bar"] [class*="comment"]',
+      'button[aria-label*="评论"]',
+    ];
+  }
+  return [
+    '[data-e2e="feed-comment-icon"]',
+    '[data-e2e="browse-comment-icon"]',
+    '[data-e2e="comment-icon"]',
+    '[data-e2e="video-player-comment"]',
+    '[data-e2e="detail-comment-icon"]',
+    'div[data-e2e="feed-active-video"] [data-e2e*="comment"]',
+    'button[aria-label*="评论"]',
+    '[class*="comment"][class*="icon"]',
+  ];
+}
+
+function isVisibleElement(el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return r.width > 24 && r.height > 12 && r.bottom > 0 && r.top < window.innerHeight;
+}
+
+function getCommentScrapeRoot() {
+  const active = document.querySelector('[data-e2e="feed-active-video"]');
+  if (active) {
+    const list = active.querySelector('[data-e2e="comment-list"]');
+    if (list && isVisibleElement(list)) return list;
+  }
+  const lists = [...document.querySelectorAll('[data-e2e="comment-list"]')];
+  const visibleList = lists.find(isVisibleElement);
+  if (visibleList) return visibleList;
+  const header = [...document.querySelectorAll("span, div, p")].find((el) => {
+    const t = (el.textContent || "").trim();
+    return /^全部评论/.test(t) && t.length < 40;
+  });
+  if (header) {
+    let el = header;
+    for (let i = 0; i < 10 && el; i++) {
+      if (el.querySelector?.('[data-e2e="comment-item"]')) return el;
+      el = el.parentElement;
+    }
+  }
+  return document;
+}
+
+async function scrollCommentPanel() {
+  const scrollers = [
+    '[data-e2e="comment-list"]',
+    '[class*="CommentList"]',
+    '[class*="comment-list"]',
+    '[class*="Comment"] [class*="scroll"]',
+    '#noteContainer ~ div [class*="scroll"]',
+  ];
+  for (const sel of scrollers) {
+    try {
+      const el = document.querySelector(sel);
+      if (!el || el.scrollHeight <= el.clientHeight + 16) continue;
+      const prev = el.scrollTop;
+      el.scrollTop = Math.min(480, el.scrollHeight);
+      await sleep(180);
+      el.scrollTop = prev;
+      return true;
+    } catch {
+      /* ignore */
+    }
+  }
+  return false;
+}
+
+async function waitForUsefulComments(minUseful = 1, limit = 10, rounds = 10) {
+  for (let i = 0; i < rounds; i++) {
+    if (usefulCommentCountFromDom(minUseful, limit)) return true;
+    await scrollCommentPanel();
+    await sleep(i < 3 ? 500 : 650);
+  }
+  return usefulCommentCountFromDom(minUseful, limit);
+}
+
+async function ensureCommentPanelOpen() {
+  // 不能只看 comment-item 是否存在：骨架/「加载中」也会被误判为已就绪
+  if (usefulCommentCountFromDom(1, 10)) return true;
+
+  const triggers = commentPanelTriggerSelectors();
+  for (const sel of triggers) {
+    try {
+      const btn = document.querySelector(sel);
+      if (!btn) continue;
+      btn.click();
+      await sleep(750);
+      if (await waitForUsefulComments(1, 10, 6)) return true;
+    } catch {
+      /* ignore */
+    }
+  }
+  return waitForUsefulComments(1, 10, 8);
+}
+
+function collectCommentsFromDom(limit = 10) {
+  const root = getCommentScrapeRoot();
   const raw = [];
-  const pushFrom = (sels) => {
-    for (const sel of sels) {
+  const seenEl = new Set();
+  const topLevelSel =
+    '[data-e2e="comment-item"]:not([data-e2e="comment-item"] [data-e2e="comment-item"])';
+
+  const pushItem = (el) => {
+    if (seenEl.has(el)) return;
+    seenEl.add(el);
+    const t = commentTextFromItem(el);
+    if (t) raw.push(t);
+  };
+
+  try {
+    root.querySelectorAll(topLevelSel).forEach(pushItem);
+  } catch {
+    /* ignore */
+  }
+
+  if (raw.length < 2) {
+    const itemSels = [
+      '[data-e2e="comment-item"]',
+      '[class*="CommentItem"]',
+      '[class*="comment-item"]',
+      'li[class*="comment"]',
+    ];
+    for (const sel of itemSels) {
       try {
-        document.querySelectorAll(sel).forEach((el) => {
+        root.querySelectorAll(sel).forEach(pushItem);
+      } catch {
+        /* ignore */
+      }
+      if (raw.length >= limit * 2) break;
+    }
+  }
+
+  if (raw.length < 2) {
+    const loose = [
+      '[data-e2e="comment-content"]',
+      '[class*="CommentContent"]',
+      '[class*="comment-content"]',
+      '[class*="CommentText"]',
+    ];
+    for (const sel of loose) {
+      try {
+        root.querySelectorAll(sel).forEach((el) => {
           const t = textOf(el);
           if (t) raw.push(t);
         });
@@ -122,13 +326,89 @@ function collectComments(limit = 8) {
         /* ignore */
       }
     }
-  };
+  }
+  return normalizeHotComments(raw, limit);
+}
 
-  pushFrom(preferred);
-  let out = normalizeHotComments(raw, limit);
-  if (out.length < Math.min(3, limit)) {
-    pushFrom(fallback);
-    out = normalizeHotComments(raw, limit);
+/** 从内嵌 JSON 里尽量抠评论正文 */
+function collectCommentsFromJson(root, limit = 10) {
+  const found = [];
+  const walk = (node, depth) => {
+    if (!node || depth > 14 || found.length >= limit * 4) return;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        if (item && typeof item === "object") {
+          const t =
+            item.text ||
+            item.content ||
+            item.comment_text ||
+            item.commentText ||
+            item.desc ||
+            item.aweme_comment?.text;
+          const looksComment =
+            t &&
+            (item.digg_count != null ||
+              item.diggCount != null ||
+              item.create_time != null ||
+              item.createTime != null ||
+              item.user ||
+              item.user_info ||
+              item.author ||
+              item.cid ||
+              item.comment_id);
+          if (looksComment) found.push(String(t));
+        }
+        walk(item, depth + 1);
+      }
+      return;
+    }
+    if (typeof node !== "object") return;
+    for (const [k, v] of Object.entries(node)) {
+      if (/comment/i.test(k)) walk(v, depth + 1);
+      else if (v && typeof v === "object") walk(v, depth + 1);
+    }
+  };
+  walk(root, 0);
+  return normalizeHotComments(found, limit);
+}
+
+async function collectComments(limit = 10) {
+  await ensureCommentPanelOpen();
+  let out = collectCommentsFromDom(limit);
+  // 评论区常先出「加载中」占位：过滤后为空时多等几轮再采
+  for (let i = 0; i < 8 && out.length < Math.min(3, limit); i++) {
+    await scrollCommentPanel();
+    await sleep(500);
+    out = collectCommentsFromDom(limit);
+  }
+  if (out.length) return out;
+
+  // DOM 仍空时再扫一遍常见数据岛
+  const ids = ["RENDER_DATA", "__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"];
+  for (const id of ids) {
+    const el = document.getElementById(id);
+    if (!el?.textContent) continue;
+    try {
+      let raw = el.textContent;
+      try {
+        raw = decodeURIComponent(raw);
+      } catch {
+        /* keep */
+      }
+      const json = JSON.parse(raw);
+      out = collectCommentsFromJson(json, limit);
+      if (out.length) return out;
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const key of ["SSR_RENDER_DATA", "__NEXT_DATA__", "_ROUTER_DATA"]) {
+    try {
+      out = collectCommentsFromJson(globalThis[key], limit);
+      if (out.length) return out;
+    } catch {
+      /* ignore */
+    }
   }
   return out;
 }
@@ -158,6 +438,8 @@ globalThis.SVCExtract = {
   firstText,
   metaContent,
   collectComments,
+  collectCommentsFromDom,
+  collectCommentsFromJson,
   buildPageContent,
   textOf,
   isUsefulCommentText,

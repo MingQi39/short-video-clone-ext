@@ -1,0 +1,20 @@
+services:
+  sync:
+    build: .
+    container_name: short-video-clone-sync
+    ports:
+      - "${SYNC_PORT:-8787}:8787"
+    environment:
+      PORT: "8787"
+      DATA_DIR: /data
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      JWT_SECRET: ${JWT_SECRET:-}
+      DEFAULT_USERNAME: ${DEFAULT_USERNAME:-hmq}
+      DEFAULT_PASSWORD: ${DEFAULT_PASSWORD:-qwer.123}
+      SYNC_TOKEN: ${SYNC_TOKEN:-}
+    volumes:
+      - sync-data:/data
+    restart: unless-stopped
+
+volumes:
+  sync-data:

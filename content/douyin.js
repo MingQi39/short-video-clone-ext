@@ -317,7 +317,6 @@
       title,
       description,
       author,
-      hotComments: X.collectComments(10),
     };
   }
 
@@ -371,12 +370,84 @@
     return [...videoOnes, ...musicOnes];
   }
 
+  function appendAbogus(url) {
+    try {
+      const signer =
+        globalThis.byted_acrawler?.frontierSign ||
+        globalThis.byted_acrawler?.sign ||
+        globalThis._webmsajax?.sign;
+      if (typeof signer !== "function") return url;
+      const qs = url.includes("?") ? url.split("?")[1] : "";
+      const bogus = signer({ url: qs });
+      if (!bogus) return url;
+      const sep = url.includes("?") ? "&" : "?";
+      return `${url}${sep}a_bogus=${encodeURIComponent(bogus)}`;
+    } catch {
+      return url;
+    }
+  }
+
+  async function fetchHotCommentsFromWebApi(awemeId, limit = 10) {
+    const id = String(awemeId || "").trim();
+    if (!id) return [];
+    const params = new URLSearchParams({
+      device_platform: "webapp",
+      aid: "6383",
+      channel: "channel_pc_web",
+      pc_client_type: "1",
+      aweme_id: id,
+      cursor: "0",
+      count: String(Math.min(20, Math.max(limit * 2, 10))),
+      item_type: "0",
+    });
+    const path = `/aweme/v1/web/comment/list/?${params.toString()}`;
+    const url = appendAbogus(`${location.origin}${path}`);
+    try {
+      const res = await fetch(url, {
+        credentials: "include",
+        headers: {
+          accept: "application/json, text/plain, */*",
+          "sec-fetch-mode": "cors",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (data?.status_code != null && data.status_code !== 0) return [];
+      const texts = (data?.comments || [])
+        .map((c) => c?.text || c?.content || "")
+        .filter(Boolean);
+      return X.normalizeHotComments?.(texts, limit) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  async function mergeHotComments(sources, limit = 10) {
+    const merged = [];
+    for (const list of sources) {
+      if (!Array.isArray(list) || !list.length) continue;
+      merged.push(...list);
+      if (merged.length >= limit) break;
+    }
+    return X.normalizeHotComments?.(merged, limit) || [];
+  }
+
   async function extractDouyinPage() {
     const aweme = readEmbeddedAweme();
+    const awemeId = getAwemeId(aweme) || parseAwemeIdFromUrl(location.href);
+    let hotComments = await X.collectComments(10);
     if (aweme) {
       const { desc, nickname, title } = captionFromAweme(aweme);
       const sub = await fetchSubtitleScript(aweme);
-      const commentsFromDom = X.collectComments(10);
+      // 内嵌 JSON / Web API 补一层（DOM 懒加载失败时）
+      const fromJson =
+        hotComments.length >= 3 ? [] : X.collectCommentsFromJson?.(aweme, 10) || [];
+      let merged = await mergeHotComments([hotComments, fromJson], 10);
+      if (merged.length < 3) {
+        const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
+        merged = await mergeHotComments([merged, fromApi], 10);
+      }
       const mediaCandidates = collectMediaCandidates(aweme);
       const first = mediaCandidates[0];
       return X.buildPageContent({
@@ -385,7 +456,7 @@
         description: desc,
         // 有平台字幕才填口播；没有则留空，避免把作品简介误当成口播
         scriptText: sub.text,
-        hotComments: commentsFromDom,
+        hotComments: merged,
         author: nickname,
         scriptSource: sub.source,
         mediaUrl: first?.url || "",
@@ -395,12 +466,16 @@
     }
 
     const dom = extractFromDom();
+    if (hotComments.length < 3) {
+      const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
+      hotComments = await mergeHotComments([hotComments, fromApi], 10);
+    }
     return X.buildPageContent({
       platform: "douyin",
       title: dom.title,
       description: dom.description,
       scriptText: "",
-      hotComments: dom.hotComments,
+      hotComments,
       author: dom.author,
       scriptSource: "none",
       mediaUrl: "",

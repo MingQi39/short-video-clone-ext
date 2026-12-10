@@ -4,6 +4,7 @@ import {
   validateAsrSettings,
   saveSettings,
   seedLocalDefaults,
+  normalizeMinViralScore,
 } from "../shared/settings.js";
 import { buildGenerationPrompt } from "../shared/prompt.js";
 import {
@@ -15,10 +16,22 @@ import {
 } from "../shared/playbook.js";
 import { chatCompletions } from "../shared/llm.js";
 import { parseGenerationOutput } from "../shared/parse.js";
+import { buildRegenerateScriptPrompt } from "../shared/score-prompt.js";
+import {
+  attachViralScores,
+  pickScriptFromModelOutput,
+  scoreScriptsWithModel,
+} from "../shared/viral-score.js";
+import { mergeViralScores } from "../shared/parse-score.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { transcribeWithCandidates, guessAudioFormat } from "../shared/asr.js";
-import { asrCacheKey, getAsrCache, setAsrCache } from "../shared/asr-cache.js";
+import { asrCacheKey, resolveAsrCache, persistAsrCache } from "../shared/asr-cache.js";
+import { maybePushCloudSync } from "../shared/sync-push.js";
+import { autoSyncIfLoggedIn } from "../shared/auth.js";
+import { normalizeHotComments } from "../shared/comments.js";
+import { parseAwemeIdFromUrl } from "../shared/douyin-aweme.js";
+import { harvestDouyinCommentsInPage } from "./douyin-comment-harvest-page.js";
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -27,6 +40,18 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 seedLocalDefaults().catch(() => {});
+
+async function tryStartupSync() {
+  try {
+    await autoSyncIfLoggedIn();
+  } catch {
+    /* ignore */
+  }
+}
+tryStartupSync();
+chrome.runtime.onStartup?.addListener?.(() => {
+  tryStartupSync();
+});
 
 /** 侧栏获焦时 currentWindow 可能不准，跟踪最近激活的内容页标签 */
 let trackedContentTabId = null;
@@ -108,6 +133,35 @@ async function sendExtract(tabId) {
   return chrome.tabs.sendMessage(tabId, { type: MSG.EXTRACT_PAGE });
 }
 
+async function harvestDouyinCommentsOnTab(tabId, pageUrl, existing = [], limit = 10) {
+  if (!tabId) return existing;
+  const current = normalizeHotComments(existing, limit);
+  if (current.length >= 3) return current;
+  const awemeId = parseAwemeIdFromUrl(pageUrl || "");
+  try {
+    const [{ result: rawTexts }] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: harvestDouyinCommentsInPage,
+      args: [awemeId, limit],
+    });
+    return normalizeHotComments([...current, ...(Array.isArray(rawTexts) ? rawTexts : [])], limit);
+  } catch {
+    return current;
+  }
+}
+
+async function enrichPayloadComments(tabId, payload) {
+  if (!payload || payload.platform !== "douyin") return payload;
+  const hotComments = await harvestDouyinCommentsOnTab(
+    tabId,
+    payload.url || "",
+    payload.hotComments || [],
+    10
+  );
+  return { ...payload, hotComments };
+}
+
 async function extractActiveTab() {
   const tab = await getActiveContentTab();
   if (!tab?.id) throw new Error("未找到当前标签页");
@@ -122,7 +176,7 @@ async function extractActiveTab() {
     const payload = res.payload || {};
     // 以标签页真实 URL 为准，避免 SPA/缓存读到旧页
     if (tab.url) payload.url = tab.url;
-    return payload;
+    return enrichPayloadComments(tab.id, payload);
   };
 
   try {
@@ -183,6 +237,28 @@ async function handleGenerate(payload) {
   });
 
   const parsed = parseGenerationOutput(raw);
+
+  if (parsed.scripts?.length) {
+    try {
+      parsed.scripts = await attachViralScores({
+        settings,
+        apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
+        page,
+        niche,
+        durationSec: check.durationSec,
+        scripts: parsed.scripts,
+      });
+      parsed.viralScoringOk = true;
+    } catch (e) {
+      parsed.viralScoringOk = false;
+      parsed.viralScoringError = String(e?.message || e);
+    }
+  }
+
+  const minLine = normalizeMinViralScore(
+    payload.minViralScore,
+    settings.minViralScore
+  );
   const draft = createDraftEntry({
     niche,
     source: {
@@ -195,8 +271,92 @@ async function handleGenerate(payload) {
     rawAnalysis: parsed.analysis || raw,
   });
   await saveDraft(draft);
+  maybePushCloudSync();
 
-  return { ...parsed, draftId: draft.id, durationSec: check.durationSec, niche };
+  return {
+    ...parsed,
+    draftId: draft.id,
+    durationSec: check.durationSec,
+    niche,
+    minViralScore: minLine.ok ? minLine.value : settings.minViralScore ?? 60,
+  };
+}
+
+async function handleRegenerateScript(payload) {
+  const settings = await getSettings();
+  const niche = (payload.niche || settings.defaultNiche || "").trim();
+  const check = validateSettingsForGenerate(settings, {
+    niche,
+    durationSec: payload.durationSec,
+  });
+  if (!check.ok) throw new Error(check.errors.join("；"));
+
+  const index = Number(payload.index);
+  if (!Number.isInteger(index) || index < 1 || index > 5) {
+    throw new Error("文案序号无效");
+  }
+  const script = payload.script;
+  if (!script || script.index !== index) throw new Error("缺少待重写的文案");
+
+  const minLine = normalizeMinViralScore(
+    payload.minViralScore,
+    settings.minViralScore
+  );
+  const minViralScore = minLine.ok ? minLine.value : 60;
+
+  const page = emptyPageContent(payload.page || {});
+  const prompt = buildRegenerateScriptPrompt({
+    platform: page.platform,
+    niche,
+    durationSec: check.durationSec,
+    script,
+    previousScore: payload.previousScore,
+    previousReason: payload.previousReason,
+    minViralScore,
+  });
+
+  const raw = await chatCompletions({
+    apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
+    apiKey: settings.apiKey,
+    model: settings.model,
+    messages: [
+      {
+        role: "system",
+        content: "你是短视频文案改写助手，严格按用户要求的中文结构与字段名输出单条文案。",
+      },
+      { role: "user", content: prompt },
+    ],
+  });
+
+  const nextScript = pickScriptFromModelOutput(raw, index);
+  if (!nextScript) throw new Error("未能解析重写后的文案，请重试");
+
+  let scored = nextScript;
+  try {
+    const scores = await scoreScriptsWithModel({
+      apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
+      apiKey: settings.apiKey,
+      model: settings.model,
+      platform: page.platform,
+      niche,
+      durationSec: check.durationSec,
+      scripts: [nextScript],
+    });
+    [scored] = mergeViralScores([nextScript], scores);
+  } catch (e) {
+    return {
+      script: nextScript,
+      viralScoringOk: false,
+      viralScoringError: String(e?.message || e),
+      minViralScore,
+    };
+  }
+
+  return {
+    script: scored,
+    viralScoringOk: true,
+    minViralScore,
+  };
 }
 
 async function handleRunAsr(payload = {}) {
@@ -222,7 +382,8 @@ async function handleRunAsr(payload = {}) {
     mediaUrl: mediaUrl || candidates[0]?.url || "",
   });
   if (!payload.force && cacheKey) {
-    const hit = await getAsrCache(cacheKey);
+    // 本机 → 云端：命中则不再调 ASR
+    const hit = await resolveAsrCache(cacheKey, settings);
     if (hit?.text) {
       return {
         text: hit.text,
@@ -230,6 +391,7 @@ async function handleRunAsr(payload = {}) {
         requestId: "",
         scriptSource: "asr",
         cached: true,
+        cacheSource: hit.source || "local",
       };
     }
   }
@@ -254,7 +416,7 @@ async function handleRunAsr(payload = {}) {
   });
   const finalUrl = usedUrl || mediaUrl;
   if (cacheKey) {
-    await setAsrCache(cacheKey, { text, mediaUrl: finalUrl });
+    await persistAsrCache(cacheKey, { text, mediaUrl: finalUrl }, settings);
   }
   return { text, mediaUrl: finalUrl, requestId, scriptSource: "asr", cached: false };
 }
@@ -263,17 +425,19 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg?.type === MSG.GET_TAB_EXTRACT) {
       const payload = await extractActiveTab();
-      // 无字幕但本作品已 ASR 成功过：直接带回缓存，避免自动再调
+      // 无字幕：先查本机/云端 ASR，命中则直接用，避免重复计费
       if (!String(payload.scriptText || "").trim()) {
         const key = asrCacheKey({
           pageUrl: payload.url || "",
           mediaUrl: payload.mediaUrl || "",
         });
-        const hit = key ? await getAsrCache(key) : null;
+        const settings = await getSettings();
+        const hit = key ? await resolveAsrCache(key, settings) : null;
         if (hit?.text) {
           payload.scriptText = hit.text;
           payload.scriptSource = "asr";
           payload.asrCached = true;
+          payload.asrCacheSource = hit.source || "local";
           if (hit.mediaUrl) payload.mediaUrl = hit.mediaUrl;
         }
       }
@@ -283,8 +447,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const result = await handleGenerate(msg.payload || {});
       return { ok: true, result };
     }
+    if (msg?.type === MSG.REGENERATE_SCRIPT) {
+      const result = await handleRegenerateScript(msg.payload || {});
+      return { ok: true, result };
+    }
     if (msg?.type === MSG.CONFIRM_PLAYBOOK) {
       const entry = await confirmEntry(msg.payload?.draftId);
+      maybePushCloudSync();
       return { ok: true, entry };
     }
     if (msg?.type === MSG.RUN_ASR) {

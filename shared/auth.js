@@ -1,0 +1,184 @@
+import {
+  normalizeSyncBaseUrl,
+  syncOnStartup,
+  DEFAULT_SYNC_BASE_URL,
+} from "./sync.js";
+import { saveSettings, getSettings } from "./settings.js";
+
+export { DEFAULT_SYNC_BASE_URL };
+
+const REFRESH_SKEW_MS = 5 * 60 * 1000;
+
+function isTokenFresh(settings) {
+  const exp = Number(settings?.authExpiresAt) || 0;
+  if (!exp) return Boolean(String(settings?.authAccessToken || "").trim());
+  return exp - Date.now() > REFRESH_SKEW_MS;
+}
+
+async function authFetch(baseUrl, path, { method = "GET", body, accessToken } = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    method,
+    headers: {
+      Accept: "application/json",
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      ...(body ? { "Content-Type": "application/json" } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    json = null;
+  }
+  return { res, json };
+}
+
+export function isLoggedIn(settings) {
+  return Boolean(String(settings?.authAccessToken || "").trim());
+}
+
+/** 刷新 access token；失败时清空登录态 */
+export async function refreshSession(
+  settings,
+  storage = globalThis.chrome?.storage?.local
+) {
+  const baseUrl = normalizeSyncBaseUrl(settings?.syncBaseUrl || DEFAULT_SYNC_BASE_URL);
+  const refreshToken = String(settings?.authRefreshToken || "").trim();
+  if (!refreshToken) return { ok: false, error: "无 refresh token" };
+
+  const { res, json } = await authFetch(baseUrl, "/v1/auth/refresh", {
+    method: "POST",
+    body: { refresh_token: refreshToken },
+  });
+  if (!res.ok || !json?.ok || !json?.access_token) {
+    await saveSettings(
+      {
+        authAccessToken: "",
+        authRefreshToken: "",
+        authExpiresAt: null,
+        authUserId: null,
+        authUserName: "",
+        syncEnabled: false,
+      },
+      storage
+    );
+    return { ok: false, error: json?.error || `刷新失败 HTTP ${res.status}` };
+  }
+
+  await saveSettings(
+    {
+      authAccessToken: json.access_token,
+      authRefreshToken: json.refresh_token || refreshToken,
+      authExpiresAt: Number(json.expires_at) || null,
+      authUserId: json.user_id ?? settings.authUserId,
+      authUserName: json.user_name || settings.authUserName || "",
+      syncEnabled: true,
+    },
+    storage
+  );
+  return { ok: true };
+}
+
+/** 保证 access token 可用；必要时刷新 */
+export async function ensureAuthSession(
+  settings,
+  storage = globalThis.chrome?.storage?.local
+) {
+  if (!isLoggedIn(settings)) {
+    if (String(settings?.syncToken || "").trim().length >= 16) {
+      return {
+        ok: true,
+        legacy: true,
+        settings: {
+          ...settings,
+          syncEnabled: Boolean(settings.syncEnabled),
+        },
+      };
+    }
+    return { ok: false, error: "未登录" };
+  }
+  if (isTokenFresh(settings)) return { ok: true, settings };
+  const refreshed = await refreshSession(settings, storage);
+  if (!refreshed.ok) return refreshed;
+  const next = await getSettings(storage);
+  return { ok: true, settings: next };
+}
+
+export async function loginWithPassword(
+  { username, password, syncBaseUrl },
+  storage = globalThis.chrome?.storage?.local
+) {
+  const baseUrl = normalizeSyncBaseUrl(syncBaseUrl || DEFAULT_SYNC_BASE_URL);
+  const name = String(username || "").trim();
+  const pw = String(password || "");
+  if (!name || !pw) return { ok: false, error: "请输入用户名和密码" };
+
+  const { res, json } = await authFetch(baseUrl, "/v1/auth/login", {
+    method: "POST",
+    body: { username: name, password: pw },
+  });
+  if (!res.ok || !json?.ok || !json?.access_token) {
+    return { ok: false, error: json?.error || `登录失败 HTTP ${res.status}` };
+  }
+
+  await saveSettings(
+    {
+      syncBaseUrl: baseUrl,
+      syncEnabled: true,
+      authAccessToken: json.access_token,
+      authRefreshToken: json.refresh_token || "",
+      authExpiresAt: Number(json.expires_at) || null,
+      authUserId: json.user_id ?? null,
+      authUserName: json.user_name || name,
+      authUsernameRemember: name,
+      syncToken: "",
+    },
+    storage
+  );
+
+  const settings = await getSettings(storage);
+  const sync = await syncOnStartup(settings, storage);
+  return { ok: true, settings, sync };
+}
+
+export async function logoutAccount(storage = globalThis.chrome?.storage?.local) {
+  const settings = await getSettings(storage);
+  const baseUrl = normalizeSyncBaseUrl(settings.syncBaseUrl || DEFAULT_SYNC_BASE_URL);
+  const refreshToken = String(settings.authRefreshToken || "").trim();
+  if (refreshToken) {
+    try {
+      await authFetch(baseUrl, "/v1/auth/logout", {
+        method: "POST",
+        body: { refresh_token: refreshToken },
+        accessToken: settings.authAccessToken,
+      });
+    } catch {
+      /* ignore */
+    }
+  }
+  await saveSettings(
+    {
+      authAccessToken: "",
+      authRefreshToken: "",
+      authExpiresAt: null,
+      authUserId: null,
+      authUserName: "",
+      syncEnabled: false,
+    },
+    storage
+  );
+  return { ok: true };
+}
+
+/** 登录后或启动时拉齐云端 */
+export async function autoSyncIfLoggedIn(storage = globalThis.chrome?.storage?.local) {
+  let settings = await getSettings(storage);
+  const session = await ensureAuthSession(settings, storage);
+  if (!session.ok) return session;
+  settings = session.settings || (await getSettings(storage));
+  if (!settings.syncEnabled && !String(settings.syncToken || "").trim()) {
+    return { ok: true, skipped: true };
+  }
+  return syncOnStartup(settings, storage);
+}

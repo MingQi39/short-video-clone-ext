@@ -18,7 +18,6 @@
       <button type="button" id="btn-extract">读取本页</button>
       <button type="button" id="btn-asr">语音转口播</button>
       <button type="button" class="primary" id="btn-generate">分析并生成</button>
-      <button type="button" id="btn-confirm-playbook" disabled>确认沉淀</button>
     </div>
     <p id="status">就绪</p>
 
@@ -43,49 +42,110 @@
         <button type="button" class="chip" data-sec="60">60 秒</button>
       </div>
       <label class="check"><input id="chk-save-duration" type="checkbox" /> 同时存为默认时长</label>
+
+      <label class="field">
+        爆款合格线（分）
+        <input id="field-min-viral-score" type="number" min="0" max="100" step="1" placeholder="60" />
+      </label>
+      <p class="section-hint" style="margin:0">低于合格线的文案标红，可单条重新生成。未填默认 60 分。</p>
     </section>
 
     <section class="section" aria-labelledby="sec-source">
       <div class="section-head">
         <h2 class="section-title" id="sec-source">本页素材</h2>
-        <span class="section-hint">可编辑后再生成</span>
+        <span class="section-hint">点击卡片查看 / 编辑全文</span>
       </div>
-      <label class="field">作者<input id="field-author" type="text" readonly /></label>
-      <label class="field">标题<textarea id="field-title" rows="2"></textarea></label>
-      <label class="field">简介 / 作品文案<textarea id="field-description" rows="3"></textarea></label>
-      <label class="field">
-        字幕 / 口播
-        <textarea id="field-script" rows="6" placeholder="优先平台字幕；没有可点「语音转口播」，或手动粘贴"></textarea>
-      </label>
-      <label class="field">
-        热评
-        <textarea id="field-comments" rows="4" placeholder="每行一条有效评论"></textarea>
-      </label>
-      <div id="comments-preview" hidden></div>
 
-      <details class="soft">
-        <summary>本次 Prompt 微调（可选）</summary>
-        <label class="field" style="margin-top: 8px">
-          <textarea id="field-prompt-override" rows="6" placeholder="留空则用设置中的默认 / 内置 Prompt"></textarea>
-        </label>
-      </details>
+      <div class="meta-row">
+        <span class="meta-label">作者</span>
+        <span class="meta-value" id="preview-author">—</span>
+      </div>
+      <input id="field-author" type="hidden" />
+
+      <div class="preview-list" id="source-previews">
+        <button type="button" class="preview-tile" data-field="title" data-label="标题" data-placeholder="点击填写标题">
+          <span class="preview-label">标题</span>
+          <span class="preview-text" id="preview-title">未填写</span>
+          <span class="preview-action">查看</span>
+        </button>
+        <button type="button" class="preview-tile" data-field="description" data-label="简介 / 作品文案" data-placeholder="点击填写简介">
+          <span class="preview-label">简介 / 作品文案</span>
+          <span class="preview-text" id="preview-description">未填写</span>
+          <span class="preview-action">查看</span>
+        </button>
+        <button type="button" class="preview-tile" data-field="script" data-label="字幕 / 口播" data-placeholder="优先平台字幕；可语音转口播或粘贴">
+          <span class="preview-label">字幕 / 口播</span>
+          <span class="preview-text" id="preview-script">未填写</span>
+          <span class="preview-action">查看</span>
+        </button>
+        <button type="button" class="preview-tile" data-field="comments" data-label="热评" data-placeholder="每行一条有效评论">
+          <span class="preview-label">热评</span>
+          <span class="preview-text" id="preview-comments">未填写</span>
+          <span class="preview-action">查看</span>
+        </button>
+        <button type="button" class="preview-tile" data-field="prompt-override" data-label="本次 Prompt 微调" data-placeholder="可选，不覆盖默认 Prompt">
+          <span class="preview-label">Prompt 微调</span>
+          <span class="preview-text" id="preview-prompt-override">未使用</span>
+          <span class="preview-action">编辑</span>
+        </button>
+      </div>
+
+      <!-- 数据源：弹窗编辑同步到此 -->
+      <textarea id="field-title" class="sr-only" hidden></textarea>
+      <textarea id="field-description" class="sr-only" hidden></textarea>
+      <textarea id="field-script" class="sr-only" hidden></textarea>
+      <textarea id="field-comments" class="sr-only" hidden></textarea>
+      <textarea id="field-prompt-override" class="sr-only" hidden></textarea>
     </section>
 
     <section class="section" aria-labelledby="sec-analysis">
       <div class="section-head">
         <h2 class="section-title" id="sec-analysis">爆款拆解</h2>
       </div>
-      <div id="analysis"><p class="empty-hint">尚未生成</p></div>
+      <div id="analysis">
+        <button type="button" class="preview-tile" id="analysis-tile" disabled data-readonly="1">
+          <span class="preview-label">拆解报告</span>
+          <span class="preview-text" id="preview-analysis">尚未生成</span>
+          <span class="preview-action">查看</span>
+        </button>
+        <div class="playbook-callout" id="playbook-draft-callout" hidden>
+          <p class="playbook-callout-text">
+            本次<strong>爆款拆解</strong>已存为经验草稿（还未影响后续生成）。若拆解靠谱，可采纳进正式经验库，同赛道之后再点「分析并生成」时会自动参考。
+          </p>
+          <div class="playbook-callout-actions">
+            <button type="button" class="primary" id="btn-confirm-playbook">采纳这条拆解经验</button>
+            <a href="playbook.html">去经验库编辑</a>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="section" aria-labelledby="sec-scripts">
       <div class="section-head">
         <h2 class="section-title" id="sec-scripts">改写文案</h2>
-        <span class="section-hint">按字段复制</span>
+        <span class="section-hint">点一条看详情</span>
       </div>
       <div id="scripts"><p class="empty-hint">生成后将展示 5 条结构化文案</p></div>
     </section>
   </main>
+
+  <dialog id="editor-dialog" class="sheet">
+    <form method="dialog" id="editor-form" class="sheet-inner">
+      <header class="sheet-head">
+        <h3 id="editor-heading">编辑</h3>
+        <button type="submit" class="ghost" value="cancel" id="btn-editor-close" aria-label="关闭">关闭</button>
+      </header>
+      <div class="sheet-body">
+        <textarea id="editor-body" rows="14" placeholder=""></textarea>
+        <div id="editor-view" class="md-view" hidden></div>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" class="ghost" id="btn-editor-copy">复制全文</button>
+        <button type="submit" class="primary" value="save" id="btn-editor-save">完成</button>
+      </footer>
+    </form>
+  </dialog>
+
   <script type="module" src="panel.js"></script>
 </body>
 </html>

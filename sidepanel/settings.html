@@ -35,6 +35,10 @@
       font-weight: 650;
       padding: 0 6px;
     }
+    .account-badge {
+      font-size: 13px;
+      font-weight: 600;
+    }
   </style>
 </head>
 <body>
@@ -93,6 +97,39 @@
         </label>
       </fieldset>
 
+      <fieldset id="account-fieldset">
+        <legend>③ 账号与云同步</legend>
+        <p class="hint">登录后自动与云端对齐设置、经验库与 ASR 缓存（多台电脑共用同一账号）。</p>
+        <label>
+          同步服务地址
+          <input id="syncBaseUrl" type="text" placeholder="https://ops.houmq.cn/sv-sync" autocomplete="off" />
+        </label>
+
+        <div id="account-logged-out">
+          <label>
+            用户名
+            <input id="authUsername" type="text" placeholder="hmq" autocomplete="username" />
+          </label>
+          <label>
+            密码
+            <input id="authPassword" type="password" placeholder="登录密码" autocomplete="current-password" />
+          </label>
+          <div class="actions">
+            <button type="button" id="btn-login" class="primary">登录并同步</button>
+          </div>
+        </div>
+
+        <div id="account-logged-in" class="hidden">
+          <p class="account-badge" id="account-label">已登录</p>
+          <div class="actions">
+            <button type="button" id="btn-sync-now">立即同步</button>
+            <button type="button" id="btn-logout">退出登录</button>
+          </div>
+        </div>
+
+        <p class="hint" id="sync-meta">登录后会显示同步状态</p>
+      </fieldset>
+
       <fieldset>
         <legend>创作默认</legend>
         <label>
@@ -102,6 +139,10 @@
         <label>
           默认时长（秒）
           <input id="defaultDurationSec" type="number" min="1" max="300" step="1" />
+        </label>
+        <label>
+          默认爆款合格线（0–100）
+          <input id="minViralScore" type="number" min="0" max="100" step="1" placeholder="60" />
         </label>
         <div class="row presets" id="duration-presets">
           <button type="button" data-sec="15">15</button>

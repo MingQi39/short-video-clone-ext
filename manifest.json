@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "短视频爆款工坊",
-  "version": "0.2.0",
-  "description": "读取抖音/小红书页文案，拆解爆款并按赛道与时长改写",
+  "version": "0.4.0",
+  "description": "读取抖音/小红书页文案，拆解爆款并按赛道与时长改写（账号登录云同步）",
   "permissions": ["storage", "sidePanel", "activeTab", "scripting"],
   "host_permissions": [
     "https://*.douyin.com/*",
@@ -10,7 +10,8 @@
     "https://*.xiaohongshu.com/*",
     "https://www.xiaohongshu.com/*",
     "https://openspeech.bytedance.com/*",
-    "https://*/*"
+    "https://*/*",
+    "http://*/*"
   ],
   "background": {
     "service_worker": "background/service-worker.js",

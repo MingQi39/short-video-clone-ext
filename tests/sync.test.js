@@ -1,0 +1,103 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildSyncPayload,
+  pickSyncedSettings,
+  validateSyncConfig,
+  applyRemotePayload,
+  SYNC_META_KEYS,
+} from "../shared/sync.js";
+
+function memStorage(initial = {}) {
+  const data = { ...initial };
+  return {
+    async get(keys) {
+      if (keys == null) return { ...data };
+      const list = Array.isArray(keys) ? keys : [keys];
+      const out = {};
+      for (const k of list) if (k in data) out[k] = data[k];
+      return out;
+    },
+    async set(partial) {
+      Object.assign(data, partial);
+    },
+    _data: data,
+  };
+}
+
+describe("validateSyncConfig", () => {
+  it("requires login or legacy token", () => {
+    assert.equal(validateSyncConfig({}).ok, false);
+    assert.equal(
+      validateSyncConfig({
+        authAccessToken: "jwt-token",
+        syncBaseUrl: "https://sync.example.com",
+      }).ok,
+      true
+    );
+    assert.equal(
+      validateSyncConfig({
+        syncEnabled: true,
+        syncBaseUrl: "https://sync.example.com",
+        syncToken: "1234567890abcdef",
+      }).ok,
+      true
+    );
+  });
+});
+
+describe("buildSyncPayload", () => {
+  it("picks settings and omits sync meta", () => {
+    const payload = buildSyncPayload({
+      settings: {
+        apiKey: "sk",
+        syncToken: "should-not-appear",
+        syncBaseUrl: "https://x",
+        defaultNiche: "饮品",
+      },
+      playbookEntries: [{ id: "1" }],
+      panelSession: { niche: "饮品" },
+    });
+    assert.equal(payload.settings.apiKey, "sk");
+    assert.equal(payload.settings.defaultNiche, "饮品");
+    assert.equal(payload.settings.syncToken, undefined);
+    assert.equal(payload.playbookEntries.length, 1);
+    assert.equal(payload.panelSession.niche, "饮品");
+    for (const k of SYNC_META_KEYS) {
+      assert.equal(k in (payload.settings || {}), false);
+    }
+  });
+});
+
+describe("applyRemotePayload", () => {
+  it("writes settings and playbook", async () => {
+    const storage = memStorage({ apiKey: "old", playbookEntries: [] });
+    await applyRemotePayload(
+      {
+        settings: { apiKey: "new", defaultNiche: "A" },
+        playbookEntries: [{ id: "p1", status: "confirmed" }],
+        panelSession: { foo: 1 },
+      },
+      storage,
+      { revision: 3, updatedAt: "2026-01-01T00:00:00.000Z", pulledAt: 100 }
+    );
+    assert.equal(storage._data.apiKey, "new");
+    assert.equal(storage._data.defaultNiche, "A");
+    assert.equal(storage._data.playbookEntries[0].id, "p1");
+    assert.equal(storage._data.panelWorkingSession.foo, 1);
+    assert.equal(storage._data.syncRevision, 3);
+  });
+});
+
+describe("pickSyncedSettings", () => {
+  it("does not include sync credentials", () => {
+    const picked = pickSyncedSettings({
+      apiKey: "x",
+      syncToken: "t",
+      syncEnabled: true,
+    });
+    assert.equal(picked.apiKey, "x");
+    assert.equal(picked.syncToken, undefined);
+    assert.equal(picked.syncEnabled, undefined);
+  });
+});

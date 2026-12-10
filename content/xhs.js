@@ -2,7 +2,7 @@
   const X = globalThis.SVCExtract;
   if (!X) return;
 
-  function extractXhsPage() {
+  async function extractXhsPage() {
     const title =
       X.firstText([
         "#detail-title",
@@ -23,7 +23,7 @@
       ]) || X.metaContent(["og:description", "description"]);
 
     const scriptText = [title, description].filter(Boolean).join("\n");
-    const hotComments = X.collectComments();
+    const hotComments = await X.collectComments(10);
 
     return X.buildPageContent({
       platform: "xhs",
@@ -36,11 +36,9 @@
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type !== "EXTRACT_PAGE") return;
-    try {
-      sendResponse({ ok: true, payload: extractXhsPage() });
-    } catch (e) {
-      sendResponse({ ok: false, error: String(e?.message || e) });
-    }
+    extractXhsPage()
+      .then((payload) => sendResponse({ ok: true, payload }))
+      .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   });
 })();

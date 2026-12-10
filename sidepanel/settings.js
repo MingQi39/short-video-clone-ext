@@ -3,6 +3,7 @@ import {
   getSettings,
   saveSettings,
   normalizeDurationSec,
+  normalizeMinViralScore,
 } from "../shared/settings.js";
 import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
 import {
@@ -11,6 +12,13 @@ import {
   DEFAULT_PROVIDER_ID,
 } from "../shared/providers.js";
 import { DEFAULT_ASR_RESOURCE_ID } from "../shared/asr.js";
+import { pushToCloud, isSyncActive, DEFAULT_SYNC_BASE_URL } from "../shared/sync.js";
+import {
+  loginWithPassword,
+  logoutAccount,
+  autoSyncIfLoggedIn,
+  isLoggedIn,
+} from "../shared/auth.js";
 
 const $ = (id) => document.getElementById(id);
 const msg = $("msg");
@@ -19,6 +27,54 @@ const CUSTOM_MODEL_VALUE = "__custom__";
 function setMsg(text, kind = "") {
   msg.textContent = text;
   msg.className = `msg${kind ? ` ${kind}` : ""}`;
+}
+
+function formatTs(v) {
+  if (!v) return "—";
+  const n = typeof v === "number" ? v : Date.parse(v);
+  if (!Number.isFinite(n)) return String(v);
+  return new Date(n).toLocaleString();
+}
+
+function renderAccountUi(settings) {
+  const loggedIn = isLoggedIn(settings);
+  $("account-logged-out")?.classList.toggle("hidden", loggedIn);
+  $("account-logged-in")?.classList.toggle("hidden", !loggedIn);
+  if ($("account-label")) {
+    $("account-label").textContent = loggedIn
+      ? `已登录：${settings.authUserName || settings.authUsernameRemember || "用户"}`
+      : "";
+  }
+}
+
+function renderSyncMeta(settings, note = "") {
+  const el = $("sync-meta");
+  if (!el) return;
+  if (!isSyncActive(settings)) {
+    el.textContent = note || "未登录 · 登录后自动与云端同步";
+    el.className = "hint";
+    return;
+  }
+  const base = `已同步 · 修订 ${settings.syncRevision || 0} · 云端更新 ${formatTs(
+    settings.syncUpdatedAt
+  )} · 拉取 ${formatTs(settings.syncLastPulledAt)} · 推送 ${formatTs(
+    settings.syncLastPushedAt
+  )}`;
+  el.textContent = note ? `${base} · ${note}` : base;
+  el.className = note.includes("失败") || note.includes("无效") ? "hint msg error" : "hint msg ok";
+}
+
+async function saveSyncBaseUrlOnly() {
+  return saveSettings({
+    syncBaseUrl: $("syncBaseUrl").value.trim() || DEFAULT_SYNC_BASE_URL,
+  });
+}
+
+function setAccountBusy(busy) {
+  ["btn-login", "btn-sync-now", "btn-logout"].forEach((id) => {
+    const btn = $(id);
+    if (btn) btn.disabled = Boolean(busy);
+  });
 }
 
 function fillProviderSelect() {
@@ -72,8 +128,14 @@ function fillForm(settings) {
   $("asrAutoOnExtract").checked = settings.asrAutoOnExtract !== false;
   $("defaultNiche").value = settings.defaultNiche || "";
   $("defaultDurationSec").value = settings.defaultDurationSec ?? DEFAULT_SETTINGS.defaultDurationSec;
+  $("minViralScore").value = settings.minViralScore ?? DEFAULT_SETTINGS.minViralScore;
   $("customPrompt").value = settings.customPrompt || "";
   $("useBuiltinPrompt").checked = settings.useBuiltinPrompt !== false;
+  $("syncBaseUrl").value = settings.syncBaseUrl || DEFAULT_SYNC_BASE_URL;
+  $("authUsername").value = settings.authUsernameRemember || "hmq";
+  $("authPassword").value = "";
+  renderAccountUi(settings);
+  renderSyncMeta(settings);
   syncProviderUi(providerId, settings.model || "");
 }
 
@@ -99,9 +161,17 @@ function readForm() {
     asrAutoOnExtract: $("asrAutoOnExtract").checked,
     defaultNiche: $("defaultNiche").value.trim(),
     defaultDurationSec: $("defaultDurationSec").value,
+    minViralScore: $("minViralScore").value,
     customPrompt: $("customPrompt").value,
     useBuiltinPrompt: $("useBuiltinPrompt").checked,
+    syncBaseUrl: $("syncBaseUrl").value.trim() || DEFAULT_SYNC_BASE_URL,
   };
+}
+
+async function refreshFormFromStorage() {
+  const settings = await getSettings();
+  fillForm(settings);
+  return settings;
 }
 
 async function load() {
@@ -177,11 +247,91 @@ $("settings-form").addEventListener("submit", async (ev) => {
     return;
   }
   partial.defaultDurationSec = dur.value;
+  const minV = normalizeMinViralScore(partial.minViralScore);
+  if (!minV.ok) {
+    setMsg(minV.error, "error");
+    return;
+  }
+  partial.minViralScore = minV.value;
   try {
-    await saveSettings(partial);
-    setMsg("已保存（对话 Key 与 ASR Key 已分开存储）", "ok");
+    const saved = await saveSettings(partial);
+    let kind = "ok";
+    let extra = "";
+    if (isSyncActive(saved)) {
+      const pushed = await pushToCloud(saved);
+      if (pushed.ok) extra = ` · 已推送云端 (r${pushed.revision})`;
+      else {
+        kind = "error";
+        extra = pushed.conflict
+          ? ` · 推送冲突：${pushed.error}`
+          : ` · 推送失败：${pushed.error}`;
+      }
+    }
+    await refreshFormFromStorage();
+    setMsg(`已保存${extra}`, kind);
   } catch (e) {
     setMsg(String(e?.message || e), "error");
+  }
+});
+
+$("btn-login").addEventListener("click", async () => {
+  setAccountBusy(true);
+  try {
+    await saveSyncBaseUrlOnly();
+    const r = await loginWithPassword({
+      username: $("authUsername").value.trim(),
+      password: $("authPassword").value,
+      syncBaseUrl: $("syncBaseUrl").value.trim(),
+    });
+    const s = await refreshFormFromStorage();
+    if (!r.ok) {
+      renderSyncMeta(s, `登录失败：${r.error}`);
+      setMsg(r.error || "登录失败", "error");
+      return;
+    }
+    const syncNote = r.sync?.action ? `同步：${r.sync.action}` : "登录成功，已自动同步";
+    renderSyncMeta(s, syncNote);
+    setMsg("登录成功，已与云端同步", "ok");
+    $("authPassword").value = "";
+  } catch (e) {
+    setMsg(String(e?.message || e), "error");
+  } finally {
+    setAccountBusy(false);
+  }
+});
+
+$("btn-sync-now").addEventListener("click", async () => {
+  setAccountBusy(true);
+  try {
+    await saveSyncBaseUrlOnly();
+    const r = await autoSyncIfLoggedIn();
+    const s = await refreshFormFromStorage();
+    if (!r.ok) {
+      renderSyncMeta(s, `同步失败：${r.error}`);
+      setMsg(r.error || "同步失败", "error");
+      return;
+    }
+    const note = r.skipped ? "未登录" : `完成 (${r.action || "ok"})`;
+    renderSyncMeta(s, note);
+    setMsg(r.skipped ? "请先登录" : "已与云端同步", r.skipped ? "error" : "ok");
+  } catch (e) {
+    setMsg(String(e?.message || e), "error");
+  } finally {
+    setAccountBusy(false);
+  }
+});
+
+$("btn-logout").addEventListener("click", async () => {
+  setAccountBusy(true);
+  try {
+    await logoutAccount();
+    const s = await refreshFormFromStorage();
+    renderSyncMeta(s, "已退出");
+    setMsg("已退出登录", "ok");
+  } catch (e) {
+    setMsg(String(e?.message || e), "error");
+  } finally {
+    setAccountBusy(false);
   }
 });
 

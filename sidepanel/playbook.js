@@ -4,6 +4,7 @@ import {
   updateEntry,
   deleteEntry,
 } from "../shared/playbook.js";
+import { maybePushCloudSync } from "../shared/sync-push.js";
 
 const draftsEl = document.getElementById("drafts");
 const confirmedEl = document.getElementById("confirmed");
@@ -29,7 +30,7 @@ function renderList(container, entries, mode) {
       <div class="meta">${e.source?.title || e.source?.url || ""}</div>
       <textarea data-field="analysisSummary">${e.analysisSummary || ""}</textarea>
       <div class="actions">
-        ${mode === "draft" ? `<button type="button" data-act="confirm">确认沉淀</button>` : ""}
+        ${mode === "draft" ? `<button type="button" data-act="confirm">采纳经验</button>` : ""}
         <button type="button" data-act="save">保存修改</button>
         <button type="button" data-act="delete">删除</button>
       </div>
@@ -62,6 +63,7 @@ async function onAction(ev) {
     }
     if (act === "delete") await deleteEntry(id);
     await refresh();
+    maybePushCloudSync();
   } catch (err) {
     alert(String(err?.message || err));
   }

@@ -72,6 +72,26 @@ describe("parseGenerationOutput", () => {
     assert.equal(r.rawModelOutput, "随便一段");
     assert.ok(r.analysis.length >= 0);
   });
+
+  it("parses spaced heading and bold labels", () => {
+    const raw = `## 爆款拆解
+火在钩子。
+
+## 文案 1
+**字幕文案**：你好世界
+**反差钩子**：你好
+悬念落点：第2字
+情绪冲突：第1句
+结尾引导评论：评一下
+抖音标题：题
+抖音描述：述
+抖音话题：#a
+`;
+    const r = parseGenerationOutput(raw);
+    assert.equal(r.scripts.length, 1);
+    assert.equal(r.scripts[0].subtitleScript, "你好世界");
+    assert.equal(r.scripts[0].hook, "你好");
+  });
 });
 
 describe("buildChatCompletionsUrl", () => {

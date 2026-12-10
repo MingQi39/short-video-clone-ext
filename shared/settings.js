@@ -6,6 +6,10 @@ import {
   listProviders,
 } from "./providers.js";
 import { DEFAULT_ASR_RESOURCE_ID } from "./asr.js";
+import { LOCAL_DEFAULTS as FILE_LOCAL_DEFAULTS } from "./local-defaults.js";
+
+const LOCAL_DEFAULTS =
+  FILE_LOCAL_DEFAULTS && typeof FILE_LOCAL_DEFAULTS === "object" ? FILE_LOCAL_DEFAULTS : {};
 
 export const DEFAULT_SETTINGS = {
   // —— 对话改写（Chat）——
@@ -20,26 +24,42 @@ export const DEFAULT_SETTINGS = {
   // —— 业务默认 ——
   defaultNiche: "",
   defaultDurationSec: 30,
+  /** 爆款概率合格线，低于此分侧栏标红并可单条重写 */
+  minViralScore: 60,
   customPrompt: "",
   useBuiltinPrompt: true,
+  // —— 云同步（登录态仅本地；业务字段与 Key 进快照）——
+  syncEnabled: false,
+  syncBaseUrl: "https://ops.houmq.cn/sv-sync",
+  authAccessToken: "",
+  authRefreshToken: "",
+  authExpiresAt: null,
+  authUserId: null,
+  authUserName: "",
+  authUsernameRemember: "hmq",
+  /** @deprecated 旧版 Bearer Token，仅兼容只读迁移 */
+  syncToken: "",
+  syncRevision: 0,
+  syncUpdatedAt: null,
+  syncLastPulledAt: null,
+  syncLastPushedAt: null,
 };
-
-/** 本机密钥（动态导入，避免 SW 顶层 await；文件缺失则空） */
-async function loadLocalDefaults() {
-  try {
-    const mod = await import("./local-defaults.js");
-    return mod.LOCAL_DEFAULTS && typeof mod.LOCAL_DEFAULTS === "object"
-      ? mod.LOCAL_DEFAULTS
-      : {};
-  } catch {
-    return {};
-  }
-}
 
 export function normalizeDurationSec(value) {
   const n = typeof value === "number" ? value : Number(String(value).trim());
   if (!Number.isInteger(n) || n < 1 || n > 300) {
     return { ok: false, error: "时长须为 1–300 的正整数秒" };
+  }
+  return { ok: true, value: n };
+}
+
+export function normalizeMinViralScore(value, fallback = DEFAULT_SETTINGS.minViralScore) {
+  const raw = value === undefined || value === null || String(value).trim() === ""
+    ? fallback
+    : value;
+  const n = typeof raw === "number" ? raw : Number(String(raw).trim());
+  if (!Number.isInteger(n) || n < 0 || n > 100) {
+    return { ok: false, error: "合格线须为 0–100 的整数" };
   }
   return { ok: true, value: n };
 }
@@ -78,14 +98,13 @@ function isBlank(v) {
 
 /** 首次安装或本地为空时，用 local-defaults 写入 storage（不覆盖已有非空值） */
 export async function seedLocalDefaults(storage = globalThis.chrome?.storage?.local) {
-  const local = await loadLocalDefaults();
-  if (!local || !Object.keys(local).length) return null;
-  const keys = Object.keys(local);
+  if (!LOCAL_DEFAULTS || !Object.keys(LOCAL_DEFAULTS).length) return null;
+  const keys = Object.keys(LOCAL_DEFAULTS);
   const data = await storage.get(keys);
   const patch = {};
   for (const k of keys) {
-    if (isBlank(data[k]) && !isBlank(local[k])) {
-      patch[k] = local[k];
+    if (isBlank(data[k]) && !isBlank(LOCAL_DEFAULTS[k])) {
+      patch[k] = LOCAL_DEFAULTS[k];
     }
   }
   if (Object.keys(patch).length) await storage.set(patch);
@@ -94,11 +113,12 @@ export async function seedLocalDefaults(storage = globalThis.chrome?.storage?.lo
 
 /** @param {{ get: Function, set: Function }} storage chrome.storage.local-like */
 export async function getSettings(storage = globalThis.chrome?.storage?.local) {
-  const local = await loadLocalDefaults();
-  const base = { ...DEFAULT_SETTINGS, ...local };
+  // 每次读取前补种，避免 SW 冷启动时 storage 仍为空
+  await seedLocalDefaults(storage);
+
+  const base = { ...DEFAULT_SETTINGS, ...LOCAL_DEFAULTS };
   const keys = Object.keys(base);
   const data = await storage.get(keys);
-  // storage 空串不覆盖本机默认，方便个人装载即用
   const merged = { ...base };
   for (const k of keys) {
     if (!isBlank(data[k])) merged[k] = data[k];
@@ -121,6 +141,11 @@ export async function saveSettings(partial, storage = globalThis.chrome?.storage
     if (!d.ok) throw new Error(d.error);
     next.defaultDurationSec = d.value;
   }
+  if ("minViralScore" in next) {
+    const m = normalizeMinViralScore(next.minViralScore);
+    if (!m.ok) throw new Error(m.error);
+    next.minViralScore = m.value;
+  }
   if (next.providerId && next.providerId !== "custom") {
     next.apiBaseUrl = getProvider(next.providerId).apiBaseUrl;
   }
@@ -128,4 +153,4 @@ export async function saveSettings(partial, storage = globalThis.chrome?.storage
   return getSettings(storage);
 }
 
-export { resolveApiBaseUrl, getProvider, listProviders };
+export { resolveApiBaseUrl, getProvider, listProviders, LOCAL_DEFAULTS };

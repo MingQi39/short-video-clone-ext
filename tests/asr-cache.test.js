@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { asrCacheKey, getAsrCache, setAsrCache } from "../shared/asr-cache.js";
+import { asrCacheKey, getAsrCache, setAsrCache, resolveAsrCache } from "../shared/asr-cache.js";
+import { mergeAsrMaps } from "../shared/sync.js";
 
 function memoryStorage() {
   const bag = {};
@@ -48,5 +49,24 @@ describe("asr cache roundtrip", () => {
     const hit = await getAsrCache(key, storage);
     assert.equal(hit.text, "你好口播");
     assert.equal(hit.mediaUrl, "https://a");
+  });
+
+  it("resolve prefers local without cloud settings", async () => {
+    const storage = memoryStorage();
+    await setAsrCache("aweme:2", { text: "本地口播" }, storage);
+    const hit = await resolveAsrCache("aweme:2", { syncEnabled: false }, storage);
+    assert.equal(hit.text, "本地口播");
+    assert.equal(hit.source, "local");
+  });
+});
+
+describe("mergeAsrMaps", () => {
+  it("keeps newer by at", () => {
+    const merged = mergeAsrMaps(
+      { "aweme:1": { text: "old", at: 1 } },
+      { "aweme:1": { text: "new", at: 2 }, "aweme:2": { text: "b", at: 3 } }
+    );
+    assert.equal(merged["aweme:1"].text, "new");
+    assert.equal(merged["aweme:2"].text, "b");
   });
 });
