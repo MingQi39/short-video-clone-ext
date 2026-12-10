@@ -4,6 +4,9 @@ import {
   findAwemeDetail,
   captionFromAweme,
   parseRenderDataText,
+  collectCaptionTracks,
+  parseSubtitleText,
+  stripHashtags,
 } from "../shared/douyin-aweme.js";
 
 describe("findAwemeDetail", () => {
@@ -26,15 +29,55 @@ describe("findAwemeDetail", () => {
 });
 
 describe("captionFromAweme", () => {
-  it("uses desc as title, not nickname", () => {
+  it("uses cleaned desc as title, not nickname or hashtags", () => {
     const { title, desc, nickname } = captionFromAweme({
-      desc: "都去做这杯清爽解腻的葡萄冰柠！！！\n超简单",
+      desc: "谁能拒绝这杯葡萄茉莉多多！！！好喝鼠了！#自制饮品 #饮品制作",
       author: { nickname: "椰椰今天喝点啥" },
     });
-    assert.match(title, /葡萄冰柠/);
+    assert.match(title, /葡萄茉莉多多/);
+    assert.ok(!title.includes("#"));
     assert.equal(nickname, "椰椰今天喝点啥");
-    assert.match(desc, /超简单/);
+    assert.match(desc, /#自制饮品/);
     assert.notEqual(title, nickname);
+  });
+});
+
+describe("collectCaptionTracks", () => {
+  it("reads cla_info.caption_infos", () => {
+    const tracks = collectCaptionTracks({
+      video: {
+        cla_info: {
+          caption_infos: [
+            { url: "https://example.com/a.vtt", Format: "webvtt", lang: "zh" },
+          ],
+        },
+      },
+    });
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].url, "https://example.com/a.vtt");
+  });
+});
+
+describe("parseSubtitleText", () => {
+  it("parses webvtt cues", () => {
+    const vtt = `WEBVTT
+
+00:00:00.000 --> 00:00:02.000
+先放冰块
+
+00:00:02.000 --> 00:00:04.000
+再倒葡萄汁
+`;
+    const text = parseSubtitleText(vtt);
+    assert.match(text, /先放冰块/);
+    assert.match(text, /再倒葡萄汁/);
+    assert.ok(!text.includes("-->"));
+  });
+});
+
+describe("stripHashtags", () => {
+  it("removes hash tags", () => {
+    assert.equal(stripHashtags("好喝 #饮品 推荐"), "好喝 推荐");
   });
 });
 

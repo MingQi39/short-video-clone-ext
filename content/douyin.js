@@ -11,11 +11,14 @@
     if (node.awemeDetail && typeof node.awemeDetail.desc === "string") {
       return node.awemeDetail;
     }
+    if (node.itemStruct && typeof node.itemStruct.desc === "string") {
+      return node.itemStruct;
+    }
     if (
       typeof node.desc === "string" &&
       node.desc.length > 0 &&
       (node.author || node.authorInfo) &&
-      (node.video || node.statistics || node.aweme_id || node.awemeId)
+      (node.video || node.statistics || node.aweme_id || node.awemeId || node.id)
     ) {
       return node;
     }
@@ -46,6 +49,101 @@
     }
   }
 
+  function stripHashtags(text) {
+    return String(text || "")
+      .replace(/#[^\s#]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function captionFromAweme(detail) {
+    const desc = String(detail?.desc || detail?.caption || "").trim();
+    const nickname = String(
+      detail?.author?.nickname ||
+        detail?.authorInfo?.nickname ||
+        detail?.author?.nick_name ||
+        ""
+    ).trim();
+    const cleaned = stripHashtags(desc);
+    const firstSentence = cleaned.split(/[!！?？。\n]/)[0]?.trim() || cleaned;
+    const title = firstSentence.slice(0, 40);
+    return { desc, nickname, title };
+  }
+
+  function collectCaptionTracks(detail) {
+    const tracks = [];
+    const seen = new Set();
+    const pushList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const c of list) {
+        if (!c || typeof c !== "object") continue;
+        const url = c.url || c.Url;
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        tracks.push({
+          url,
+          format: String(c.Format || c.format || c.ext || "").toLowerCase(),
+          lang: c.lang || c.LanguageCodeName || c.language || "",
+        });
+      }
+    };
+    const video = detail?.video || {};
+    pushList(video.cla_info?.caption_infos);
+    pushList(video.claInfo?.captionInfos);
+    pushList(video.subtitle_infos);
+    pushList(video.subtitleInfos);
+    const stickers = detail?.interaction_stickers || detail?.interactionStickers || [];
+    for (const s of stickers) {
+      const caps =
+        s?.auto_video_caption_info?.auto_captions ||
+        s?.autoVideoCaptionInfo?.autoCaptions ||
+        [];
+      for (const cap of caps) {
+        const url =
+          cap?.url?.url_list?.[0] ||
+          cap?.url?.urlList?.[0] ||
+          (typeof cap?.url === "string" ? cap.url : null);
+        if (url && !seen.has(url)) {
+          seen.add(url);
+          tracks.push({ url, format: "json", lang: cap.language || "" });
+        }
+      }
+    }
+    return tracks;
+  }
+
+  function parseSubtitleText(raw) {
+    const text = String(raw || "").replace(/^\uFEFF/, "").trim();
+    if (!text) return "";
+    if (text.startsWith("{") || text.startsWith("[")) {
+      try {
+        const data = JSON.parse(text);
+        const utterances = data.utterances || data.data?.utterances || [];
+        if (Array.isArray(utterances) && utterances.length) {
+          return utterances
+            .map((u) => String(u.text || "").trim())
+            .filter(Boolean)
+            .join("\n");
+        }
+      } catch {
+        /* fall through */
+      }
+    }
+    const lines = text.split(/\r?\n/);
+    const out = [];
+    for (const line of lines) {
+      const t = line.trim();
+      if (!t) continue;
+      if (/^WEBVTT/i.test(t)) continue;
+      if (/^NOTE\b/i.test(t)) continue;
+      if (/^\d+$/.test(t)) continue;
+      if (/^\d{2}:\d{2}/.test(t) && t.includes("-->")) continue;
+      if (/^(STYLE|REGION)\b/i.test(t)) continue;
+      out.push(t.replace(/<[^>]+>/g, "").trim());
+    }
+    return out.filter(Boolean).join("\n");
+  }
+
   function readEmbeddedAweme() {
     const ids = ["RENDER_DATA", "__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"];
     for (const id of ids) {
@@ -55,8 +153,6 @@
       const detail = findAwemeDetail(json);
       if (detail) return detail;
     }
-
-    // 部分新版把数据挂在 window
     const candidates = [
       globalThis.SSR_RENDER_DATA,
       globalThis.__NEXT_DATA__,
@@ -69,21 +165,28 @@
     return null;
   }
 
-  function captionFromAweme(detail) {
-    const desc = String(detail?.desc || detail?.caption || "").trim();
-    const nickname = String(
-      detail?.author?.nickname ||
-        detail?.authorInfo?.nickname ||
-        detail?.author?.nick_name ||
-        ""
-    ).trim();
-    const firstLine = desc.split(/\n/)[0]?.trim() || "";
-    const title = firstLine.slice(0, 60) || desc.slice(0, 60);
-    return { desc, nickname, title };
+  async function fetchSubtitleScript(detail) {
+    const tracks = collectCaptionTracks(detail);
+    // 中文优先
+    tracks.sort((a, b) => {
+      const score = (t) => (/zh|cn|chi/i.test(t.lang) ? 0 : 1);
+      return score(a) - score(b);
+    });
+    for (const track of tracks.slice(0, 3)) {
+      try {
+        const res = await fetch(track.url, { credentials: "include" });
+        if (!res.ok) continue;
+        const raw = await res.text();
+        const text = parseSubtitleText(raw);
+        if (text.trim()) return { text: text.trim(), source: "caption_track" };
+      } catch {
+        /* try next */
+      }
+    }
+    return { text: "", source: "none" };
   }
 
   function extractFromDom() {
-    // 优先文案区，避免把作者昵称当成标题
     const description =
       X.firstText([
         '[data-e2e="browse-video-desc"]',
@@ -91,43 +194,41 @@
         '[data-e2e="video-desc-content"]',
         '[class*="video-info-detail"] [class*="desc"]',
         '[class*="VideoInfo"] [class*="desc"]',
-        'div[class*="desc"] span',
       ]) || X.metaContent(["og:description", "description"]);
 
     const author =
       X.firstText([
         '[data-e2e="video-author-name"]',
         '[data-e2e="user-info"] a',
-        '[data-e2e="browse-user-avatar"] + *',
         'a[href*="/user/"] span',
       ]) || "";
 
-    // 标题：用文案首行，而不是昵称 / 裸 h1
-    const firstLine = (description.split(/\n/)[0] || "").trim();
-    const title = firstLine.slice(0, 60) || description.slice(0, 60);
+    const cleaned = stripHashtags(description);
+    const title = (cleaned.split(/[!！?？。\n]/)[0] || cleaned).trim().slice(0, 40);
 
     return {
       title,
       description,
-      scriptText: description,
       author,
       hotComments: X.collectComments(10),
     };
   }
 
-  function extractDouyinPage() {
+  async function extractDouyinPage() {
     const aweme = readEmbeddedAweme();
     if (aweme) {
       const { desc, nickname, title } = captionFromAweme(aweme);
+      const sub = await fetchSubtitleScript(aweme);
       const commentsFromDom = X.collectComments(10);
       return X.buildPageContent({
         platform: "douyin",
-        title: title || desc.slice(0, 60),
+        title: title || stripHashtags(desc).slice(0, 40),
         description: desc,
-        // 抖音页面对外「字幕」不可靠时，口播/字幕暂用作品文案；有 ASR 再替换
-        scriptText: desc,
+        // 有平台字幕才填口播；没有则留空，避免把作品简介误当成口播
+        scriptText: sub.text,
         hotComments: commentsFromDom,
         author: nickname,
+        scriptSource: sub.source,
       });
     }
 
@@ -136,19 +237,18 @@
       platform: "douyin",
       title: dom.title,
       description: dom.description,
-      scriptText: dom.scriptText || dom.description,
+      scriptText: "",
       hotComments: dom.hotComments,
       author: dom.author,
+      scriptSource: "none",
     });
   }
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type !== "EXTRACT_PAGE") return;
-    try {
-      sendResponse({ ok: true, payload: extractDouyinPage() });
-    } catch (e) {
-      sendResponse({ ok: false, error: String(e?.message || e) });
-    }
+    extractDouyinPage()
+      .then((payload) => sendResponse({ ok: true, payload }))
+      .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
     return true;
   });
 })();

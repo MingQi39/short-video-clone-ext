@@ -13,6 +13,7 @@ export function emptyPageContent(partial = {}) {
     description: partial.description || "",
     scriptText: partial.scriptText || "",
     author: partial.author || "",
+    scriptSource: partial.scriptSource || "",
     hotComments: Array.isArray(partial.hotComments) ? partial.hotComments : [],
     capturedAt: partial.capturedAt || new Date().toISOString(),
   };

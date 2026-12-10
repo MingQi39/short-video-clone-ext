@@ -38,6 +38,14 @@ function fillPage(page) {
   $("field-description").value = page.description || "";
   $("field-script").value = page.scriptText || "";
   $("field-comments").value = (page.hotComments || []).join("\n");
+  if (!page.scriptText) {
+    setStatus(
+      "已读取作品文案。该视频未找到平台字幕轨，口播请自行粘贴（或换有字幕的视频再试）",
+      "error"
+    );
+  } else {
+    setStatus("已读取本页（含平台字幕/口播）", "ok");
+  }
 }
 
 async function copyText(text) {
