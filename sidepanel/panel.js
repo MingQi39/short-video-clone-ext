@@ -2,6 +2,11 @@ import { getSettings, normalizeDurationSec, normalizeMinViralScore } from "../sh
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { loadPanelSession, savePanelSession } from "../shared/panel-session.js";
+import {
+  loadCachedPage,
+  saveCachedPage,
+  normalizePageCacheKey,
+} from "../shared/page-cache.js";
 import { renderMarkdownLite } from "../shared/markdown-lite.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
@@ -22,6 +27,11 @@ let lastRawOutput = "";
 let lastGenerateResult = null;
 let editorContext = null;
 let persistTimer = null;
+let activeTabSyncTimer = null;
+/** 当前显示的页面 key；用于在切换链接时保存/恢复对应工作区 */
+let currentPageKey = "";
+/** 当前链接是否真正读取过（即使字段被清空也可缓存空工作区） */
+let pageRead = false;
 /** 用户在本页手动改过目标时长后才恢复会话里的时长，避免覆盖设置页默认 */
 let durationUserSet = false;
 
@@ -76,6 +86,7 @@ function collectSessionSnapshot() {
     promptOverride: $("field-prompt-override")?.value || "",
     platform: lastPlatform,
     url: lastUrl,
+    pageRead,
     mediaUrl: lastMediaUrl,
     mediaFormat: lastMediaFormat,
     mediaCandidates: lastMediaCandidates,
@@ -94,20 +105,103 @@ function collectSessionSnapshot() {
   };
 }
 
+const GLOBAL_SESSION_KEYS = new Set([
+  "niche",
+  "durationSec",
+  "durationUserSet",
+  "saveNiche",
+  "saveDuration",
+  "minViralScore",
+]);
+
+function workspaceFromSession(session) {
+  const workspace = { ...session };
+  for (const key of GLOBAL_SESSION_KEYS) delete workspace[key];
+  return workspace;
+}
+
+function workspaceHasContent(workspace) {
+  return Boolean(
+    workspace?.author ||
+      workspace?.title ||
+      workspace?.description ||
+      workspace?.scriptText ||
+      workspace?.comments ||
+      workspace?.promptOverride ||
+      workspace?.generateResult?.scripts?.length ||
+      workspace?.analysisText
+  );
+}
+
+function hasPageContent() {
+  return Boolean(
+    $("field-author")?.value.trim() ||
+      $("field-title")?.value.trim() ||
+      $("field-description")?.value.trim() ||
+      $("field-script")?.value.trim() ||
+      $("field-comments")?.value.trim() ||
+      $("field-prompt-override")?.value.trim() ||
+      lastGenerateResult?.scripts?.length ||
+      lastAnalysisText
+  );
+}
+
 function schedulePersist() {
   clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    savePanelSession(collectSessionSnapshot()).catch(() => {});
+    persistNow().catch(() => {});
   }, 120);
 }
 
 function persistNow() {
   clearTimeout(persistTimer);
-  return savePanelSession(collectSessionSnapshot()).catch(() => {});
+  const session = collectSessionSnapshot();
+  const jobs = [savePanelSession(session)];
+  if (lastUrl && (pageRead || hasPageContent())) {
+    jobs.push(saveCachedPage(lastUrl, workspaceFromSession(session)));
+  }
+  return Promise.all(jobs).catch(() => {});
 }
 
-function applySession(session) {
-  if (!session) return false;
+function resetPageWorkspace() {
+  lastPlatform = "unknown";
+  lastUrl = "";
+  lastMediaUrl = "";
+  lastMediaFormat = "";
+  lastMediaCandidates = [];
+  lastDraftId = null;
+  lastDraftConfirmed = false;
+  lastGenerateResult = null;
+  lastAnalysisText = "";
+  lastRawOutput = "";
+  pageRead = false;
+  updatePlaybookDraftCallout();
+
+  $("field-author").value = "";
+  $("field-title").value = "";
+  $("field-description").value = "";
+  $("field-script").value = "";
+  $("field-comments").value = "";
+  $("field-prompt-override").value = "";
+  refreshAllPreviews();
+
+  const tile = $("analysis-tile");
+  const preview = $("preview-analysis");
+  if (tile && preview) {
+    tile.disabled = true;
+    preview.textContent = "尚未生成";
+    preview.classList.add("is-empty");
+    const action = tile.querySelector(".preview-action");
+    if (action) action.textContent = "未生成";
+  }
+  const scriptsEl = $("scripts");
+  if (scriptsEl) {
+    scriptsEl.innerHTML = '<p class="empty-hint">生成后将展示 5 条结构化文案</p>';
+  }
+}
+
+function applyGlobalSession(session) {
+  if (!session) return;
   durationUserSet = Boolean(session.durationUserSet);
   if (session.niche != null) $("field-niche").value = session.niche;
   if (session.minViralScore != null && $("field-min-viral-score")) {
@@ -115,30 +209,38 @@ function applySession(session) {
   }
   if ($("chk-save-niche")) $("chk-save-niche").checked = Boolean(session.saveNiche);
   if ($("chk-save-duration")) $("chk-save-duration").checked = Boolean(session.saveDuration);
+}
 
-  lastPlatform = session.platform || lastPlatform;
-  lastUrl = session.url || lastUrl;
-  lastMediaUrl = session.mediaUrl || "";
-  lastMediaFormat = session.mediaFormat || "";
-  lastMediaCandidates = Array.isArray(session.mediaCandidates) ? session.mediaCandidates : [];
-  lastDraftId = session.draftId || null;
-  lastDraftConfirmed = Boolean(session.draftConfirmed);
+function applyPageWorkspace(workspace) {
+  resetPageWorkspace();
+  if (!workspace) return false;
+
+  pageRead = Boolean(workspace.pageRead);
+  lastPlatform = workspace.platform || "unknown";
+  lastUrl = workspace.url || "";
+  lastMediaUrl = workspace.mediaUrl || "";
+  lastMediaFormat = workspace.mediaFormat || "";
+  lastMediaCandidates = Array.isArray(workspace.mediaCandidates)
+    ? workspace.mediaCandidates
+    : [];
+  lastDraftId = workspace.draftId || null;
+  lastDraftConfirmed = Boolean(workspace.draftConfirmed);
   updatePlaybookDraftCallout();
 
-  $("field-author").value = session.author || "";
-  $("field-title").value = session.title || "";
-  $("field-description").value = session.description || "";
-  $("field-script").value = session.scriptText || "";
-  $("field-comments").value = session.comments || "";
-  $("field-prompt-override").value = session.promptOverride || "";
+  $("field-author").value = workspace.author || "";
+  $("field-title").value = workspace.title || "";
+  $("field-description").value = workspace.description || "";
+  $("field-script").value = workspace.scriptText || "";
+  $("field-comments").value = workspace.comments || "";
+  $("field-prompt-override").value = workspace.promptOverride || "";
   refreshAllPreviews();
 
-  if (session.generateResult) {
-    lastGenerateResult = session.generateResult;
-    renderResult(session.generateResult, { skipPersist: true });
-  } else if (session.analysisText || session.rawOutput) {
-    lastAnalysisText = session.analysisText || "";
-    lastRawOutput = session.rawOutput || "";
+  if (workspace.generateResult) {
+    lastGenerateResult = workspace.generateResult;
+    renderResult(workspace.generateResult, { skipPersist: true });
+  } else if (workspace.analysisText || workspace.rawOutput) {
+    lastAnalysisText = workspace.analysisText || "";
+    lastRawOutput = workspace.rawOutput || "";
     renderResult(
       {
         analysis: lastAnalysisText,
@@ -149,13 +251,97 @@ function applySession(session) {
     );
   }
 
-  if (session.statusText) {
-    statusEl.textContent = session.statusText;
-    statusEl.className = session.statusKind || "";
+  if (workspace.statusText) {
+    statusEl.textContent = workspace.statusText;
+    statusEl.className = workspace.statusKind || "";
     statusEl.id = "status";
-    if (session.statusKind) statusEl.classList.add(session.statusKind);
+    if (workspace.statusKind) statusEl.classList.add(workspace.statusKind);
   }
   return true;
+}
+
+async function getActiveTabInfo() {
+  const queries = [
+    { active: true, lastFocusedWindow: true },
+    { active: true, currentWindow: true },
+  ];
+  for (const query of queries) {
+    try {
+      const [tab] = await chrome.tabs.query(query);
+      if (!tab?.url || tab.url.startsWith("chrome-extension://")) continue;
+      let parsed;
+      try {
+        parsed = new URL(tab.url);
+      } catch {
+        continue;
+      }
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
+      return { url: tab.url, platform: detectPlatform(parsed.hostname) };
+    } catch {
+      /* try next query */
+    }
+  }
+  return null;
+}
+
+async function switchToActiveUrl(active) {
+  const nextKey = normalizePageCacheKey(active?.url);
+  if (!nextKey) return false;
+  if (nextKey === currentPageKey) {
+    // 同一个作品换了跟踪参数：只更新当前 URL，不重载工作区
+    lastUrl = active.url || lastUrl;
+    lastPlatform = active.platform || lastPlatform;
+    return false;
+  }
+
+  if (lastUrl && (pageRead || hasPageContent())) {
+    await persistNow();
+  } else {
+    clearTimeout(persistTimer);
+  }
+
+  const cached = await loadCachedPage(active.url);
+  currentPageKey = nextKey;
+  if (cached?.workspace) {
+    applyPageWorkspace(cached.workspace);
+    lastUrl = active.url;
+    lastPlatform = active.platform;
+    pageRead = Boolean(cached.workspace.pageRead);
+    setStatus("已从本地缓存恢复该链接上次读取的数据", "ok");
+  } else {
+    resetPageWorkspace();
+    lastUrl = active.url;
+    lastPlatform = active.platform;
+    pageRead = false;
+    setStatus("已切换链接，尚未读取。点「读取本页」开始。");
+  }
+  await persistNow();
+  return true;
+}
+
+async function syncWithActiveTab() {
+  const active = await getActiveTabInfo();
+  if (!active) return false;
+  return switchToActiveUrl(active);
+}
+
+let activeTabWatchBound = false;
+function bindActiveTabWatcher() {
+  if (activeTabWatchBound) return;
+  activeTabWatchBound = true;
+  const scheduleActiveTabSync = () => {
+    clearTimeout(activeTabSyncTimer);
+    activeTabSyncTimer = setTimeout(() => {
+      syncWithActiveTab().catch(() => {});
+    }, 250);
+  };
+  chrome.tabs?.onActivated?.addListener(scheduleActiveTabSync);
+  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo) => {
+    if (changeInfo.url) scheduleActiveTabSync();
+  });
+  chrome.windows?.onFocusChanged?.addListener((windowId) => {
+    if (windowId !== chrome.windows.WINDOW_ID_NONE) scheduleActiveTabSync();
+  });
 }
 
 function escapeHtml(str) {
@@ -196,7 +382,10 @@ function formatCommentsForDisplay(list) {
 
 function renderCommentsHtml(items) {
   if (!items.length) return '<p class="empty-hint">暂无热评</p>';
-  return `<ol class="hot-comment-list">${items
+  return `<div class="comments-summary">
+    <span><strong>${items.length}</strong> 条热评</span>
+    <span>可复制 / 编辑</span>
+  </div><ol class="hot-comment-list">${items
     .map(
       (text) =>
         `<li class="hot-comment-item"><span class="hot-comment-body">${escapeHtml(text)}</span></li>`
@@ -218,12 +407,24 @@ function summarizeText(text, emptyLabel = "未填写") {
   return { text: t, empty: false };
 }
 
+function updatePreviewAction(fieldKey, empty) {
+  const tile = document.querySelector(`.preview-tile[data-field="${fieldKey}"]`);
+  const action = tile?.querySelector(".preview-action");
+  if (!action) return;
+  if (fieldKey === "prompt-override") {
+    action.textContent = empty ? "设置" : "编辑";
+  } else {
+    action.textContent = empty ? "填写" : "查看";
+  }
+}
+
 function syncPreview(fieldKey, value, emptyLabel) {
   const el = $(`preview-${fieldKey}`);
   if (!el) return;
   const { text, empty } = summarizeText(value, emptyLabel);
   el.textContent = text;
   el.classList.toggle("is-empty", empty);
+  updatePreviewAction(fieldKey, empty);
 }
 
 function refreshAllPreviews() {
@@ -237,6 +438,7 @@ function refreshAllPreviews() {
     const { text, empty } = summarizeCommentsPreview($("field-comments").value);
     commentsEl.textContent = text;
     commentsEl.classList.toggle("is-empty", empty);
+    updatePreviewAction("comments", empty);
   }
   syncPreview("prompt-override", $("field-prompt-override").value, "未使用");
 }
@@ -386,7 +588,8 @@ function openFieldEditor(fieldKey) {
     value: input.value,
     placeholder: tile.dataset.placeholder || "",
     readonly: false,
-    variant: fieldKey === "comments" ? "comments" : null,
+    variant:
+      fieldKey === "comments" && input.value.trim() ? "comments" : null,
     onSave: (next) => {
       input.value =
         fieldKey === "script"
@@ -623,25 +826,31 @@ function renderResult(result, { skipPersist = false } = {}) {
     const { text, empty } = summarizeText(lastAnalysisText, "尚未生成");
     preview.textContent = text;
     preview.classList.toggle("is-empty", empty);
+    const action = tile.querySelector(".preview-action");
+    if (action) action.textContent = lastAnalysisText ? "查看" : "未生成";
   }
 
   const scripts = result.scripts || [];
   if (!scripts.length) {
-    $("scripts").innerHTML = `<button type="button" class="preview-tile" id="raw-output-tile">
+    if (!String(lastRawOutput || "").trim()) {
+      $("scripts").innerHTML = '<p class="empty-hint">暂无结构化文案</p>';
+    } else {
+      $("scripts").innerHTML = `<button type="button" class="preview-tile" id="raw-output-tile">
       <span class="preview-label">原文输出</span>
-      <span class="preview-text ${lastRawOutput ? "" : "is-empty"}">${escapeHtml(
-        summarizeText(lastRawOutput || "无结构化文案", "无结构化文案").text
+      <span class="preview-text">${escapeHtml(
+        summarizeText(lastRawOutput, "无结构化文案").text
       )}</span>
       <span class="preview-action">查看</span>
     </button>`;
-    $("raw-output-tile")?.addEventListener("click", () => {
-      openEditor({
-        title: "原文输出",
-        value: lastRawOutput || "无结构化文案",
-        readonly: true,
-        markdown: true,
+      $("raw-output-tile")?.addEventListener("click", () => {
+        openEditor({
+          title: "原文输出",
+          value: lastRawOutput,
+          readonly: true,
+          markdown: true,
+        });
       });
-    });
+    }
   } else {
     const minScore = getMinViralScore();
     const displayScripts = sortScriptsByViralScore(scripts);
@@ -658,7 +867,7 @@ function renderResult(result, { skipPersist = false } = {}) {
       .join("")}</div>
       <div class="actions-row" style="margin-top:8px">
         <button type="button" class="ghost" id="btn-copy-all-scripts">复制全部文案</button>
-        <button type="button" class="ghost" id="btn-view-raw-scripts">查看模型原文</button>
+        ${String(lastRawOutput || "").trim() ? '<button type="button" class="ghost" id="btn-view-raw-scripts">查看模型原文</button>' : ""}
       </div>`;
 
     $("scripts").querySelectorAll(".script-card").forEach((row) => {
@@ -782,12 +991,26 @@ async function optimizeScripts(indices) {
     };
     renderResult(lastGenerateResult);
 
-    const scoreBits = updated
-      .filter((s) => Number.isInteger(s.viralScore))
-      .map((s) => `${s.index}→${s.viralScore}%`)
-      .join("，");
+    const optResults = Array.isArray(res.result?.optimization?.results)
+      ? res.result.optimization.results
+      : [];
+    const scoreBits = optResults.length
+      ? optResults
+          .map(
+            (r) =>
+              `${r.index}: ${r.before ?? "—"}→${r.after ?? "—"}%`
+          )
+          .join("，")
+      : updated
+          .filter((s) => Number.isInteger(s.viralScore))
+          .map((s) => `${s.index}→${s.viralScore}%`)
+          .join("，");
+    const attempts = Number(res.result?.optimization?.attempts || 0);
+    const keptPrevious = Number(res.result?.optimization?.keptPrevious || 0);
     let msg = `已优化 ${updated.length} 条`;
     if (scoreBits) msg += `：${scoreBits}`;
+    if (attempts > 1) msg += `（自动尝试 ${attempts} 轮）`;
+    if (keptPrevious > 0) msg += `；${keptPrevious} 条新稿未提分，已保留原版本`;
     if (res.result?.viralScoringOk === false) {
       msg += `（评分失败：${res.result.viralScoringError || "未知"}）`;
     }
@@ -812,8 +1035,69 @@ async function loadDefaults() {
   } catch {
     /* 离线时沿用本地 */
   }
+
   const session = await loadPanelSession();
-  const restored = applySession(session);
+  const active = await getActiveTabInfo();
+  const activeKey = normalizePageCacheKey(active?.url);
+  const sessionKey = normalizePageCacheKey(session?.url);
+
+  if (session) applyGlobalSession(session);
+
+  let restored = false;
+  let restoredFromCache = false;
+
+  if (session) {
+    if (!activeKey) {
+      applyPageWorkspace(session);
+      currentPageKey = sessionKey;
+      restored = true;
+    } else if (sessionKey && sessionKey === activeKey) {
+      applyPageWorkspace(session);
+      currentPageKey = activeKey;
+      lastUrl = active.url || session.url;
+      lastPlatform = active.platform || session.platform || "unknown";
+      restored = true;
+    } else {
+      if (
+        session.url &&
+        (session.pageRead || workspaceHasContent(session))
+      ) {
+        await saveCachedPage(session.url, workspaceFromSession(session));
+      }
+      const cached = await loadCachedPage(active.url);
+      if (cached?.workspace) {
+        applyPageWorkspace(cached.workspace);
+        currentPageKey = activeKey;
+        lastUrl = active.url;
+        lastPlatform = active.platform;
+        pageRead = Boolean(cached.workspace.pageRead);
+        restored = true;
+        restoredFromCache = true;
+      } else {
+        resetPageWorkspace();
+        currentPageKey = activeKey;
+        lastUrl = active.url;
+        lastPlatform = active.platform;
+        pageRead = false;
+      }
+    }
+  } else if (activeKey) {
+    const cached = await loadCachedPage(active.url);
+    currentPageKey = activeKey;
+    if (cached?.workspace) {
+      applyPageWorkspace(cached.workspace);
+      lastUrl = active.url;
+      lastPlatform = active.platform;
+      pageRead = Boolean(cached.workspace.pageRead);
+      restored = true;
+      restoredFromCache = true;
+    } else {
+      resetPageWorkspace();
+      lastUrl = active.url;
+      lastPlatform = active.platform;
+      pageRead = false;
+    }
+  }
 
   if (!restored || !$("field-niche").value) {
     $("field-niche").value = session?.niche || s.defaultNiche || "";
@@ -830,25 +1114,22 @@ async function loadDefaults() {
   refreshAllPreviews();
 
   if (!restored) {
-    if (!s.defaultNiche) setStatus("请先填写赛道（或去设置页设默认）");
-    try {
-      const queries = [
-        { active: true, lastFocusedWindow: true },
-        { active: true, currentWindow: true },
-      ];
-      for (const q of queries) {
-        const [tab] = await chrome.tabs.query(q);
-        if (tab?.url && !tab.url.startsWith("chrome-extension://")) {
-          lastUrl = tab.url;
-          lastPlatform = detectPlatform(new URL(tab.url).hostname);
-          break;
-        }
-      }
-    } catch {
-      /* ignore */
+    if (!s.defaultNiche) {
+      setStatus("请先填写赛道（或去设置页设默认）");
+    } else if (activeKey) {
+      setStatus("已切换链接，尚未读取。点「读取本页」开始。");
     }
+  } else if (restoredFromCache) {
+    setStatus("已从本地缓存恢复该链接上次读取的数据", "ok");
+  } else if (activeKey && !pageRead && !hasPageContent()) {
+    setStatus("已切换链接，尚未读取。点「读取本页」开始。");
   } else if (!statusEl.textContent || statusEl.textContent === "就绪") {
     setStatus("已恢复上次工作区内容", "ok");
+  }
+
+  if (activeKey && lastUrl) {
+    currentPageKey = activeKey;
+    await persistNow();
   }
 }
 
@@ -907,22 +1188,42 @@ window.addEventListener("pagehide", () => {
 });
 
 $("btn-extract").addEventListener("click", async () => {
+  try {
+    const active = await getActiveTabInfo();
+    if (active?.url && normalizePageCacheKey(active.url) !== currentPageKey) {
+      await switchToActiveUrl(active);
+    }
+  } catch {
+    /* 继续尝试读取，失败时再提示 */
+  }
+
   setStatus("正在读取本页…");
   try {
     const res = await chrome.runtime.sendMessage({ type: MSG.GET_TAB_EXTRACT });
     if (!res?.ok) throw new Error(res?.error || "读取失败");
-    fillPage(res.payload);
+    const payload = res.payload || {};
+    const payloadKey = normalizePageCacheKey(payload.url || lastUrl);
+    if (payloadKey && payloadKey !== currentPageKey && lastUrl) {
+      // 后台跟踪到的是另一个页面：先保存当前工作区，再清空页面数据
+      await persistNow();
+      resetPageWorkspace();
+      currentPageKey = payloadKey;
+    }
+    fillPage(payload);
+    pageRead = true;
+    const nextKey = normalizePageCacheKey(payload.url || lastUrl);
+    if (nextKey) currentPageKey = nextKey;
     await persistNow();
-    if (res.payload.asrCached || String(res.payload.scriptText || "").trim()) {
+    if (payload.asrCached || String(payload.scriptText || "").trim()) {
       return;
     }
     const settings = await getSettings();
     const needAsr =
       settings.asrAutoOnExtract !== false &&
-      Boolean(res.payload.mediaUrl) &&
+      Boolean(payload.mediaUrl) &&
       Boolean(String(settings.asrApiKey || "").trim());
     if (needAsr) {
-      await runAsr({ mediaUrl: res.payload.mediaUrl, force: false });
+      await runAsr({ mediaUrl: payload.mediaUrl, force: false });
     }
   } catch (e) {
     setStatus(`${e.message || e}\n可粘贴原文到「字幕/文案」后继续生成`, "error");
@@ -1022,4 +1323,5 @@ $("btn-confirm-playbook")?.addEventListener("click", () => {
 });
 
 bindEditor();
+bindActiveTabWatcher();
 loadDefaults();

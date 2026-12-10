@@ -1,0 +1,73 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { pickBetterScript, scriptScore, fillMissingFields } from "../shared/optimize-best.js";
+
+describe("scriptScore", () => {
+  it("returns integer score or null", () => {
+    assert.equal(scriptScore({ viralScore: 0 }), 0);
+    assert.equal(scriptScore({ viralScore: 81 }), 81);
+    assert.equal(scriptScore({ viralScore: 81.5 }), null);
+    assert.equal(scriptScore({}), null);
+    assert.equal(scriptScore(null), null);
+  });
+});
+
+describe("fillMissingFields", () => {
+  it("fills empty optimized fields from previous script", () => {
+    const previous = {
+      index: 1,
+      subtitleScript: "原字幕",
+      hook: "原钩子",
+      douyinTitle: "原标题",
+      douyinTopics: "#原话题",
+    };
+    const candidate = {
+      index: 1,
+      subtitleScript: "新字幕",
+      hook: "",
+      douyinTitle: "  ",
+    };
+    const out = fillMissingFields(previous, candidate);
+    assert.equal(out.subtitleScript, "新字幕");
+    assert.equal(out.hook, "原钩子");
+    assert.equal(out.douyinTitle, "原标题");
+    assert.equal(out.douyinTopics, "#原话题");
+  });
+});
+
+describe("pickBetterScript", () => {
+  it("keeps previous when optimized script scores lower", () => {
+    const previous = { index: 1, viralScore: 58, subtitleScript: "old" };
+    const candidate = { index: 1, viralScore: 52, subtitleScript: "new" };
+    const out = pickBetterScript(previous, candidate);
+    assert.equal(out.script, previous);
+    assert.equal(out.keptPrevious, true);
+    assert.equal(out.candidateScore, 52);
+  });
+
+  it("keeps previous on equal score", () => {
+    const previous = { index: 2, viralScore: 60 };
+    const candidate = { index: 2, viralScore: 60 };
+    assert.equal(pickBetterScript(previous, candidate).script, previous);
+  });
+
+  it("accepts candidate when score improves", () => {
+    const previous = { index: 1, viralScore: 58 };
+    const candidate = { index: 1, viralScore: 67 };
+    const out = pickBetterScript(previous, candidate);
+    assert.equal(out.script, candidate);
+    assert.equal(out.keptPrevious, false);
+  });
+
+  it("accepts first scored candidate when previous has no score", () => {
+    const previous = { index: 1 };
+    const candidate = { index: 1, viralScore: 49 };
+    assert.equal(pickBetterScript(previous, candidate).script, candidate);
+  });
+
+  it("never replaces previous with an unscored candidate", () => {
+    const previous = { index: 1, viralScore: 58 };
+    const candidate = { index: 1, subtitleScript: "new" };
+    assert.equal(pickBetterScript(previous, candidate).script, previous);
+  });
+});

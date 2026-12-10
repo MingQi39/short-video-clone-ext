@@ -26,6 +26,7 @@ import {
   scoreScriptsWithModel,
 } from "../shared/viral-score.js";
 import { mergeViralScores } from "../shared/parse-score.js";
+import { pickBetterScript, fillMissingFields } from "../shared/optimize-best.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { transcribeWithCandidates, guessAudioFormat } from "../shared/asr.js";
@@ -334,29 +335,11 @@ async function handleRegenerateScript(payload) {
   };
 }
 
-async function handleRegenerateScripts(payload) {
-  const ctx = await resolveGenerateContext(payload);
-  const allScripts = Array.isArray(payload.scripts) ? payload.scripts : [];
-  const indices = [...new Set((payload.indices || []).map(Number))].filter(
-    (i) => Number.isInteger(i) && i >= 1 && i <= 5
-  );
-  indices.sort((a, b) => a - b);
-  if (!indices.length) throw new Error("请选择要优化的文案");
+const MAX_OPTIMIZE_ROUNDS = 2;
 
-  const items = indices.map((index) => {
-    const script =
-      allScripts.find((s) => s.index === index) ||
-      (payload.script?.index === index ? payload.script : null);
-    if (!script) throw new Error(`缺少文案 ${index}`);
-    return {
-      script,
-      previousScore: script.viralScore,
-      previousReason: script.viralReason,
-    };
-  });
-
+async function generateOptimizedScripts(ctx, items, indices) {
   let userPrompt;
-  if (indices.length === 1) {
+  if (items.length === 1) {
     const one = items[0];
     userPrompt = buildRegenerateScriptPrompt({
       platform: ctx.page.platform,
@@ -385,33 +368,127 @@ async function handleRegenerateScripts(payload) {
       { role: "system", content: OPTIMIZE_SYSTEM },
       { role: "user", content: userPrompt },
     ],
+    temperature: 0.7,
   });
 
   const parsed = parseGenerationOutput(raw);
-  const nextScripts = [];
+  const out = [];
   for (const index of indices) {
     const next =
       parsed.scripts.find((s) => s.index === index) ||
       pickScriptFromModelOutput(raw, index);
     if (!next) throw new Error(`未能解析优化后的文案 ${index}，请重试`);
-    nextScripts.push(next);
+    const previous = items.find((x) => x.script.index === index)?.script;
+    out.push(previous ? fillMissingFields(previous, next) : next);
+  }
+  return out;
+}
+
+async function handleRegenerateScripts(payload) {
+  const ctx = await resolveGenerateContext(payload);
+  const allScripts = Array.isArray(payload.scripts) ? payload.scripts : [];
+  const indices = [...new Set((payload.indices || []).map(Number))].filter(
+    (i) => Number.isInteger(i) && i >= 1 && i <= 5
+  );
+  indices.sort((a, b) => a - b);
+  if (!indices.length) throw new Error("请选择要优化的文案");
+
+  const items = indices.map((index) => {
+    const script =
+      allScripts.find((s) => s.index === index) ||
+      (payload.script?.index === index ? payload.script : null);
+    if (!script) throw new Error(`缺少文案 ${index}`);
+    return { script };
+  });
+
+  // 以原稿为基线，后续每轮只接受严格更高分的版本，避免越优化越低。
+  const bestById = new Map(items.map(({ script }) => [script.index, script]));
+  const baselineById = new Map(bestById);
+  let pending = [...items];
+  let attempts = 0;
+  let scoringOk = false;
+  let scoringError = "";
+
+  while (pending.length && attempts < MAX_OPTIMIZE_ROUNDS) {
+    attempts += 1;
+    const roundItems = pending.map(({ script }) => {
+      const best = bestById.get(script.index) || script;
+      return {
+        script: best,
+        previousScore: best.viralScore,
+        previousReason: best.viralReason,
+      };
+    });
+
+    let nextScripts;
+    try {
+      nextScripts = await generateOptimizedScripts(
+        ctx,
+        roundItems,
+        roundItems.map((x) => x.script.index)
+      );
+    } catch (e) {
+      // 第一轮就失败则报错；重试轮失败则保留上一轮较好的结果。
+      if (attempts === 1) throw e;
+      break;
+    }
+
+    let scored;
+    try {
+      scored = await scoreOptimizedScripts(ctx, nextScripts);
+      scoringOk = true;
+      scoringError = "";
+    } catch (e) {
+      scoringError = String(e?.message || e);
+      break;
+    }
+
+    for (const candidate of scored) {
+      const previous = bestById.get(candidate.index);
+      if (!previous) continue;
+      const picked = pickBetterScript(previous, candidate);
+      bestById.set(candidate.index, picked.script || previous);
+    }
+
+    pending = pending.filter(({ script }) => {
+      const best = bestById.get(script.index);
+      return (
+        !Number.isInteger(best?.viralScore) || best.viralScore < ctx.minViralScore
+      );
+    });
   }
 
-  try {
-    const scored = await scoreOptimizedScripts(ctx, nextScripts);
-    return {
-      scripts: scored,
-      viralScoringOk: true,
-      minViralScore: ctx.minViralScore,
-    };
-  } catch (e) {
-    return {
-      scripts: nextScripts,
-      viralScoringOk: false,
-      viralScoringError: String(e?.message || e),
-      minViralScore: ctx.minViralScore,
-    };
-  }
+  const scripts = indices
+    .map((index) => bestById.get(index))
+    .filter(Boolean);
+  const keptPrevious = items.filter(({ script }) => {
+    const before = baselineById.get(script.index)?.viralScore;
+    const after = bestById.get(script.index)?.viralScore;
+    return (
+      Number.isInteger(before) &&
+      Number.isInteger(after) &&
+      after <= before
+    );
+  }).length;
+
+  return {
+    scripts,
+    viralScoringOk: scoringOk,
+    viralScoringError: scoringOk ? "" : scoringError,
+    minViralScore: ctx.minViralScore,
+    optimization: {
+      attempts,
+      keptPrevious,
+      results: items.map(({ script }) => {
+        const best = bestById.get(script.index);
+        return {
+          index: script.index,
+          before: Number.isInteger(script.viralScore) ? script.viralScore : null,
+          after: Number.isInteger(best?.viralScore) ? best.viralScore : null,
+        };
+      }),
+    },
+  };
 }
 
 async function handleRunAsr(payload = {}) {

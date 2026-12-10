@@ -16,7 +16,7 @@
   <main class="stack">
     <div class="toolbar toolbar-main">
       <div class="toolbar-row">
-        <button type="button" id="btn-extract">读取本页</button>
+        <button type="button" id="btn-extract" title="读取当前链接；回到读过的链接会自动恢复上次数据">读取本页</button>
         <button type="button" id="btn-asr">语音转口播</button>
       </div>
       <button type="button" class="primary toolbar-cta" id="btn-generate">分析并生成</button>
@@ -58,7 +58,7 @@
     <section class="section" aria-labelledby="sec-source">
       <div class="section-head">
         <h2 class="section-title" id="sec-source">本页素材</h2>
-        <span class="section-hint">点击卡片查看 / 编辑全文</span>
+        <span class="section-hint">空字段可直接填写 · 已有内容点击查看</span>
       </div>
 
       <div class="meta-row">
@@ -71,27 +71,27 @@
         <button type="button" class="preview-tile" data-field="title" data-label="标题" data-placeholder="点击填写标题">
           <span class="preview-label">标题</span>
           <span class="preview-text" id="preview-title">未填写</span>
-          <span class="preview-action">查看</span>
+          <span class="preview-action">填写</span>
         </button>
         <button type="button" class="preview-tile" data-field="description" data-label="简介 / 作品文案" data-placeholder="点击填写简介">
           <span class="preview-label">简介 / 作品文案</span>
           <span class="preview-text" id="preview-description">未填写</span>
-          <span class="preview-action">查看</span>
+          <span class="preview-action">填写</span>
         </button>
         <button type="button" class="preview-tile" data-field="script" data-label="字幕 / 口播" data-placeholder="优先平台字幕；可语音转口播或粘贴">
           <span class="preview-label">字幕 / 口播</span>
           <span class="preview-text" id="preview-script">未填写</span>
-          <span class="preview-action">查看</span>
+          <span class="preview-action">填写</span>
         </button>
         <button type="button" class="preview-tile" data-field="comments" data-label="热评" data-placeholder="每行一条有效评论">
           <span class="preview-label">热评</span>
           <span class="preview-text" id="preview-comments">未填写</span>
-          <span class="preview-action">查看</span>
+          <span class="preview-action">填写</span>
         </button>
         <button type="button" class="preview-tile" data-field="prompt-override" data-label="本次 Prompt 微调" data-placeholder="可选，不覆盖默认 Prompt">
           <span class="preview-label">Prompt 微调</span>
           <span class="preview-text" id="preview-prompt-override">未使用</span>
-          <span class="preview-action">编辑</span>
+          <span class="preview-action">设置</span>
         </button>
       </div>
 
@@ -111,7 +111,7 @@
         <button type="button" class="preview-tile" id="analysis-tile" disabled data-readonly="1">
           <span class="preview-label">拆解报告</span>
           <span class="preview-text" id="preview-analysis">尚未生成</span>
-          <span class="preview-action">查看</span>
+          <span class="preview-action">未生成</span>
         </button>
         <div class="playbook-callout" id="playbook-draft-callout" hidden>
           <p class="playbook-callout-text">

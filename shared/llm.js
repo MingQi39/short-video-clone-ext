@@ -4,7 +4,7 @@ export function buildChatCompletionsUrl(apiBaseUrl) {
   return `${base}/chat/completions`;
 }
 
-export async function chatCompletions({ apiBaseUrl, apiKey, model, messages, signal }) {
+export async function chatCompletions({ apiBaseUrl, apiKey, model, messages, signal, temperature = 0.8 }) {
   const url = buildChatCompletionsUrl(apiBaseUrl);
   const res = await fetch(url, {
     method: "POST",
@@ -12,7 +12,7 @@ export async function chatCompletions({ apiBaseUrl, apiKey, model, messages, sig
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({ model, messages, temperature: 0.8 }),
+    body: JSON.stringify({ model, messages, temperature }),
     signal,
   });
   if (!res.ok) {
