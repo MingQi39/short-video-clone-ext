@@ -3,6 +3,7 @@ import {
   getProvider,
   resolveApiBaseUrl,
   inferProviderId,
+  listProviders,
 } from "./providers.js";
 
 export const DEFAULT_SETTINGS = {
