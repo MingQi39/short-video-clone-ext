@@ -60,14 +60,16 @@
       </div>
       <label class="row">
         <input id="useBuiltinPrompt" type="checkbox" />
-        使用内置默认 Prompt（后续任务可编辑自定义）
+        使用内置默认 Prompt（勾选后忽略自定义框）
       </label>
       <label>
         自定义默认 Prompt
-        <textarea id="customPrompt" rows="6" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
+        <textarea id="customPrompt" rows="10" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
       </label>
+      <p class="msg">可用变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}}</p>
       <div class="actions">
         <button type="submit">保存</button>
+        <button type="button" id="btn-restore-builtin">恢复内置默认</button>
         <button type="button" id="btn-clear-key">清除 API Key</button>
       </div>
       <p class="msg" id="msg"></p>

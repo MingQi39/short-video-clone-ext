@@ -4,6 +4,7 @@ import {
   saveSettings,
   normalizeDurationSec,
 } from "../shared/settings.js";
+import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
 
 const $ = (id) => document.getElementById(id);
 const msg = $("msg");
@@ -55,6 +56,20 @@ $("btn-clear-key").addEventListener("click", async () => {
     await saveSettings({ apiKey: "" });
     $("apiKey").value = "";
     setMsg("已清除 API Key", "ok");
+  } catch (e) {
+    setMsg(String(e?.message || e), "error");
+  }
+});
+
+$("btn-restore-builtin").addEventListener("click", async () => {
+  $("customPrompt").value = BUILTIN_PROMPT;
+  $("useBuiltinPrompt").checked = true;
+  try {
+    await saveSettings({
+      customPrompt: BUILTIN_PROMPT,
+      useBuiltinPrompt: true,
+    });
+    setMsg("已恢复内置默认 Prompt", "ok");
   } catch (e) {
     setMsg(String(e?.message || e), "error");
   }
