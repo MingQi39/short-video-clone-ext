@@ -165,6 +165,48 @@
     return null;
   }
 
+  function extractStickerTexts(detail) {
+    const out = [];
+    const seen = new Set();
+    function add(t) {
+      const s = String(t || "").trim();
+      if (!s || s.length > 80) return;
+      if (/^https?:/i.test(s)) return;
+      if (seen.has(s)) return;
+      seen.add(s);
+      out.push(s);
+    }
+    function walk(node, d) {
+      if (!node || d > 10) return;
+      if (typeof node !== "object") return;
+      if (Array.isArray(node)) {
+        for (const item of node) walk(item, d + 1);
+        return;
+      }
+      for (const [k, v] of Object.entries(node)) {
+        const key = k.toLowerCase();
+        if (
+          typeof v === "string" &&
+          (key === "text" ||
+            key === "text_info" ||
+            key.endsWith("_text") ||
+            key === "content" ||
+            key === "subtitle_data")
+        ) {
+          add(v);
+        } else if (v && typeof v === "object") {
+          if (key.includes("text") || key.includes("sticker") || key.includes("caption")) {
+            if (typeof v.text === "string") add(v.text);
+            if (typeof v.content === "string") add(v.content);
+          }
+          walk(v, d + 1);
+        }
+      }
+    }
+    walk(detail?.interaction_stickers || detail?.interactionStickers || [], 0);
+    return out;
+  }
+
   async function fetchSubtitleScript(detail) {
     const tracks = collectCaptionTracks(detail);
     // 中文优先
@@ -182,6 +224,11 @@
       } catch {
         /* try next */
       }
+    }
+    // 退而求其次：文字贴纸（不是完整口播，但比空白有用）
+    const stickers = extractStickerTexts(detail);
+    if (stickers.length) {
+      return { text: stickers.join("\n"), source: "text_stickers" };
     }
     return { text: "", source: "none" };
   }

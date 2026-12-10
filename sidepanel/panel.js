@@ -40,9 +40,11 @@ function fillPage(page) {
   $("field-comments").value = (page.hotComments || []).join("\n");
   if (!page.scriptText) {
     setStatus(
-      "已读取作品文案。该视频未找到平台字幕轨，口播请自行粘贴（或换有字幕的视频再试）",
+      "已读作品文案。未找到平台 CC/字幕轨；画面烧录字（如「养乐多一瓶」）需 OCR，当前拿不到。请粘贴口播，或换带「字幕」开关的视频。",
       "error"
     );
+  } else if (page.scriptSource === "text_stickers") {
+    setStatus("已读到部分画面文字贴纸（非完整口播）。完整口播仍建议粘贴。", "ok");
   } else {
     setStatus("已读取本页（含平台字幕/口播）", "ok");
   }

@@ -5,6 +5,7 @@ import {
   captionFromAweme,
   parseRenderDataText,
   collectCaptionTracks,
+  extractStickerTexts,
   parseSubtitleText,
   stripHashtags,
 } from "../shared/douyin-aweme.js";
@@ -78,6 +79,15 @@ describe("parseSubtitleText", () => {
 describe("stripHashtags", () => {
   it("removes hash tags", () => {
     assert.equal(stripHashtags("好喝 #饮品 推荐"), "好喝 推荐");
+  });
+});
+
+describe("extractStickerTexts", () => {
+  it("collects text stickers", () => {
+    const texts = extractStickerTexts({
+      interaction_stickers: [{ text_info: { text: "养乐多一瓶" } }],
+    });
+    assert.deepEqual(texts, ["养乐多一瓶"]);
   });
 });
 

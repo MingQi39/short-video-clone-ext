@@ -110,6 +110,64 @@ export function collectCaptionTracks(detail) {
   return tracks;
 }
 
+/**
+ * 尝试从 interaction_stickers 等结构抽出「画面文字贴纸」文案。
+ * 注意：烧录进视频画面的字幕通常不在这里，需要 OCR，插件拿不到。
+ */
+export function extractStickerTexts(detail, depth = 0) {
+  const out = [];
+  const seen = new Set();
+
+  function add(t) {
+    const s = String(t || "").trim();
+    if (!s || s.length > 80) return;
+    if (/^https?:/i.test(s)) return;
+    if (seen.has(s)) return;
+    seen.add(s);
+    out.push(s);
+  }
+
+  function walk(node, d) {
+    if (!node || d > 10) return;
+    if (typeof node === "string") {
+      // 只在明确文字字段里收集，避免扫到无关长串
+      return;
+    }
+    if (typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item, d + 1);
+      return;
+    }
+    for (const [k, v] of Object.entries(node)) {
+      const key = k.toLowerCase();
+      if (
+        typeof v === "string" &&
+        (key === "text" ||
+          key === "text_info" ||
+          key.endsWith("_text") ||
+          key === "content" ||
+          key === "subtitle_data")
+      ) {
+        add(v);
+      } else if (v && typeof v === "object") {
+        if (key.includes("text") || key.includes("sticker") || key.includes("caption")) {
+          if (typeof v.text === "string") add(v.text);
+          if (typeof v.content === "string") add(v.content);
+        }
+        walk(v, d + 1);
+      }
+    }
+  }
+
+  const stickers = detail?.interaction_stickers || detail?.interactionStickers || [];
+  walk(stickers, 0);
+  // 部分结构把字幕数据直接挂在 sticker 上
+  for (const s of stickers) {
+    if (typeof s?.subtitle_data === "string") add(s.subtitle_data);
+  }
+  return out;
+}
+
 /** 解析 WebVTT / SRT / 部分 JSON 字幕为纯文本口播 */
 export function parseSubtitleText(raw) {
   const text = String(raw || "").replace(/^\uFEFF/, "").trim();
