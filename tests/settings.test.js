@@ -29,6 +29,7 @@ describe("validateSettingsForGenerate", () => {
   it("requires api + niche + duration", () => {
     const r = validateSettingsForGenerate({
       ...DEFAULT_SETTINGS,
+      providerId: "custom",
       apiBaseUrl: "",
       apiKey: "",
       model: "",
@@ -37,15 +38,16 @@ describe("validateSettingsForGenerate", () => {
     assert.equal(r.ok, false);
     assert.ok(r.errors.length >= 3);
   });
-  it("passes when filled", () => {
+  it("passes when filled with preset provider", () => {
     const r = validateSettingsForGenerate({
       ...DEFAULT_SETTINGS,
-      apiBaseUrl: "https://api.example.com/v1",
+      providerId: "deepseek",
       apiKey: "sk-test",
-      model: "gpt-test",
+      model: "deepseek-chat",
       defaultNiche: "饮品制作",
       defaultDurationSec: 30,
     });
     assert.equal(r.ok, true);
+    assert.match(r.apiBaseUrl, /deepseek/);
   });
 });

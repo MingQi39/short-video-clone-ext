@@ -63,7 +63,7 @@ async function handleGenerate(payload) {
   });
 
   const raw = await chatCompletions({
-    apiBaseUrl: settings.apiBaseUrl,
+    apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
     apiKey: settings.apiKey,
     model: settings.model,
     messages: [
