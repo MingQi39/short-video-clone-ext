@@ -1,0 +1,8 @@
+{
+  "name": "short-video-clone-ext",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js"
+  }
+}

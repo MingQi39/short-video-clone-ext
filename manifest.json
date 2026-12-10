@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "短视频爆款工坊",
+  "version": "0.1.0",
+  "description": "读取抖音/小红书页文案，拆解爆款并按赛道与时长改写",
+  "permissions": ["storage", "sidePanel", "activeTab", "scripting"],
+  "host_permissions": [
+    "https://*.douyin.com/*",
+    "https://www.douyin.com/*",
+    "https://*.xiaohongshu.com/*",
+    "https://www.xiaohongshu.com/*",
+    "https://*/*"
+  ],
+  "background": {
+    "service_worker": "background/service-worker.js",
+    "type": "module"
+  },
+  "side_panel": {
+    "default_path": "sidepanel/index.html"
+  },
+  "action": {
+    "default_title": "短视频爆款工坊"
+  },
+  "content_scripts": [
+    {
+      "matches": ["*://*.douyin.com/*", "*://www.douyin.com/*"],
+      "js": ["content/extract.js", "content/douyin.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["*://*.xiaohongshu.com/*", "*://www.xiaohongshu.com/*"],
+      "js": ["content/extract.js", "content/xhs.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}
