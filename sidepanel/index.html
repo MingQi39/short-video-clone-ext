@@ -53,6 +53,7 @@
   <main class="stack">
     <div class="row">
       <button type="button" id="btn-extract">读取本页</button>
+      <button type="button" id="btn-asr">语音转口播</button>
       <button type="button" id="btn-generate">分析并生成</button>
       <button type="button" id="btn-confirm-playbook" disabled>确认沉淀</button>
     </div>
@@ -79,7 +80,7 @@
     <label>作者（只读参考）<input id="field-author" type="text" readonly /></label>
     <label>标题（取自文案首行）<textarea id="field-title" rows="2"></textarea></label>
     <label>简介/作品文案<textarea id="field-description" rows="3"></textarea></label>
-    <label>字幕/口播文案<textarea id="field-script" rows="5" placeholder="优先填平台字幕轨；没有字幕时留空，请粘贴口播原文"></textarea></label>
+    <label>字幕/口播文案<textarea id="field-script" rows="5" placeholder="优先平台字幕；没有可点「语音转口播」，或手动粘贴"></textarea></label>
     <label>热评（每行一条）<textarea id="field-comments" rows="3"></textarea></label>
 
     <details>

@@ -261,6 +261,30 @@
     };
   }
 
+  function extractMediaUrl(detail) {
+    if (!detail) return "";
+    const candidates = [];
+    const pushList = (list) => {
+      if (!Array.isArray(list)) return;
+      for (const u of list) {
+        if (typeof u === "string" && /^https?:/i.test(u)) candidates.push(u);
+        if (u?.src && /^https?:/i.test(u.src)) candidates.push(u.src);
+      }
+    };
+    const video = detail.video || {};
+    pushList(video.play_addr?.url_list);
+    pushList(video.playAddr?.urlList || video.playAddr);
+    pushList(video.download_addr?.url_list);
+    pushList(video.downloadAddr?.urlList);
+    if (typeof video.playApi === "string") {
+      const api = video.playApi.startsWith("//") ? `https:${video.playApi}` : video.playApi;
+      if (/^https?:/i.test(api)) candidates.push(api);
+    }
+    pushList(detail.music?.play_url?.url_list);
+    pushList(detail.music?.playUrl?.urlList);
+    return candidates.find((u) => /^https?:/i.test(u)) || "";
+  }
+
   async function extractDouyinPage() {
     const aweme = readEmbeddedAweme();
     if (aweme) {
@@ -276,6 +300,7 @@
         hotComments: commentsFromDom,
         author: nickname,
         scriptSource: sub.source,
+        mediaUrl: extractMediaUrl(aweme),
       });
     }
 
@@ -288,6 +313,7 @@
       hotComments: dom.hotComments,
       author: dom.author,
       scriptSource: "none",
+      mediaUrl: "",
     });
   }
 

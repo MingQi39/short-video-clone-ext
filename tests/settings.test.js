@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalizeDurationSec,
   validateSettingsForGenerate,
+  validateAsrSettings,
   DEFAULT_SETTINGS,
 } from "../shared/settings.js";
 
@@ -49,5 +50,30 @@ describe("validateSettingsForGenerate", () => {
     });
     assert.equal(r.ok, true);
     assert.match(r.apiBaseUrl, /deepseek/);
+  });
+  it("chat validation does not require ASR key", () => {
+    const r = validateSettingsForGenerate({
+      ...DEFAULT_SETTINGS,
+      providerId: "deepseek",
+      apiKey: "sk-chat",
+      asrApiKey: "",
+      model: "deepseek-chat",
+      defaultNiche: "饮品制作",
+      defaultDurationSec: 30,
+    });
+    assert.equal(r.ok, true);
+  });
+});
+
+describe("validateAsrSettings", () => {
+  it("requires asrApiKey", () => {
+    const r = validateAsrSettings({ ...DEFAULT_SETTINGS, asrApiKey: "" });
+    assert.equal(r.ok, false);
+  });
+  it("passes with asr key and default resource", () => {
+    const r = validateAsrSettings({ ...DEFAULT_SETTINGS, asrApiKey: "asr-key" });
+    assert.equal(r.ok, true);
+    assert.equal(r.apiKey, "asr-key");
+    assert.equal(r.resourceId, "volc.seedasr.auc");
   });
 });

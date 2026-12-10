@@ -14,6 +14,7 @@ export function emptyPageContent(partial = {}) {
     scriptText: partial.scriptText || "",
     author: partial.author || "",
     scriptSource: partial.scriptSource || "",
+    mediaUrl: partial.mediaUrl || "",
     hotComments: Array.isArray(partial.hotComments) ? partial.hotComments : [],
     capturedAt: partial.capturedAt || new Date().toISOString(),
   };

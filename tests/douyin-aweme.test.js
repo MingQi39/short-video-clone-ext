@@ -6,6 +6,7 @@ import {
   parseRenderDataText,
   collectCaptionTracks,
   extractStickerTexts,
+  extractMediaUrlFromAweme,
   parseSubtitleText,
   stripHashtags,
 } from "../shared/douyin-aweme.js";
@@ -88,6 +89,15 @@ describe("extractStickerTexts", () => {
       interaction_stickers: [{ text_info: { text: "养乐多一瓶" } }],
     });
     assert.deepEqual(texts, ["养乐多一瓶"]);
+  });
+});
+
+describe("extractMediaUrlFromAweme", () => {
+  it("picks first https play addr", () => {
+    const url = extractMediaUrlFromAweme({
+      video: { play_addr: { url_list: ["https://cdn.example/v.mp4"] } },
+    });
+    assert.equal(url, "https://cdn.example/v.mp4");
   });
 });
 

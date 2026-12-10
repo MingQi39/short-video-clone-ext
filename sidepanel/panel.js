@@ -7,6 +7,7 @@ const statusEl = $("status");
 let lastDraftId = null;
 let lastPlatform = "unknown";
 let lastUrl = "";
+let lastMediaUrl = "";
 
 function setStatus(text, kind = "") {
   statusEl.textContent = text;
@@ -26,27 +27,56 @@ function readPageFromForm() {
     title: $("field-title").value.trim(),
     description: $("field-description").value.trim(),
     scriptText: $("field-script").value.trim(),
+    mediaUrl: lastMediaUrl,
     hotComments: comments,
   });
 }
 
-function fillPage(page) {
+function fillPage(page, { skipStatus = false } = {}) {
   lastPlatform = page.platform || "unknown";
   lastUrl = page.url || "";
+  lastMediaUrl = page.mediaUrl || "";
   if ($("field-author")) $("field-author").value = page.author || "";
   $("field-title").value = page.title || "";
   $("field-description").value = page.description || "";
   $("field-script").value = page.scriptText || "";
   $("field-comments").value = (page.hotComments || []).join("\n");
+  if (skipStatus) return;
   if (!page.scriptText) {
     setStatus(
-      "已读作品文案。未找到平台 CC/字幕轨；画面烧录字（如「养乐多一瓶」）需 OCR，当前拿不到。请粘贴口播，或换带「字幕」开关的视频。",
+      page.mediaUrl
+        ? "已读作品文案，但无平台字幕。可点「语音转口播」，或手动粘贴口播。"
+        : "已读作品文案。未找到字幕轨与音视频地址；请粘贴口播，或刷新页面后重试。",
       "error"
     );
   } else if (page.scriptSource === "text_stickers") {
-    setStatus("已读到部分画面文字贴纸（非完整口播）。完整口播仍建议粘贴。", "ok");
+    setStatus("已读到部分画面文字贴纸（非完整口播）。完整口播可点「语音转口播」或粘贴。", "ok");
+  } else if (page.scriptSource === "asr") {
+    setStatus("已用 ASR 写入口播文案", "ok");
   } else {
     setStatus("已读取本页（含平台字幕/口播）", "ok");
+  }
+}
+
+async function runAsr({ mediaUrl, force = false } = {}) {
+  if (!force && $("field-script").value.trim()) return false;
+  setStatus("正在语音转口播（ASR）…");
+  $("btn-asr").disabled = true;
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: MSG.RUN_ASR,
+      payload: { mediaUrl: mediaUrl || lastMediaUrl || "" },
+    });
+    if (!res?.ok) throw new Error(res?.error || "ASR 失败");
+    $("field-script").value = res.result.text || "";
+    if (res.result.mediaUrl) lastMediaUrl = res.result.mediaUrl;
+    setStatus("ASR 完成，已写入口播文案", "ok");
+    return true;
+  } catch (e) {
+    setStatus(String(e?.message || e), "error");
+    return false;
+  } finally {
+    $("btn-asr").disabled = false;
   }
 }
 
@@ -157,10 +187,22 @@ $("btn-extract").addEventListener("click", async () => {
     const res = await chrome.runtime.sendMessage({ type: MSG.GET_TAB_EXTRACT });
     if (!res?.ok) throw new Error(res?.error || "读取失败");
     fillPage(res.payload);
-    setStatus("已读取本页（可编辑）", "ok");
+    const settings = await getSettings();
+    const needAsr =
+      settings.asrAutoOnExtract !== false &&
+      !String(res.payload.scriptText || "").trim() &&
+      Boolean(res.payload.mediaUrl) &&
+      Boolean(String(settings.asrApiKey || "").trim());
+    if (needAsr) {
+      await runAsr({ mediaUrl: res.payload.mediaUrl, force: true });
+    }
   } catch (e) {
     setStatus(`${e.message || e}\n可粘贴原文到「字幕/文案」后继续生成`, "error");
   }
+});
+
+$("btn-asr").addEventListener("click", async () => {
+  await runAsr({ force: true });
 });
 
 $("btn-generate").addEventListener("click", async () => {

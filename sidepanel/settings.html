@@ -22,6 +22,19 @@
     .actions { display: flex; flex-wrap: wrap; gap: 8px; }
     .hint { font-size: 12px; color: var(--muted); margin: 0; }
     .hidden { display: none !important; }
+    fieldset {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 12px;
+      margin: 0;
+      display: grid;
+      gap: 10px;
+    }
+    legend {
+      font-size: 13px;
+      font-weight: 650;
+      padding: 0 6px;
+    }
   </style>
 </head>
 <body>
@@ -34,58 +47,84 @@
   </header>
   <main>
     <form id="settings-form">
-      <label>
-        服务商
-        <select id="providerId"></select>
-      </label>
-      <p class="hint" id="provider-hint"></p>
+      <fieldset>
+        <legend>① 对话改写（分析 / 生成文案）</legend>
+        <p class="hint">用于爆款拆解与 5 条改写。豆包请填火山「方舟」接入点 ID。</p>
+        <label>
+          服务商
+          <select id="providerId"></select>
+        </label>
+        <p class="hint" id="provider-hint"></p>
+        <label id="base-url-wrap" class="hidden">
+          API Base URL（仅自定义）
+          <input id="apiBaseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" />
+        </label>
+        <label>
+          对话 API Key
+          <input id="apiKey" type="password" placeholder="sk-... / 方舟 API Key" autocomplete="off" />
+        </label>
+        <label>
+          对话模型
+          <select id="model"></select>
+        </label>
+        <label id="custom-model-wrap" class="hidden">
+          自定义模型 / 接入点 ID
+          <input id="customModel" type="text" placeholder="例如 ep-xxxxxxxx" autocomplete="off" />
+        </label>
+      </fieldset>
 
-      <label id="base-url-wrap" class="hidden">
-        API Base URL（仅自定义）
-        <input id="apiBaseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" />
-      </label>
+      <fieldset>
+        <legend>② 口播 ASR（豆包语音 · 录音文件识别）</legend>
+        <p class="hint">用于把视频音轨转成口播文案。Key 来自豆包语音控制台，不是方舟 Chat Key。</p>
+        <label>
+          ASR API Key
+          <input id="asrApiKey" type="password" placeholder="豆包语音 API Key" autocomplete="off" />
+        </label>
+        <label>
+          ASR 资源 ID
+          <select id="asrResourceId">
+            <option value="volc.seedasr.auc">volc.seedasr.auc（录音文件识别 2.0，推荐）</option>
+            <option value="volc.bigasr.auc">volc.bigasr.auc（1.0）</option>
+          </select>
+        </label>
+        <label class="row">
+          <input id="asrAutoOnExtract" type="checkbox" />
+          读取本页时若无字幕，自动尝试 ASR
+        </label>
+      </fieldset>
 
-      <label>
-        API Key
-        <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
-      </label>
+      <fieldset>
+        <legend>创作默认</legend>
+        <label>
+          默认赛道
+          <input id="defaultNiche" type="text" placeholder="如：饮品制作" autocomplete="off" />
+        </label>
+        <label>
+          默认时长（秒）
+          <input id="defaultDurationSec" type="number" min="1" max="300" step="1" />
+        </label>
+        <div class="row presets" id="duration-presets">
+          <button type="button" data-sec="15">15</button>
+          <button type="button" data-sec="30">30</button>
+          <button type="button" data-sec="45">45</button>
+          <button type="button" data-sec="60">60</button>
+        </div>
+        <label class="row">
+          <input id="useBuiltinPrompt" type="checkbox" />
+          使用内置默认 Prompt（勾选后忽略自定义框）
+        </label>
+        <label>
+          自定义默认 Prompt
+          <textarea id="customPrompt" rows="8" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
+        </label>
+        <p class="msg">可用变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}}</p>
+      </fieldset>
 
-      <label>
-        模型
-        <select id="model"></select>
-      </label>
-      <label id="custom-model-wrap" class="hidden">
-        自定义模型 ID
-        <input id="customModel" type="text" placeholder="例如接入点 ID / 模型名" autocomplete="off" />
-      </label>
-
-      <label>
-        默认赛道
-        <input id="defaultNiche" type="text" placeholder="如：饮品制作" autocomplete="off" />
-      </label>
-      <label>
-        默认时长（秒）
-        <input id="defaultDurationSec" type="number" min="1" max="300" step="1" />
-      </label>
-      <div class="row presets" id="duration-presets">
-        <button type="button" data-sec="15">15</button>
-        <button type="button" data-sec="30">30</button>
-        <button type="button" data-sec="45">45</button>
-        <button type="button" data-sec="60">60</button>
-      </div>
-      <label class="row">
-        <input id="useBuiltinPrompt" type="checkbox" />
-        使用内置默认 Prompt（勾选后忽略自定义框）
-      </label>
-      <label>
-        自定义默认 Prompt
-        <textarea id="customPrompt" rows="10" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
-      </label>
-      <p class="msg">可用变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}}</p>
       <div class="actions">
         <button type="submit">保存</button>
-        <button type="button" id="btn-restore-builtin">恢复内置默认</button>
-        <button type="button" id="btn-clear-key">清除 API Key</button>
+        <button type="button" id="btn-restore-builtin">恢复内置 Prompt</button>
+        <button type="button" id="btn-clear-chat-key">清除对话 Key</button>
+        <button type="button" id="btn-clear-asr-key">清除 ASR Key</button>
       </div>
       <p class="msg" id="msg"></p>
     </form>

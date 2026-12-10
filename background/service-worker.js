@@ -1,4 +1,10 @@
-import { getSettings, validateSettingsForGenerate, saveSettings } from "../shared/settings.js";
+import {
+  getSettings,
+  validateSettingsForGenerate,
+  validateAsrSettings,
+  saveSettings,
+  seedLocalDefaults,
+} from "../shared/settings.js";
 import { buildGenerationPrompt } from "../shared/prompt.js";
 import {
   listEntries,
@@ -11,12 +17,15 @@ import { chatCompletions } from "../shared/llm.js";
 import { parseGenerationOutput } from "../shared/parse.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
+import { transcribeAudioUrl } from "../shared/asr.js";
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+  seedLocalDefaults().catch(() => {});
 });
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
+seedLocalDefaults().catch(() => {});
 
 async function extractActiveTab() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -92,6 +101,28 @@ async function handleGenerate(payload) {
   return { ...parsed, draftId: draft.id, durationSec: check.durationSec, niche };
 }
 
+async function handleRunAsr(payload = {}) {
+  const settings = await getSettings();
+  const check = validateAsrSettings(settings);
+  if (!check.ok) throw new Error(check.error);
+
+  let mediaUrl = String(payload.mediaUrl || "").trim();
+  if (!mediaUrl) {
+    const page = await extractActiveTab();
+    mediaUrl = String(page?.mediaUrl || "").trim();
+  }
+  if (!mediaUrl) {
+    throw new Error("未找到可转写的音视频地址。请刷新抖音页后重试，或手动粘贴口播");
+  }
+
+  const { text, requestId } = await transcribeAudioUrl({
+    apiKey: check.apiKey,
+    audioUrl: mediaUrl,
+    resourceId: check.resourceId,
+  });
+  return { text, mediaUrl, requestId, scriptSource: "asr" };
+}
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg?.type === MSG.GET_TAB_EXTRACT) {
@@ -105,6 +136,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === MSG.CONFIRM_PLAYBOOK) {
       const entry = await confirmEntry(msg.payload?.draftId);
       return { ok: true, entry };
+    }
+    if (msg?.type === MSG.RUN_ASR) {
+      const result = await handleRunAsr(msg.payload || {});
+      return { ok: true, result };
     }
     return { ok: false, error: "未知消息类型" };
   })()
