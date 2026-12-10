@@ -8,23 +8,44 @@ function newTaskId() {
   return `asr_${Date.now()}_${Math.random().toString(16).slice(2)}`;
 }
 
-function guessFormat(url) {
+export function guessAudioFormat(url, kind = "video") {
   const u = String(url || "").toLowerCase();
   if (u.includes(".wav")) return "wav";
   if (u.includes(".m4a")) return "m4a";
   if (u.includes(".aac")) return "aac";
   if (u.includes(".ogg")) return "ogg";
-  return "mp3";
+  if (u.includes(".mp3")) return "mp3";
+  if (u.includes(".mp4") || u.includes(".m3u8")) return "mp4";
+  if (kind === "music") return "mp3";
+  // 抖音等短视频直链多无后缀，按 mp4；误用 mp3 易得到「静音」
+  return "mp4";
+}
+
+function formatAsrError(status, message) {
+  if (status === "20000003") {
+    return (
+      "ASR 未识别到人声（返回静音）。常见原因：拿到的是 BGM、或抖音直链对服务端不可播。" +
+      "请手动粘贴口播，或换一条带清晰口播的视频再试。"
+    );
+  }
+  return `ASR 失败：${status} ${message || ""}`.trim();
 }
 
 /**
  * 提交豆包录音文件识别任务（标准版：submit + query）
  */
-export async function submitAsrTask({ apiKey, audioUrl, resourceId = DEFAULT_ASR_RESOURCE_ID }) {
+export async function submitAsrTask({
+  apiKey,
+  audioUrl,
+  resourceId = DEFAULT_ASR_RESOURCE_ID,
+  format,
+  kind = "video",
+}) {
   if (!apiKey) throw new Error("请先配置 ASR API Key（豆包语音）");
   if (!audioUrl) throw new Error("未找到可转写的音轨地址");
 
   const requestId = newTaskId();
+  const audioFormat = format || guessAudioFormat(audioUrl, kind);
   const res = await fetch(SUBMIT_URL, {
     method: "POST",
     headers: {
@@ -37,7 +58,7 @@ export async function submitAsrTask({ apiKey, audioUrl, resourceId = DEFAULT_ASR
     body: JSON.stringify({
       audio: {
         url: audioUrl,
-        format: guessFormat(audioUrl),
+        format: audioFormat,
       },
       request: {
         model_name: "bigmodel",
@@ -52,7 +73,7 @@ export async function submitAsrTask({ apiKey, audioUrl, resourceId = DEFAULT_ASR
   const status = res.headers.get("X-Api-Status-Code") || "";
   const message = res.headers.get("X-Api-Message") || "";
   if (status && status !== "20000000") {
-    throw new Error(`ASR 提交失败：${status} ${message}`);
+    throw new Error(formatAsrError(status, message) || `ASR 提交失败：${status} ${message}`);
   }
   if (!res.ok) {
     const text = await res.text().catch(() => "");
@@ -93,16 +114,17 @@ export async function transcribeAudioUrl({
   apiKey,
   audioUrl,
   resourceId = DEFAULT_ASR_RESOURCE_ID,
+  format,
+  kind = "video",
   maxAttempts = 30,
   intervalMs = 3000,
 }) {
-  const requestId = await submitAsrTask({ apiKey, audioUrl, resourceId });
+  const requestId = await submitAsrTask({ apiKey, audioUrl, resourceId, format, kind });
 
   for (let i = 0; i < maxAttempts; i++) {
     await new Promise((r) => setTimeout(r, intervalMs));
     const { status, message, body } = await queryAsrTask({ apiKey, requestId, resourceId });
 
-    // 成功
     if (status === "20000000") {
       const text =
         body?.result?.text ||
@@ -112,12 +134,44 @@ export async function transcribeAudioUrl({
       if (!String(text).trim()) throw new Error("ASR 成功但未返回文本");
       return { text: String(text).trim(), requestId };
     }
-    // 处理中 / 排队
     if (status === "20000001" || status === "20000002") continue;
-    // 其他失败
-    if (status) throw new Error(`ASR 失败：${status} ${message}`);
+    if (status) throw new Error(formatAsrError(status, message));
   }
   throw new Error("ASR 超时：请稍后重试，或手动粘贴口播");
 }
 
-export { extractMediaUrlFromAweme } from "./douyin-aweme.js";
+/**
+ * 按候选列表依次尝试（静音/失败则换下一条直链）。
+ * @param {{ url: string, format?: string, kind?: string }[]} candidates
+ */
+export async function transcribeWithCandidates({
+  apiKey,
+  candidates,
+  resourceId = DEFAULT_ASR_RESOURCE_ID,
+}) {
+  const list = (candidates || []).filter((c) => c?.url);
+  if (!list.length) throw new Error("未找到可转写的音视频地址");
+
+  let lastError = null;
+  for (const c of list.slice(0, 4)) {
+    try {
+      const result = await transcribeAudioUrl({
+        apiKey,
+        audioUrl: c.url,
+        resourceId,
+        format: c.format,
+        kind: c.kind || "video",
+      });
+      return { ...result, mediaUrl: c.url, format: c.format || guessAudioFormat(c.url, c.kind) };
+    } catch (e) {
+      lastError = e;
+      const msg = String(e?.message || e);
+      // 静音或明显媒体问题时换下一条；鉴权错误直接抛
+      if (/请先配置|ASR API Key|401|403|鉴权|unauthorized/i.test(msg)) throw e;
+      continue;
+    }
+  }
+  throw lastError || new Error("ASR 失败");
+}
+
+export { extractMediaUrlFromAweme, collectMediaCandidatesFromAweme } from "./douyin-aweme.js";

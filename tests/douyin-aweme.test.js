@@ -2,11 +2,15 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   findAwemeDetail,
+  findAwemeDetailById,
+  parseAwemeIdFromUrl,
   captionFromAweme,
   parseRenderDataText,
   collectCaptionTracks,
   extractStickerTexts,
   extractMediaUrlFromAweme,
+  collectMediaCandidatesFromAweme,
+  guessMediaFormat,
   parseSubtitleText,
   stripHashtags,
 } from "../shared/douyin-aweme.js";
@@ -27,6 +31,41 @@ describe("findAwemeDetail", () => {
     const d = findAwemeDetail(data);
     assert.equal(d.desc, "都去做这杯葡萄冰柠！！！");
     assert.equal(d.author.nickname, "椰椰今天喝点啥");
+  });
+
+  it("prefers aweme matching url id instead of first stale item", () => {
+    const data = {
+      old: {
+        aweme: {
+          detail: {
+            aweme_id: "111",
+            desc: "旧视频文案",
+            author: { nickname: "A" },
+            video: {},
+          },
+        },
+      },
+      cur: {
+        aweme: {
+          detail: {
+            aweme_id: "222",
+            desc: "新视频文案",
+            author: { nickname: "B" },
+            video: {},
+          },
+        },
+      },
+    };
+    assert.equal(findAwemeDetail(data, 0, "222").desc, "新视频文案");
+    assert.equal(findAwemeDetailById(data, "222").desc, "新视频文案");
+    assert.equal(findAwemeDetail(data, 0, "999"), null);
+  });
+});
+
+describe("parseAwemeIdFromUrl", () => {
+  it("parses video path and modal_id", () => {
+    assert.equal(parseAwemeIdFromUrl("https://www.douyin.com/video/712345"), "712345");
+    assert.equal(parseAwemeIdFromUrl("https://www.douyin.com/?modal_id=998877"), "998877");
   });
 });
 
@@ -98,6 +137,24 @@ describe("extractMediaUrlFromAweme", () => {
       video: { play_addr: { url_list: ["https://cdn.example/v.mp4"] } },
     });
     assert.equal(url, "https://cdn.example/v.mp4");
+  });
+});
+
+describe("collectMediaCandidatesFromAweme", () => {
+  it("prefers video over music and defaults format to mp4", () => {
+    const list = collectMediaCandidatesFromAweme({
+      video: { play_addr: { url_list: ["https://v.douyinvod.com/abc"] } },
+      music: { play_url: { url_list: ["https://cdn.example/bgm.mp3"] } },
+    });
+    assert.equal(list[0].kind, "video");
+    assert.equal(list[0].format, "mp4");
+    assert.equal(list.at(-1).kind, "music");
+  });
+});
+
+describe("guessMediaFormat", () => {
+  it("defaults douyin-like video url to mp4 not mp3", () => {
+    assert.equal(guessMediaFormat("https://v3-web.douyinvod.com/xx", "video"), "mp4");
   });
 });
 

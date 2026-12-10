@@ -1,39 +1,97 @@
-/**
- * 从抖音网页内嵌 JSON 中定位 aweme 详情（字段结构会变，做宽容匹配）。
- */
-export function findAwemeDetail(node, depth = 0) {
-  if (!node || depth > 14) return null;
-  if (typeof node !== "object") return null;
+/** 从页面 URL 解析当前作品 ID（切换视频后以它为准） */
+export function parseAwemeIdFromUrl(href = "") {
+  const s = String(href || "");
+  const patterns = [
+    /\/video\/(\d+)/,
+    /\/note\/(\d+)/,
+    /[?&]modal_id=(\d+)/,
+    /[?&]aweme_id=(\d+)/,
+    /[?&]awemeId=(\d+)/,
+  ];
+  for (const re of patterns) {
+    const m = s.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return "";
+}
 
-  if (node.aweme?.detail && typeof node.aweme.detail.desc === "string") {
-    return node.aweme.detail;
-  }
-  if (node.awemeDetail && typeof node.awemeDetail.desc === "string") {
-    return node.awemeDetail;
-  }
-  // 新版 universal data: itemStruct
-  if (node.itemStruct && typeof node.itemStruct.desc === "string") {
-    return node.itemStruct;
-  }
-  if (
+export function getAwemeId(detail) {
+  if (!detail || typeof detail !== "object") return "";
+  const id = detail.aweme_id || detail.awemeId || detail.group_id || detail.groupId || detail.id;
+  return id != null && String(id).trim() ? String(id).trim() : "";
+}
+
+function isAwemeLike(node) {
+  return (
+    node &&
+    typeof node === "object" &&
     typeof node.desc === "string" &&
     node.desc.length > 0 &&
     (node.author || node.authorInfo) &&
     (node.video || node.statistics || node.aweme_id || node.awemeId || node.id)
-  ) {
-    return node;
+  );
+}
+
+function asAwemeCandidate(node) {
+  if (!node || typeof node !== "object") return null;
+  if (node.aweme?.detail && typeof node.aweme.detail.desc === "string") return node.aweme.detail;
+  if (node.awemeDetail && typeof node.awemeDetail.desc === "string") return node.awemeDetail;
+  if (node.itemStruct && typeof node.itemStruct.desc === "string") return node.itemStruct;
+  if (isAwemeLike(node)) return node;
+  return null;
+}
+
+/**
+ * 从抖音网页内嵌 JSON 中定位 aweme 详情（字段结构会变，做宽容匹配）。
+ * @param {string} [preferId] 若提供，优先返回该作品（避免 SPA 仍命中首条旧数据）
+ */
+export function findAwemeDetail(node, depth = 0, preferId = "") {
+  if (!node || depth > 14) return null;
+  if (typeof node !== "object") return null;
+
+  const want = preferId ? String(preferId) : "";
+  if (want) {
+    const matched = findAwemeDetailById(node, want, depth);
+    if (matched) return matched;
+    // 有明确作品 ID 却匹配不到时，不要退回首条旧视频
+    return null;
   }
+
+  const direct = asAwemeCandidate(node);
+  if (direct) return direct;
 
   if (Array.isArray(node)) {
     for (const item of node) {
-      const found = findAwemeDetail(item, depth + 1);
+      const found = findAwemeDetail(item, depth + 1, "");
       if (found) return found;
     }
     return null;
   }
 
   for (const value of Object.values(node)) {
-    const found = findAwemeDetail(value, depth + 1);
+    const found = findAwemeDetail(value, depth + 1, "");
+    if (found) return found;
+  }
+  return null;
+}
+
+export function findAwemeDetailById(node, awemeId, depth = 0) {
+  if (!node || depth > 16 || !awemeId) return null;
+  if (typeof node !== "object") return null;
+
+  const cand = asAwemeCandidate(node);
+  if (cand && getAwemeId(cand) === String(awemeId)) return cand;
+
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findAwemeDetailById(item, awemeId, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  for (const value of Object.values(node)) {
+    const found = findAwemeDetailById(value, awemeId, depth + 1);
     if (found) return found;
   }
   return null;
@@ -218,30 +276,80 @@ export function parseRenderDataText(raw) {
   }
 }
 
+function pushMediaUrl(out, seen, url, kind) {
+  if (typeof url !== "string") return;
+  let u = url.trim();
+  if (u.startsWith("//")) u = `https:${u}`;
+  if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
+  seen.add(u);
+  out.push({ url: u, kind });
+}
+
+function pushMediaList(out, seen, list, kind) {
+  if (!Array.isArray(list)) return;
+  for (const item of list) {
+    if (typeof item === "string") pushMediaUrl(out, seen, item, kind);
+    else if (item?.src) pushMediaUrl(out, seen, item.src, kind);
+  }
+}
+
+/** 抖音 CDN 常无后缀；视频误标 mp3 会导致 ASR 识别成静音 */
+export function guessMediaFormat(url, kind = "video") {
+  const u = String(url || "").toLowerCase();
+  if (u.includes(".wav")) return "wav";
+  if (u.includes(".m4a")) return "m4a";
+  if (u.includes(".aac")) return "aac";
+  if (u.includes(".ogg")) return "ogg";
+  if (u.includes(".mp3")) return "mp3";
+  if (u.includes(".mp4") || u.includes(".m3u8")) return "mp4";
+  if (kind === "music") return "mp3";
+  return "mp4";
+}
+
+/**
+ * 收集 ASR 候选直链：优先视频轨（含人声），BGM 仅兜底。
+ * @returns {{ url: string, kind: 'video'|'music', format: string }[]}
+ */
+export function collectMediaCandidatesFromAweme(detail) {
+  if (!detail) return [];
+  const videoOnes = [];
+  const musicOnes = [];
+  const seenV = new Set();
+  const seenM = new Set();
+  const video = detail.video || {};
+
+  pushMediaList(videoOnes, seenV, video.play_addr?.url_list, "video");
+  pushMediaList(videoOnes, seenV, video.playAddr?.urlList || video.playAddr, "video");
+  pushMediaList(videoOnes, seenV, video.download_addr?.url_list, "video");
+  pushMediaList(videoOnes, seenV, video.downloadAddr?.urlList, "video");
+  pushMediaList(videoOnes, seenV, video.play_addr_lowbr?.url_list, "video");
+  pushMediaList(videoOnes, seenV, video.playAddrLowbr?.urlList, "video");
+
+  const bitRates = video.bit_rate || video.bitRate || [];
+  if (Array.isArray(bitRates)) {
+    for (const br of bitRates) {
+      pushMediaList(videoOnes, seenV, br?.play_addr?.url_list, "video");
+      pushMediaList(videoOnes, seenV, br?.playAddr?.urlList, "video");
+    }
+  }
+  if (typeof video.playApi === "string") {
+    pushMediaUrl(videoOnes, seenV, video.playApi, "video");
+  }
+
+  pushMediaList(musicOnes, seenM, detail.music?.play_url?.url_list, "music");
+  pushMediaList(musicOnes, seenM, detail.music?.playUrl?.urlList, "music");
+
+  const withFormat = (items) =>
+    items.map((x) => ({ ...x, format: guessMediaFormat(x.url, x.kind) }));
+
+  return [...withFormat(videoOnes), ...withFormat(musicOnes)];
+}
+
 /** 从 aweme detail 尽量抽出可公网访问的音/视频直链（供 ASR） */
 export function extractMediaUrlFromAweme(detail) {
-  if (!detail) return "";
-  const candidates = [];
+  return collectMediaCandidatesFromAweme(detail)[0]?.url || "";
+}
 
-  const pushList = (list) => {
-    if (!Array.isArray(list)) return;
-    for (const u of list) {
-      if (typeof u === "string" && /^https?:/i.test(u)) candidates.push(u);
-      if (u?.src && /^https?:/i.test(u.src)) candidates.push(u.src);
-    }
-  };
-
-  const video = detail.video || {};
-  pushList(video.play_addr?.url_list);
-  pushList(video.playAddr?.urlList || video.playAddr);
-  pushList(video.download_addr?.url_list);
-  pushList(video.downloadAddr?.urlList);
-  if (typeof video.playApi === "string") {
-    const api = video.playApi.startsWith("//") ? `https:${video.playApi}` : video.playApi;
-    if (/^https?:/i.test(api)) candidates.push(api);
-  }
-  pushList(detail.music?.play_url?.url_list);
-  pushList(detail.music?.playUrl?.urlList);
-
-  return candidates.find((u) => /^https?:/i.test(u)) || "";
+export function extractMediaForAsrFromAweme(detail) {
+  return collectMediaCandidatesFromAweme(detail)[0] || null;
 }

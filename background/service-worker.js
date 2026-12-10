@@ -17,7 +17,8 @@ import { chatCompletions } from "../shared/llm.js";
 import { parseGenerationOutput } from "../shared/parse.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
-import { transcribeAudioUrl } from "../shared/asr.js";
+import { transcribeWithCandidates, guessAudioFormat } from "../shared/asr.js";
+import { asrCacheKey, getAsrCache, setAsrCache } from "../shared/asr-cache.js";
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -27,23 +28,120 @@ chrome.runtime.onInstalled.addListener(() => {
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
 seedLocalDefaults().catch(() => {});
 
+/** 侧栏获焦时 currentWindow 可能不准，跟踪最近激活的内容页标签 */
+let trackedContentTabId = null;
+
+function isUsableContentTab(tab) {
+  if (!tab?.id || !tab.url) return false;
+  const u = tab.url;
+  if (
+    u.startsWith("chrome://") ||
+    u.startsWith("chrome-extension://") ||
+    u.startsWith("devtools://") ||
+    u.startsWith("edge://") ||
+    u.startsWith("about:")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function trackContentTab(tabId) {
+  if (tabId == null) return;
+  try {
+    const tab = await chrome.tabs.get(tabId);
+    if (isUsableContentTab(tab)) trackedContentTabId = tab.id;
+  } catch {
+    if (trackedContentTabId === tabId) trackedContentTabId = null;
+  }
+}
+
+chrome.tabs.onActivated.addListener(({ tabId }) => {
+  trackContentTab(tabId);
+});
+
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (tab?.active && (changeInfo.url || changeInfo.status === "complete")) {
+    trackContentTab(tabId);
+  }
+});
+
+chrome.windows.onFocusChanged.addListener(async (windowId) => {
+  if (windowId === chrome.windows.WINDOW_ID_NONE) return;
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, windowId });
+    if (tab?.id) trackContentTab(tab.id);
+  } catch {
+    /* ignore */
+  }
+});
+
+async function getActiveContentTab() {
+  if (trackedContentTabId != null) {
+    try {
+      const tab = await chrome.tabs.get(trackedContentTabId);
+      if (isUsableContentTab(tab)) return tab;
+    } catch {
+      trackedContentTabId = null;
+    }
+  }
+  for (const query of [
+    { active: true, lastFocusedWindow: true },
+    { active: true, currentWindow: true },
+  ]) {
+    const [tab] = await chrome.tabs.query(query);
+    if (isUsableContentTab(tab)) {
+      trackedContentTabId = tab.id;
+      return tab;
+    }
+  }
+  throw new Error("未找到当前标签页");
+}
+
+function contentScriptFilesFor(platform) {
+  if (platform === "douyin") return ["content/extract.js", "content/douyin.js"];
+  if (platform === "xhs") return ["content/extract.js", "content/xhs.js"];
+  return [];
+}
+
+async function sendExtract(tabId) {
+  return chrome.tabs.sendMessage(tabId, { type: MSG.EXTRACT_PAGE });
+}
+
 async function extractActiveTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const tab = await getActiveContentTab();
   if (!tab?.id) throw new Error("未找到当前标签页");
   const platform = detectPlatform(new URL(tab.url || "https://example.com").hostname);
   if (platform === "unknown") {
     throw new Error("当前站点暂不支持自动读取，请粘贴原文后生成");
   }
-  try {
-    const res = await chrome.tabs.sendMessage(tab.id, { type: MSG.EXTRACT_PAGE });
+
+  const run = async () => {
+    const res = await sendExtract(tab.id);
     if (!res?.ok) throw new Error(res?.error || "页面抽取失败");
-    return res.payload;
+    const payload = res.payload || {};
+    // 以标签页真实 URL 为准，避免 SPA/缓存读到旧页
+    if (tab.url) payload.url = tab.url;
+    return payload;
+  };
+
+  try {
+    return await run();
   } catch (e) {
     const msg = String(e?.message || e);
-    if (msg.includes("Could not establish connection") || msg.includes("Receiving end does not exist")) {
+    const needInject =
+      msg.includes("Could not establish connection") ||
+      msg.includes("Receiving end does not exist");
+    if (!needInject) throw e;
+    try {
+      const files = contentScriptFilesFor(platform);
+      if (files.length) {
+        await chrome.scripting.executeScript({ target: { tabId: tab.id }, files });
+      }
+      return await run();
+    } catch {
       throw new Error("无法注入内容脚本，请刷新页面后重试，或粘贴原文");
     }
-    throw e;
   }
 }
 
@@ -106,27 +204,79 @@ async function handleRunAsr(payload = {}) {
   const check = validateAsrSettings(settings);
   if (!check.ok) throw new Error(check.error);
 
+  let candidates = Array.isArray(payload.mediaCandidates) ? payload.mediaCandidates : [];
   let mediaUrl = String(payload.mediaUrl || "").trim();
-  if (!mediaUrl) {
+  let mediaFormat = String(payload.mediaFormat || "").trim();
+  let pageUrl = String(payload.pageUrl || "").trim();
+
+  if (!candidates.length && !mediaUrl) {
     const page = await extractActiveTab();
+    candidates = Array.isArray(page?.mediaCandidates) ? page.mediaCandidates : [];
     mediaUrl = String(page?.mediaUrl || "").trim();
+    mediaFormat = String(page?.mediaFormat || "").trim();
+    pageUrl = pageUrl || String(page?.url || "").trim();
   }
-  if (!mediaUrl) {
+
+  const cacheKey = asrCacheKey({
+    pageUrl,
+    mediaUrl: mediaUrl || candidates[0]?.url || "",
+  });
+  if (!payload.force && cacheKey) {
+    const hit = await getAsrCache(cacheKey);
+    if (hit?.text) {
+      return {
+        text: hit.text,
+        mediaUrl: hit.mediaUrl || mediaUrl,
+        requestId: "",
+        scriptSource: "asr",
+        cached: true,
+      };
+    }
+  }
+
+  if (!candidates.length && mediaUrl) {
+    candidates = [
+      {
+        url: mediaUrl,
+        format: mediaFormat || guessAudioFormat(mediaUrl, "video"),
+        kind: "video",
+      },
+    ];
+  }
+  if (!candidates.length) {
     throw new Error("未找到可转写的音视频地址。请刷新抖音页后重试，或手动粘贴口播");
   }
 
-  const { text, requestId } = await transcribeAudioUrl({
+  const { text, requestId, mediaUrl: usedUrl } = await transcribeWithCandidates({
     apiKey: check.apiKey,
-    audioUrl: mediaUrl,
+    candidates,
     resourceId: check.resourceId,
   });
-  return { text, mediaUrl, requestId, scriptSource: "asr" };
+  const finalUrl = usedUrl || mediaUrl;
+  if (cacheKey) {
+    await setAsrCache(cacheKey, { text, mediaUrl: finalUrl });
+  }
+  return { text, mediaUrl: finalUrl, requestId, scriptSource: "asr", cached: false };
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg?.type === MSG.GET_TAB_EXTRACT) {
       const payload = await extractActiveTab();
+      // 无字幕但本作品已 ASR 成功过：直接带回缓存，避免自动再调
+      if (!String(payload.scriptText || "").trim()) {
+        const key = asrCacheKey({
+          pageUrl: payload.url || "",
+          mediaUrl: payload.mediaUrl || "",
+        });
+        const hit = key ? await getAsrCache(key) : null;
+        if (hit?.text) {
+          payload.scriptText = hit.text;
+          payload.scriptSource = "asr";
+          payload.asrCached = true;
+          if (hit.mediaUrl) payload.mediaUrl = hit.mediaUrl;
+        }
+      }
       return { ok: true, payload };
     }
     if (msg?.type === MSG.GENERATE) {

@@ -4,43 +4,6 @@
   <meta charset="UTF-8" />
   <title>短视频爆款工坊</title>
   <link rel="stylesheet" href="panel.css" />
-  <style>
-    .stack { display: grid; gap: 12px; }
-    label { display: grid; gap: 4px; font-size: 13px; }
-    input, textarea {
-      font: inherit;
-      padding: 8px 10px;
-      border: 1px solid var(--line);
-      border-radius: 8px;
-      background: #fff;
-      width: 100%;
-    }
-    textarea { min-height: 72px; resize: vertical; }
-    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-    .check { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-    .check input { width: auto; }
-    #status { min-height: 1.2em; font-size: 12px; color: var(--muted); white-space: pre-wrap; }
-    #status.error { color: #a32020; }
-    #status.ok { color: var(--accent); }
-    .card {
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 12px;
-      margin-bottom: 10px;
-    }
-    .card h3 { margin: 0 0 8px; font-size: 14px; }
-    .card pre {
-      white-space: pre-wrap;
-      word-break: break-word;
-      margin: 0 0 8px;
-      font: inherit;
-      font-size: 13px;
-    }
-    details { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: #fff; }
-    details summary { cursor: pointer; font-size: 13px; }
-    .block-title { font-size: 13px; font-weight: 650; margin: 8px 0 4px; }
-  </style>
 </head>
 <body>
   <header>
@@ -51,48 +14,77 @@
     </nav>
   </header>
   <main class="stack">
-    <div class="row">
+    <div class="toolbar">
       <button type="button" id="btn-extract">读取本页</button>
       <button type="button" id="btn-asr">语音转口播</button>
-      <button type="button" id="btn-generate">分析并生成</button>
+      <button type="button" class="primary" id="btn-generate">分析并生成</button>
       <button type="button" id="btn-confirm-playbook" disabled>确认沉淀</button>
     </div>
     <p id="status">就绪</p>
 
-    <label>
-      赛道
-      <input id="field-niche" type="text" placeholder="未填写则无法生成" />
-    </label>
-    <label class="check"><input id="chk-save-niche" type="checkbox" /> 同时存为默认赛道</label>
+    <section class="section" aria-labelledby="sec-create">
+      <div class="section-head">
+        <h2 class="section-title" id="sec-create">创作参数</h2>
+      </div>
+      <label class="field">
+        赛道
+        <input id="field-niche" type="text" placeholder="例如：饮品制作" />
+      </label>
+      <label class="check"><input id="chk-save-niche" type="checkbox" /> 同时存为默认赛道</label>
 
-    <label>
-      目标时长（秒）
-      <input id="field-duration" type="number" min="1" max="300" step="1" />
-    </label>
-    <div class="row" id="duration-presets">
-      <button type="button" data-sec="15">15</button>
-      <button type="button" data-sec="30">30</button>
-      <button type="button" data-sec="45">45</button>
-      <button type="button" data-sec="60">60</button>
-    </div>
-    <label class="check"><input id="chk-save-duration" type="checkbox" /> 同时存为默认时长</label>
+      <label class="field">
+        目标时长（秒）
+        <input id="field-duration" type="number" min="1" max="300" step="1" />
+      </label>
+      <div class="presets" id="duration-presets">
+        <button type="button" class="chip" data-sec="15">15 秒</button>
+        <button type="button" class="chip" data-sec="30">30 秒</button>
+        <button type="button" class="chip" data-sec="45">45 秒</button>
+        <button type="button" class="chip" data-sec="60">60 秒</button>
+      </div>
+      <label class="check"><input id="chk-save-duration" type="checkbox" /> 同时存为默认时长</label>
+    </section>
 
-    <label>作者（只读参考）<input id="field-author" type="text" readonly /></label>
-    <label>标题（取自文案首行）<textarea id="field-title" rows="2"></textarea></label>
-    <label>简介/作品文案<textarea id="field-description" rows="3"></textarea></label>
-    <label>字幕/口播文案<textarea id="field-script" rows="5" placeholder="优先平台字幕；没有可点「语音转口播」，或手动粘贴"></textarea></label>
-    <label>热评（每行一条）<textarea id="field-comments" rows="3"></textarea></label>
+    <section class="section" aria-labelledby="sec-source">
+      <div class="section-head">
+        <h2 class="section-title" id="sec-source">本页素材</h2>
+        <span class="section-hint">可编辑后再生成</span>
+      </div>
+      <label class="field">作者<input id="field-author" type="text" readonly /></label>
+      <label class="field">标题<textarea id="field-title" rows="2"></textarea></label>
+      <label class="field">简介 / 作品文案<textarea id="field-description" rows="3"></textarea></label>
+      <label class="field">
+        字幕 / 口播
+        <textarea id="field-script" rows="6" placeholder="优先平台字幕；没有可点「语音转口播」，或手动粘贴"></textarea>
+      </label>
+      <label class="field">
+        热评
+        <textarea id="field-comments" rows="4" placeholder="每行一条有效评论"></textarea>
+      </label>
+      <div id="comments-preview" hidden></div>
 
-    <details>
-      <summary>本次 Prompt 微调（可选，不覆盖默认）</summary>
-      <textarea id="field-prompt-override" rows="8" placeholder="留空则用设置中的默认/内置 Prompt"></textarea>
-    </details>
+      <details class="soft">
+        <summary>本次 Prompt 微调（可选）</summary>
+        <label class="field" style="margin-top: 8px">
+          <textarea id="field-prompt-override" rows="6" placeholder="留空则用设置中的默认 / 内置 Prompt"></textarea>
+        </label>
+      </details>
+    </section>
 
-    <div class="block-title">爆款拆解</div>
-    <div id="analysis" class="card"><pre>尚未生成</pre></div>
+    <section class="section" aria-labelledby="sec-analysis">
+      <div class="section-head">
+        <h2 class="section-title" id="sec-analysis">爆款拆解</h2>
+      </div>
+      <div id="analysis"><p class="empty-hint">尚未生成</p></div>
+    </section>
 
-    <div class="block-title">改写文案</div>
-    <div id="scripts"></div>
+    <section class="section" aria-labelledby="sec-scripts">
+      <div class="section-head">
+        <h2 class="section-title" id="sec-scripts">改写文案</h2>
+        <span class="section-hint">按字段复制</span>
+      </div>
+      <div id="scripts"><p class="empty-hint">生成后将展示 5 条结构化文案</p></div>
+    </section>
   </main>
   <script type="module" src="panel.js"></script>
 </body>

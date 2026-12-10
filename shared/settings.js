@@ -7,14 +7,6 @@ import {
 } from "./providers.js";
 import { DEFAULT_ASR_RESOURCE_ID } from "./asr.js";
 
-/** 可选本机密钥；文件不存在时为空对象（勿把真实 Key 写进仓库） */
-let LOCAL_DEFAULTS = {};
-try {
-  LOCAL_DEFAULTS = (await import("./local-defaults.js")).LOCAL_DEFAULTS || {};
-} catch {
-  LOCAL_DEFAULTS = {};
-}
-
 export const DEFAULT_SETTINGS = {
   // —— 对话改写（Chat）——
   providerId: DEFAULT_PROVIDER_ID,
@@ -30,8 +22,19 @@ export const DEFAULT_SETTINGS = {
   defaultDurationSec: 30,
   customPrompt: "",
   useBuiltinPrompt: true,
-  ...LOCAL_DEFAULTS,
 };
+
+/** 本机密钥（动态导入，避免 SW 顶层 await；文件缺失则空） */
+async function loadLocalDefaults() {
+  try {
+    const mod = await import("./local-defaults.js");
+    return mod.LOCAL_DEFAULTS && typeof mod.LOCAL_DEFAULTS === "object"
+      ? mod.LOCAL_DEFAULTS
+      : {};
+  } catch {
+    return {};
+  }
+}
 
 export function normalizeDurationSec(value) {
   const n = typeof value === "number" ? value : Number(String(value).trim());
@@ -75,13 +78,14 @@ function isBlank(v) {
 
 /** 首次安装或本地为空时，用 local-defaults 写入 storage（不覆盖已有非空值） */
 export async function seedLocalDefaults(storage = globalThis.chrome?.storage?.local) {
-  if (!LOCAL_DEFAULTS || !Object.keys(LOCAL_DEFAULTS).length) return null;
-  const keys = Object.keys(LOCAL_DEFAULTS);
+  const local = await loadLocalDefaults();
+  if (!local || !Object.keys(local).length) return null;
+  const keys = Object.keys(local);
   const data = await storage.get(keys);
   const patch = {};
   for (const k of keys) {
-    if (isBlank(data[k]) && !isBlank(LOCAL_DEFAULTS[k])) {
-      patch[k] = LOCAL_DEFAULTS[k];
+    if (isBlank(data[k]) && !isBlank(local[k])) {
+      patch[k] = local[k];
     }
   }
   if (Object.keys(patch).length) await storage.set(patch);
@@ -90,10 +94,12 @@ export async function seedLocalDefaults(storage = globalThis.chrome?.storage?.lo
 
 /** @param {{ get: Function, set: Function }} storage chrome.storage.local-like */
 export async function getSettings(storage = globalThis.chrome?.storage?.local) {
-  const keys = Object.keys(DEFAULT_SETTINGS);
+  const local = await loadLocalDefaults();
+  const base = { ...DEFAULT_SETTINGS, ...local };
+  const keys = Object.keys(base);
   const data = await storage.get(keys);
   // storage 空串不覆盖本机默认，方便个人装载即用
-  const merged = { ...DEFAULT_SETTINGS };
+  const merged = { ...base };
   for (const k of keys) {
     if (!isBlank(data[k])) merged[k] = data[k];
   }

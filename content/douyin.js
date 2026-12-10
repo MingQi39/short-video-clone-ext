@@ -2,18 +2,33 @@
   const X = globalThis.SVCExtract;
   if (!X) return;
 
-  function findAwemeDetail(node, depth) {
-    if (!node || depth > 14) return null;
-    if (typeof node !== "object") return null;
-    if (node.aweme?.detail && typeof node.aweme.detail.desc === "string") {
-      return node.aweme.detail;
+  function parseAwemeIdFromUrl(href) {
+    const s = String(href || location.href || "");
+    const patterns = [
+      /\/video\/(\d+)/,
+      /\/note\/(\d+)/,
+      /[?&]modal_id=(\d+)/,
+      /[?&]aweme_id=(\d+)/,
+      /[?&]awemeId=(\d+)/,
+    ];
+    for (const re of patterns) {
+      const m = s.match(re);
+      if (m?.[1]) return m[1];
     }
-    if (node.awemeDetail && typeof node.awemeDetail.desc === "string") {
-      return node.awemeDetail;
-    }
-    if (node.itemStruct && typeof node.itemStruct.desc === "string") {
-      return node.itemStruct;
-    }
+    return "";
+  }
+
+  function getAwemeId(detail) {
+    if (!detail) return "";
+    const id = detail.aweme_id || detail.awemeId || detail.group_id || detail.groupId || detail.id;
+    return id != null && String(id).trim() ? String(id).trim() : "";
+  }
+
+  function asAwemeCandidate(node) {
+    if (!node || typeof node !== "object") return null;
+    if (node.aweme?.detail && typeof node.aweme.detail.desc === "string") return node.aweme.detail;
+    if (node.awemeDetail && typeof node.awemeDetail.desc === "string") return node.awemeDetail;
+    if (node.itemStruct && typeof node.itemStruct.desc === "string") return node.itemStruct;
     if (
       typeof node.desc === "string" &&
       node.desc.length > 0 &&
@@ -22,15 +37,46 @@
     ) {
       return node;
     }
+    return null;
+  }
+
+  function findAwemeDetailById(node, awemeId, depth) {
+    if (!node || depth > 16 || !awemeId) return null;
+    if (typeof node !== "object") return null;
+    const cand = asAwemeCandidate(node);
+    if (cand && getAwemeId(cand) === String(awemeId)) return cand;
     if (Array.isArray(node)) {
       for (const item of node) {
-        const found = findAwemeDetail(item, depth + 1);
+        const found = findAwemeDetailById(item, awemeId, depth + 1);
         if (found) return found;
       }
       return null;
     }
     for (const value of Object.values(node)) {
-      const found = findAwemeDetail(value, depth + 1);
+      const found = findAwemeDetailById(value, awemeId, depth + 1);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findAwemeDetail(node, depth, preferId) {
+    if (!node || depth > 14) return null;
+    if (typeof node !== "object") return null;
+    const want = preferId ? String(preferId) : "";
+    if (want) {
+      return findAwemeDetailById(node, want, depth);
+    }
+    const direct = asAwemeCandidate(node);
+    if (direct) return direct;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = findAwemeDetail(item, depth + 1, "");
+        if (found) return found;
+      }
+      return null;
+    }
+    for (const value of Object.values(node)) {
+      const found = findAwemeDetail(value, depth + 1, "");
       if (found) return found;
     }
     return null;
@@ -145,12 +191,13 @@
   }
 
   function readEmbeddedAweme() {
+    const preferId = parseAwemeIdFromUrl(location.href);
     const ids = ["RENDER_DATA", "__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (!el?.textContent) continue;
       const json = parseRenderDataText(el.textContent);
-      const detail = findAwemeDetail(json);
+      const detail = findAwemeDetail(json, 0, preferId);
       if (detail) return detail;
     }
     const candidates = [
@@ -159,7 +206,20 @@
       globalThis._ROUTER_DATA,
     ];
     for (const c of candidates) {
-      const detail = findAwemeDetail(c);
+      const detail = findAwemeDetail(c, 0, preferId);
+      if (detail) return detail;
+    }
+    // URL 已切到新作品，但内嵌 JSON 仍是旧页：不要误用首条，改走 DOM
+    if (preferId) return null;
+    for (const id of ids) {
+      const el = document.getElementById(id);
+      if (!el?.textContent) continue;
+      const json = parseRenderDataText(el.textContent);
+      const detail = findAwemeDetail(json, 0, "");
+      if (detail) return detail;
+    }
+    for (const c of candidates) {
+      const detail = findAwemeDetail(c, 0, "");
       if (detail) return detail;
     }
     return null;
@@ -261,28 +321,54 @@
     };
   }
 
-  function extractMediaUrl(detail) {
-    if (!detail) return "";
-    const candidates = [];
-    const pushList = (list) => {
+  function collectMediaCandidates(detail) {
+    if (!detail) return [];
+    const videoOnes = [];
+    const musicOnes = [];
+    const seenV = new Set();
+    const seenM = new Set();
+
+    const push = (arr, seen, url, kind) => {
+      if (typeof url !== "string") return;
+      let u = url.trim();
+      if (u.startsWith("//")) u = `https:${u}`;
+      if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
+      seen.add(u);
+      const lower = u.toLowerCase();
+      let format = "mp4";
+      if (lower.includes(".mp3")) format = "mp3";
+      else if (lower.includes(".m4a")) format = "m4a";
+      else if (lower.includes(".wav")) format = "wav";
+      else if (kind === "music") format = "mp3";
+      arr.push({ url: u, kind, format });
+    };
+    const pushList = (arr, seen, list, kind) => {
       if (!Array.isArray(list)) return;
-      for (const u of list) {
-        if (typeof u === "string" && /^https?:/i.test(u)) candidates.push(u);
-        if (u?.src && /^https?:/i.test(u.src)) candidates.push(u.src);
+      for (const item of list) {
+        if (typeof item === "string") push(arr, seen, item, kind);
+        else if (item?.src) push(arr, seen, item.src, kind);
       }
     };
+
     const video = detail.video || {};
-    pushList(video.play_addr?.url_list);
-    pushList(video.playAddr?.urlList || video.playAddr);
-    pushList(video.download_addr?.url_list);
-    pushList(video.downloadAddr?.urlList);
-    if (typeof video.playApi === "string") {
-      const api = video.playApi.startsWith("//") ? `https:${video.playApi}` : video.playApi;
-      if (/^https?:/i.test(api)) candidates.push(api);
+    pushList(videoOnes, seenV, video.play_addr?.url_list, "video");
+    pushList(videoOnes, seenV, video.playAddr?.urlList || video.playAddr, "video");
+    pushList(videoOnes, seenV, video.download_addr?.url_list, "video");
+    pushList(videoOnes, seenV, video.downloadAddr?.urlList, "video");
+    pushList(videoOnes, seenV, video.play_addr_lowbr?.url_list, "video");
+    const bitRates = video.bit_rate || video.bitRate || [];
+    if (Array.isArray(bitRates)) {
+      for (const br of bitRates) {
+        pushList(videoOnes, seenV, br?.play_addr?.url_list, "video");
+        pushList(videoOnes, seenV, br?.playAddr?.urlList, "video");
+      }
     }
-    pushList(detail.music?.play_url?.url_list);
-    pushList(detail.music?.playUrl?.urlList);
-    return candidates.find((u) => /^https?:/i.test(u)) || "";
+    if (typeof video.playApi === "string") push(videoOnes, seenV, video.playApi, "video");
+
+    pushList(musicOnes, seenM, detail.music?.play_url?.url_list, "music");
+    pushList(musicOnes, seenM, detail.music?.playUrl?.urlList, "music");
+
+    return [...videoOnes, ...musicOnes];
   }
 
   async function extractDouyinPage() {
@@ -291,6 +377,8 @@
       const { desc, nickname, title } = captionFromAweme(aweme);
       const sub = await fetchSubtitleScript(aweme);
       const commentsFromDom = X.collectComments(10);
+      const mediaCandidates = collectMediaCandidates(aweme);
+      const first = mediaCandidates[0];
       return X.buildPageContent({
         platform: "douyin",
         title: title || stripHashtags(desc).slice(0, 40),
@@ -300,7 +388,9 @@
         hotComments: commentsFromDom,
         author: nickname,
         scriptSource: sub.source,
-        mediaUrl: extractMediaUrl(aweme),
+        mediaUrl: first?.url || "",
+        mediaFormat: first?.format || "",
+        mediaCandidates,
       });
     }
 
@@ -314,6 +404,8 @@
       author: dom.author,
       scriptSource: "none",
       mediaUrl: "",
+      mediaFormat: "",
+      mediaCandidates: [],
     });
   }
 
