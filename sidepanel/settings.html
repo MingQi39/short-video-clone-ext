@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>设置 · 短视频爆款工坊</title>
+  <link rel="stylesheet" href="panel.css" />
+  <style>
+    form { display: grid; gap: 12px; }
+    label { display: grid; gap: 4px; font-size: 13px; }
+    input[type="text"], input[type="password"], input[type="number"], textarea {
+      font: inherit;
+      padding: 8px 10px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: #fff;
+    }
+    .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .presets button { padding: 6px 10px; font-size: 12px; }
+    .msg { min-height: 1.2em; color: var(--muted); font-size: 12px; }
+    .msg.error { color: #a32020; }
+    .msg.ok { color: var(--accent); }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>设置</h1>
+    <nav>
+      <a href="index.html">返回</a>
+      <a href="playbook.html">经验库</a>
+    </nav>
+  </header>
+  <main>
+    <form id="settings-form">
+      <label>
+        API Base URL
+        <input id="apiBaseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" />
+      </label>
+      <label>
+        API Key
+        <input id="apiKey" type="password" placeholder="sk-..." autocomplete="off" />
+      </label>
+      <label>
+        模型名
+        <input id="model" type="text" placeholder="模型 ID" autocomplete="off" />
+      </label>
+      <label>
+        默认赛道
+        <input id="defaultNiche" type="text" placeholder="如：饮品制作" autocomplete="off" />
+      </label>
+      <label>
+        默认时长（秒）
+        <input id="defaultDurationSec" type="number" min="1" max="300" step="1" />
+      </label>
+      <div class="row presets" id="duration-presets">
+        <button type="button" data-sec="15">15</button>
+        <button type="button" data-sec="30">30</button>
+        <button type="button" data-sec="45">45</button>
+        <button type="button" data-sec="60">60</button>
+      </div>
+      <label class="row">
+        <input id="useBuiltinPrompt" type="checkbox" />
+        使用内置默认 Prompt（勾选后忽略自定义框）
+      </label>
+      <label>
+        自定义默认 Prompt
+        <textarea id="customPrompt" rows="10" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
+      </label>
+      <p class="msg">可用变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}}</p>
+      <div class="actions">
+        <button type="submit">保存</button>
+        <button type="button" id="btn-restore-builtin">恢复内置默认</button>
+        <button type="button" id="btn-clear-key">清除 API Key</button>
+      </div>
+      <p class="msg" id="msg"></p>
+    </form>
+  </main>
+  <script type="module" src="settings.js"></script>
+</body>
+</html>
