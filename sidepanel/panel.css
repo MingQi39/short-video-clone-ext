@@ -924,18 +924,19 @@ label.field textarea {
 
 .hot-comment-item:hover {
   border-color: var(--line-strong);
-  background: var(--bg-elevated);
   box-shadow: var(--shadow);
 }
 
 .hot-comment-item::before {
   content: counter(hot-comment);
   counter-increment: hot-comment;
+  grid-column: 1;
+  grid-row: 1;
   display: inline-grid;
   place-items: center;
   width: 22px;
   height: 22px;
-  margin: 0;
+  margin: 1px 0 0;
   border-radius: 999px;
   background: var(--bg-elevated);
   color: var(--muted);
@@ -959,13 +960,116 @@ label.field textarea {
   color: var(--accent);
 }
 
+.hot-comment-main {
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
 .hot-comment-body {
+  flex: 1 1 180px;
+  min-width: 0;
   display: block;
   color: var(--fg);
   font-size: 13px;
   line-height: 1.65;
   word-break: break-word;
   padding-top: 1px;
+}
+
+.hot-comment-stats {
+  flex: 0 0 auto;
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding-top: 1px;
+}
+
+.hot-comment-stat {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  white-space: nowrap;
+}
+
+.hot-comment-replies {
+  grid-column: 2;
+  list-style: none;
+  margin: 7px 0 0;
+  padding: 0 0 0 10px;
+  display: grid;
+  gap: 6px;
+  border-left: 2px solid var(--line);
+}
+
+.hot-comment-replies[hidden] {
+  display: none;
+}
+
+.hot-comment-item.has-replies,
+.hot-comment-reply.has-replies {
+  cursor: pointer;
+}
+
+.hot-comment-item.has-replies:hover,
+.hot-comment-reply.has-replies:hover {
+  border-color: var(--accent);
+}
+
+.hot-comment-item.has-replies:focus-visible,
+.hot-comment-reply.has-replies:focus-visible {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+.hot-comment-toggle {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.hot-comment-toggle:hover {
+  text-decoration: underline;
+}
+
+.hot-comment-reply {
+  margin: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+}
+
+.hot-comment-reply .hot-comment-body {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.hot-comment-reply .hot-comment-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.hot-comment-reply .hot-comment-replies {
+  margin-top: 6px;
 }
 
 .comments-view .empty-hint {
@@ -1047,6 +1151,14 @@ textarea.comments-edit-area {
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
+}
+
+.playbook-card textarea + .meta {
+  margin-top: 7px;
+}
+
+.playbook-card textarea[data-field="patterns"] {
+  min-height: 72px;
 }
 
 .playbook-card .actions {

@@ -10,6 +10,13 @@ const draftsEl = document.getElementById("drafts");
 const confirmedEl = document.getElementById("confirmed");
 const filterEl = document.getElementById("filter-niche");
 
+function escapeHtml(value) {
+  return String(value || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+}
+
 function matchNiche(entry, filter) {
   if (!filter) return true;
   return String(entry.niche || "").includes(filter);
@@ -26,9 +33,12 @@ function renderList(container, entries, mode) {
     card.className = "playbook-card";
     card.dataset.id = e.id;
     card.innerHTML = `
-      <div class="meta">${e.niche || "未分赛道"} · ${e.source?.platform || ""} · ${e.createdAt || ""}</div>
-      <div class="meta">${e.source?.title || e.source?.url || ""}</div>
-      <textarea data-field="analysisSummary">${e.analysisSummary || ""}</textarea>
+      <div class="meta">${escapeHtml(e.niche || "未分赛道")} · ${escapeHtml(e.source?.platform || "")} · ${escapeHtml(e.createdAt || "")}</div>
+      <div class="meta">${escapeHtml(e.source?.title || e.source?.url || "")}</div>
+      <div class="meta">可复用结论</div>
+      <textarea data-field="analysisSummary" placeholder="一句话可复用结论">${escapeHtml(e.analysisSummary || "")}</textarea>
+      <div class="meta">可复用套路（每行一条）</div>
+      <textarea data-field="patterns" placeholder="适用条件：...&#10;钩子模板：...">${escapeHtml((e.patterns || []).join("\n"))}</textarea>
       <div class="actions">
         ${mode === "draft" ? `<button type="button" data-act="confirm">采纳经验</button>` : ""}
         <button type="button" data-act="save">保存修改</button>
@@ -58,8 +68,15 @@ async function onAction(ev) {
   try {
     if (act === "confirm") await confirmEntry(id);
     if (act === "save") {
-      const summary = card.querySelector('textarea[data-field="analysisSummary"]').value;
-      await updateEntry(id, { analysisSummary: summary });
+      const summary = card.querySelector(
+        'textarea[data-field="analysisSummary"]'
+      ).value;
+      const patterns = card
+        .querySelector('textarea[data-field="patterns"]')
+        .value.split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      await updateEntry(id, { analysisSummary: summary, patterns });
     }
     if (act === "delete") await deleteEntry(id);
     await refresh();

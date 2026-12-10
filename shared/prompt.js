@@ -1,4 +1,5 @@
 import { BUILTIN_PROMPT } from "./builtin-prompt.js";
+import { formatCommentTreeForPrompt } from "./comments.js";
 
 export function resolvePromptTemplate(settings) {
   if (settings.useBuiltinPrompt !== false) return BUILTIN_PROMPT;
@@ -25,7 +26,7 @@ export function buildGenerationPrompt({
     ? promptOverride
     : resolvePromptTemplate(settings);
   const comments = Array.isArray(page.hotComments)
-    ? page.hotComments.join("\n")
+    ? formatCommentTreeForPrompt(page.hotComments)
     : String(page.hotComments || "");
   return fillPrompt(template, {
     赛道: niche,

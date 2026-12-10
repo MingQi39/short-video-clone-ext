@@ -16,6 +16,7 @@ import {
 } from "../shared/playbook.js";
 import { chatCompletions } from "../shared/llm.js";
 import { parseGenerationOutput } from "../shared/parse.js";
+import { extractReusableKnowledge } from "../shared/analysis.js";
 import {
   buildRegenerateScriptPrompt,
   buildBatchOptimizeScriptsPrompt,
@@ -33,9 +34,10 @@ import { transcribeWithCandidates, guessAudioFormat } from "../shared/asr.js";
 import { asrCacheKey, resolveAsrCache, persistAsrCache } from "../shared/asr-cache.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
-import { normalizeHotComments } from "../shared/comments.js";
-import { parseAwemeIdFromUrl } from "../shared/douyin-aweme.js";
+import { normalizeCommentTree, countCommentTree } from "../shared/comments.js";
+import { parseAwemeIdFromUrl, parseSubtitleText } from "../shared/douyin-aweme.js";
 import { harvestDouyinCommentsInPage } from "./douyin-comment-harvest-page.js";
+import { extractXhsNoteInPage } from "./xhs-note-page.js";
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -139,8 +141,8 @@ async function sendExtract(tabId) {
 
 async function harvestDouyinCommentsOnTab(tabId, pageUrl, existing = [], limit = 10) {
   if (!tabId) return existing;
-  const current = normalizeHotComments(existing, limit);
-  if (current.length >= 3) return current;
+  const current = normalizeCommentTree(existing, limit);
+  if (countCommentTree(current) >= 3) return current;
   const awemeId = parseAwemeIdFromUrl(pageUrl || "");
   try {
     const [{ result: rawTexts }] = await chrome.scripting.executeScript({
@@ -149,7 +151,7 @@ async function harvestDouyinCommentsOnTab(tabId, pageUrl, existing = [], limit =
       func: harvestDouyinCommentsInPage,
       args: [awemeId, limit],
     });
-    return normalizeHotComments([...current, ...(Array.isArray(rawTexts) ? rawTexts : [])], limit);
+    return normalizeCommentTree([...current, ...(Array.isArray(rawTexts) ? rawTexts : [])], limit);
   } catch {
     return current;
   }
@@ -166,9 +168,94 @@ async function enrichPayloadComments(tabId, payload) {
   return { ...payload, hotComments };
 }
 
-async function extractActiveTab() {
-  const tab = await getActiveContentTab();
+function sortSubtitleTracks(tracks) {
+  return [...(tracks || [])].sort((a, b) => {
+    const rank = (track) => {
+      const lang = String(track?.lang || "").toLowerCase();
+      if (lang.includes("zh") || track?.group === "source") return 0;
+      if (!lang) return 1;
+      return 2;
+    };
+    return rank(a) - rank(b);
+  });
+}
+
+async function fetchSubtitleText(tracks) {
+  for (const track of sortSubtitleTracks(tracks).slice(0, 4)) {
+    if (!track?.url) continue;
+    try {
+      const res = await fetch(track.url);
+      if (!res.ok) continue;
+      const text = parseSubtitleText(await res.text());
+      if (text.trim()) return text.trim();
+    } catch {
+      /* try next track */
+    }
+  }
+  return "";
+}
+
+async function enrichXhsPayload(tabId, payload) {
+  if (!payload || payload.platform !== "xhs" || !tabId) return payload;
+  let result = null;
+  try {
+    const [entry] = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: extractXhsNoteInPage,
+    });
+    result = entry?.result;
+  } catch {
+    return payload;
+  }
+  if (!result) return payload;
+
+  const next = { ...payload };
+  const subtitleText =
+    (await fetchSubtitleText(result.subtitleTracks)) ||
+    String(result.domSubtitleText || "").trim();
+  if (subtitleText) {
+    next.scriptText = subtitleText;
+    next.scriptSource = "caption_track";
+  }
+  if (!String(next.title || "").trim() && result.title) next.title = result.title;
+  if (!String(next.description || "").trim() && result.description) {
+    next.description = result.description;
+  }
+  if (!String(next.author || "").trim() && result.author) next.author = result.author;
+
+  const candidates = Array.isArray(next.mediaCandidates)
+    ? [...next.mediaCandidates]
+    : [];
+  const seen = new Set(candidates.map((c) => c?.url).filter(Boolean));
+  for (const item of result.mediaCandidates || []) {
+    if (!item?.url || seen.has(item.url)) continue;
+    seen.add(item.url);
+    candidates.push(item);
+  }
+  if (candidates.length) {
+    next.mediaCandidates = candidates.slice(0, 8);
+    if (!next.mediaUrl) {
+      next.mediaUrl = candidates[0].url;
+      next.mediaFormat = candidates[0].format || "mp4";
+    }
+  }
+  return next;
+}
+
+async function extractActiveTab(payload = {}) {
+  let tab = null;
+  if (Number.isInteger(payload?.tabId)) {
+    try {
+      const candidate = await chrome.tabs.get(payload.tabId);
+      if (candidate?.id) tab = candidate;
+    } catch {
+      /* fall back to tracked active tab */
+    }
+  }
+  if (!tab) tab = await getActiveContentTab();
   if (!tab?.id) throw new Error("未找到当前标签页");
+  trackedContentTabId = tab.id;
   const platform = detectPlatform(new URL(tab.url || "https://example.com").hostname);
   if (platform === "unknown") {
     throw new Error("当前站点暂不支持自动读取，请粘贴原文后生成");
@@ -180,7 +267,8 @@ async function extractActiveTab() {
     const payload = res.payload || {};
     // 以标签页真实 URL 为准，避免 SPA/缓存读到旧页
     if (tab.url) payload.url = tab.url;
-    return enrichPayloadComments(tab.id, payload);
+    const withComments = await enrichPayloadComments(tab.id, payload);
+    return enrichXhsPayload(tab.id, withComments);
   };
 
   try {
@@ -263,6 +351,7 @@ async function handleGenerate(payload) {
     payload.minViralScore,
     settings.minViralScore
   );
+  const reusable = extractReusableKnowledge(parsed.analysis);
   const draft = createDraftEntry({
     niche,
     source: {
@@ -270,8 +359,9 @@ async function handleGenerate(payload) {
       url: page.url,
       title: page.title,
     },
-    analysisSummary: (parsed.analysis || "").slice(0, 500),
-    patterns: [],
+    analysisSummary:
+      reusable.summary || (parsed.analysis || "").slice(0, 500),
+    patterns: reusable.patterns,
     rawAnalysis: parsed.analysis || raw,
   });
   await saveDraft(draft);
@@ -556,9 +646,10 @@ async function handleRunAsr(payload = {}) {
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   (async () => {
     if (msg?.type === MSG.GET_TAB_EXTRACT) {
-      const payload = await extractActiveTab();
+      const payload = await extractActiveTab(msg.payload || {});
+      const skipAsrCache = Boolean(msg.payload?.skipAsrCache);
       // 无字幕：先查本机/云端 ASR，命中则直接用，避免重复计费
-      if (!String(payload.scriptText || "").trim()) {
+      if (!skipAsrCache && !String(payload.scriptText || "").trim()) {
         const key = asrCacheKey({
           pageUrl: payload.url || "",
           mediaUrl: payload.mediaUrl || "",

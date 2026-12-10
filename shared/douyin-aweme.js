@@ -1,3 +1,5 @@
+import { buildDouyinTitleAndDescription } from "./douyin-caption.js";
+
 /** 从页面 URL 解析当前作品 ID（切换视频后以它为准） */
 export function parseAwemeIdFromUrl(href = "") {
   const s = String(href || "");
@@ -106,17 +108,14 @@ export function stripHashtags(text) {
 
 export function captionFromAweme(detail) {
   if (!detail) return { desc: "", nickname: "", title: "" };
-  const desc = String(detail.desc || detail.caption || "").trim();
+  const raw = String(detail.desc || detail.caption || "").trim();
   const nickname = String(
     detail.author?.nickname ||
       detail.authorInfo?.nickname ||
       detail.author?.nick_name ||
       ""
   ).trim();
-  // 标题：去掉话题后的首句，避免整段简介塞进标题
-  const cleaned = stripHashtags(desc);
-  const firstSentence = cleaned.split(/[!！?？。\n]/)[0]?.trim() || cleaned;
-  const title = firstSentence.slice(0, 40);
+  const { title, description: desc } = buildDouyinTitleAndDescription(raw);
   return { desc, nickname, title };
 }
 

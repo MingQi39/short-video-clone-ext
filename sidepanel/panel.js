@@ -5,12 +5,19 @@ import { loadPanelSession, savePanelSession } from "../shared/panel-session.js";
 import {
   loadCachedPage,
   saveCachedPage,
+  removeCachedPage,
   normalizePageCacheKey,
 } from "../shared/page-cache.js";
 import { renderMarkdownLite } from "../shared/markdown-lite.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
-import { cleanCommentBody, normalizeHotComments } from "../shared/comments.js";
+import {
+  cleanCommentBody,
+  normalizeCommentTree,
+  countCommentTree,
+  commentTreeToText,
+  formatCommentTreeForPrompt,
+} from "../shared/comments.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -32,8 +39,12 @@ let activeTabSyncTimer = null;
 let currentPageKey = "";
 /** 当前链接是否真正读取过（即使字段被清空也可缓存空工作区） */
 let pageRead = false;
+/** 当前页面的结构化热评：{ text, likes, collects, replies[] } */
+let lastCommentsTree = [];
 /** 用户在本页手动改过目标时长后才恢复会话里的时长，避免覆盖设置页默认 */
 let durationUserSet = false;
+/** 用户手动改过面板里的爆款合格线后，不再被设置页默认值覆盖 */
+let minViralScoreUserSet = false;
 
 const SCRIPT_FIELDS = [
   ["subtitleScript", "字幕文案"],
@@ -83,6 +94,7 @@ function collectSessionSnapshot() {
     description: $("field-description")?.value || "",
     scriptText: $("field-script")?.value || "",
     comments: $("field-comments")?.value || "",
+    commentsTree: lastCommentsTree,
     promptOverride: $("field-prompt-override")?.value || "",
     platform: lastPlatform,
     url: lastUrl,
@@ -96,6 +108,7 @@ function collectSessionSnapshot() {
     rawOutput: lastRawOutput,
     generateResult: lastGenerateResult,
     minViralScore: $("field-min-viral-score")?.value ?? "",
+    minViralScoreUserSet,
     statusText: statusEl?.textContent || "",
     statusKind: statusEl?.classList.contains("error")
       ? "error"
@@ -112,6 +125,7 @@ const GLOBAL_SESSION_KEYS = new Set([
   "saveNiche",
   "saveDuration",
   "minViralScore",
+  "minViralScoreUserSet",
 ]);
 
 function workspaceFromSession(session) {
@@ -175,6 +189,7 @@ function resetPageWorkspace() {
   lastAnalysisText = "";
   lastRawOutput = "";
   pageRead = false;
+  lastCommentsTree = [];
   updatePlaybookDraftCallout();
 
   $("field-author").value = "";
@@ -203,8 +218,13 @@ function resetPageWorkspace() {
 function applyGlobalSession(session) {
   if (!session) return;
   durationUserSet = Boolean(session.durationUserSet);
+  minViralScoreUserSet = Boolean(session.minViralScoreUserSet);
   if (session.niche != null) $("field-niche").value = session.niche;
-  if (session.minViralScore != null && $("field-min-viral-score")) {
+  if (
+    minViralScoreUserSet &&
+    session.minViralScore != null &&
+    $("field-min-viral-score")
+  ) {
     $("field-min-viral-score").value = session.minViralScore;
   }
   if ($("chk-save-niche")) $("chk-save-niche").checked = Boolean(session.saveNiche);
@@ -231,7 +251,13 @@ function applyPageWorkspace(workspace) {
   $("field-title").value = workspace.title || "";
   $("field-description").value = workspace.description || "";
   $("field-script").value = workspace.scriptText || "";
-  $("field-comments").value = workspace.comments || "";
+  lastCommentsTree =
+    Array.isArray(workspace.commentsTree) && workspace.commentsTree.length
+      ? normalizeCommentTree(workspace.commentsTree, 20)
+      : normalizeCommentTree(parseCommentsField(workspace.comments || ""), 20);
+  $("field-comments").value = lastCommentsTree.length
+    ? commentTreeToText(lastCommentsTree)
+    : workspace.comments || "";
   $("field-prompt-override").value = workspace.promptOverride || "";
   refreshAllPreviews();
 
@@ -276,7 +302,11 @@ async function getActiveTabInfo() {
         continue;
       }
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") continue;
-      return { url: tab.url, platform: detectPlatform(parsed.hostname) };
+      return {
+        id: tab.id,
+        url: tab.url,
+        platform: detectPlatform(parsed.hostname),
+      };
     } catch {
       /* try next query */
     }
@@ -370,34 +400,75 @@ function parseCommentsField(value) {
     .filter(Boolean);
 }
 
-function serializeCommentsField(items) {
-  return normalizeHotComments(items, 20)
-    .map((s, i) => `${i + 1}. ${s}`)
-    .join("\n\n");
+
+function formatCount(n) {
+  const value = Number(n) || 0;
+  if (value >= 10000) {
+    const w = value / 10000;
+    return `${w >= 10 ? w.toFixed(0) : w.toFixed(1)}万`;
+  }
+  return String(value);
 }
 
-function formatCommentsForDisplay(list) {
-  return serializeCommentsField(normalizeHotComments(list || [], 10));
+function renderCommentNode(node, depth = 0) {
+  const stats = [];
+  if (node.likes) stats.push(`赞 ${formatCount(node.likes)}`);
+  if (node.collects) stats.push(`收藏 ${formatCount(node.collects)}`);
+  const statsHtml = stats.length
+    ? `<span class="hot-comment-stats">${stats
+        .map((s) => `<span class="hot-comment-stat">${escapeHtml(s)}</span>`)
+        .join("")}</span>`
+    : "";
+  const replies = Array.isArray(node.replies) ? node.replies : [];
+  const replyCount = replies.length ? countCommentTree(replies) : 0;
+  const hasReplies = replyCount > 0;
+  const className = `${depth === 0 ? "hot-comment-item" : "hot-comment-reply"}${
+    hasReplies ? " has-replies" : ""
+  }`;
+  const toggleHtml = hasReplies
+    ? `<span class="hot-comment-toggle">展开 ${replyCount} 条回复</span>`
+    : "";
+  const replyHtml = hasReplies
+    ? `<ul class="hot-comment-replies" hidden>${replies
+        .map((reply) => renderCommentNode(reply, depth + 1))
+        .join("")}</ul>`
+    : "";
+  return `<li class="${className}" data-comment-node${
+    hasReplies
+      ? ` data-has-replies="1" data-reply-count="${replyCount}" role="button" tabindex="0" aria-expanded="false"`
+      : ""
+  }>
+    <div class="hot-comment-main">
+      <span class="hot-comment-body">${escapeHtml(node.text)}</span>
+      ${statsHtml}
+      ${toggleHtml}
+    </div>
+    ${replyHtml}
+  </li>`;
 }
 
-function renderCommentsHtml(items) {
-  if (!items.length) return '<p class="empty-hint">暂无热评</p>';
+function renderCommentsHtml(tree) {
+  const list = Array.isArray(tree) ? tree : [];
+  if (!list.length) return '<p class="empty-hint">暂无热评</p>';
+  const total = countCommentTree(list);
+  const hasReplies = list.some(
+    (node) => Array.isArray(node.replies) && node.replies.length
+  );
   return `<div class="comments-summary">
-    <span><strong>${items.length}</strong> 条热评</span>
-    <span>可复制 / 编辑</span>
-  </div><ol class="hot-comment-list">${items
-    .map(
-      (text) =>
-        `<li class="hot-comment-item"><span class="hot-comment-body">${escapeHtml(text)}</span></li>`
-    )
-    .join("")}</ol>`;
+    <span><strong>${total}</strong> 条评论</span>
+    <span>${hasReplies ? "点击评论展开回复" : "可复制 / 编辑"}</span>
+  </div><ul class="hot-comment-list">${list
+    .map((node) => renderCommentNode(node))
+    .join("")}</ul>`;
 }
 
-function summarizeCommentsPreview(fieldValue) {
-  const items = parseCommentsField(fieldValue);
-  if (!items.length) return { text: "未填写", empty: true };
-  const lead = items[0].length > 72 ? `${items[0].slice(0, 72)}…` : items[0];
-  const extra = items.length > 1 ? `（共 ${items.length} 条）` : "";
+function summarizeCommentsPreview(tree) {
+  const list = Array.isArray(tree) ? tree : [];
+  if (!list.length) return { text: "未填写", empty: true };
+  const first = list[0].text || "";
+  const lead = first.length > 72 ? `${first.slice(0, 72)}…` : first;
+  const total = countCommentTree(list);
+  const extra = total > 1 ? `（共 ${total} 条）` : "";
   return { text: `${lead}${extra}`, empty: false };
 }
 
@@ -435,7 +506,10 @@ function refreshAllPreviews() {
   syncPreview("script", $("field-script").value, "未填写 · 可语音转口播");
   const commentsEl = $("preview-comments");
   if (commentsEl) {
-    const { text, empty } = summarizeCommentsPreview($("field-comments").value);
+    const tree = lastCommentsTree.length
+      ? lastCommentsTree
+      : normalizeCommentTree(parseCommentsField($("field-comments").value), 20);
+    const { text, empty } = summarizeCommentsPreview(tree);
     commentsEl.textContent = text;
     commentsEl.classList.toggle("is-empty", empty);
     updatePreviewAction("comments", empty);
@@ -450,6 +524,7 @@ function openEditor({
   readonly = false,
   markdown = false,
   variant = null,
+  commentsTree = null,
   onSave = null,
 }) {
   const dialog = $("editor-dialog");
@@ -462,9 +537,16 @@ function openEditor({
 
   const useCommentsView = variant === "comments" && !readonly;
   const useMarkdownView = Boolean(readonly && markdown);
-  const commentItems = useCommentsView ? parseCommentsField(raw) : [];
+  const tree = useCommentsView
+    ? normalizeCommentTree(
+        Array.isArray(commentsTree) && commentsTree.length
+          ? commentsTree
+          : parseCommentsField(raw),
+        20
+      )
+    : [];
   const copyText = useCommentsView
-    ? commentItems.map((s, i) => `${i + 1}. ${s}`).join("\n")
+    ? formatCommentTreeForPrompt(tree) || raw
     : raw;
 
   editorContext = {
@@ -472,6 +554,8 @@ function openEditor({
     readonly,
     markdown,
     variant,
+    commentsTree: tree,
+    commentsText: useCommentsView ? commentTreeToText(tree) : "",
     rawText: copyText,
     commentsEditing: false,
   };
@@ -481,8 +565,8 @@ function openEditor({
     body.hidden = true;
     view.hidden = false;
     view.className = "md-view comments-view";
-    view.innerHTML = renderCommentsHtml(commentItems);
-    body.value = serializeCommentsField(commentItems);
+    view.innerHTML = renderCommentsHtml(tree);
+    body.value = commentTreeToText(tree);
     body.placeholder = placeholder;
     body.readOnly = false;
     saveBtn.hidden = false;
@@ -529,9 +613,39 @@ function closeEditor() {
   editorContext = null;
 }
 
+function toggleCommentNode(node) {
+  const replies = [...node.children].find((child) =>
+    child.classList?.contains("hot-comment-replies")
+  );
+  if (!replies) return;
+  const willExpand = replies.hidden;
+  replies.hidden = !willExpand;
+  node.setAttribute("aria-expanded", String(willExpand));
+  const toggle = node.querySelector(
+    ":scope > .hot-comment-main .hot-comment-toggle"
+  );
+  const count = Number(node.dataset.replyCount || 0);
+  if (toggle) {
+    toggle.textContent = willExpand ? "收起回复" : `展开 ${count} 条回复`;
+  }
+}
+
 function bindEditor() {
   const dialog = $("editor-dialog");
   const form = $("editor-form");
+  const view = $("editor-view");
+  view.addEventListener("click", (ev) => {
+    const node = ev.target.closest?.(".hot-comment-item, .hot-comment-reply");
+    if (!node || !view.contains(node)) return;
+    if (node.dataset.hasReplies !== "1") return;
+    toggleCommentNode(node);
+  });
+  view.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Enter" && ev.key !== " ") return;
+    if (ev.target.dataset?.hasReplies !== "1") return;
+    ev.preventDefault();
+    toggleCommentNode(ev.target);
+  });
   $("btn-editor-copy").addEventListener("click", async () => {
     const text = editorContext?.rawText ?? $("editor-body").value ?? "";
     await copyText(text);
@@ -550,9 +664,24 @@ function bindEditor() {
       body.classList.add("comments-edit-area");
       body.focus();
     } else {
-      const items = parseCommentsField(body.value);
-      view.innerHTML = renderCommentsHtml(items);
-      editorContext.rawText = items.map((s, i) => `${i + 1}. ${s}`).join("\n");
+      const text = body.value;
+      const originalText =
+        editorContext.commentsText ||
+        commentTreeToText(editorContext.commentsTree || []);
+      if (text !== originalText) {
+        editorContext.commentsTree = normalizeCommentTree(
+          parseCommentsField(text),
+          20
+        );
+        editorContext.commentsText = commentTreeToText(
+          editorContext.commentsTree
+        );
+        body.value = editorContext.commentsText;
+      }
+      view.innerHTML = renderCommentsHtml(editorContext.commentsTree || []);
+      editorContext.rawText =
+        formatCommentTreeForPrompt(editorContext.commentsTree || []) ||
+        editorContext.commentsText;
       view.focus();
     }
   });
@@ -561,11 +690,21 @@ function bindEditor() {
     const submitter = ev.submitter;
     const action = submitter?.value || "save";
     if (action === "save" && editorContext?.onSave && !editorContext.readonly) {
-      const next =
-        editorContext.variant === "comments"
-          ? serializeCommentsField(parseCommentsField($("editor-body").value))
-          : $("editor-body").value;
-      editorContext.onSave(next);
+      let next = $("editor-body").value;
+      let nextTree = editorContext.commentsTree || null;
+      if (editorContext.variant === "comments") {
+        const originalText =
+          editorContext.commentsText ||
+          commentTreeToText(editorContext.commentsTree || []);
+        if (next !== originalText) {
+          nextTree = normalizeCommentTree(parseCommentsField(next), 20);
+          next = commentTreeToText(nextTree);
+        } else {
+          next = originalText;
+        }
+        editorContext.commentsTree = nextTree;
+      }
+      editorContext.onSave(next, nextTree);
     }
     closeEditor();
   });
@@ -583,20 +722,29 @@ function openFieldEditor(fieldKey) {
   const inputId = FIELD_MAP[fieldKey];
   const input = $(inputId);
   if (!tile || !input) return;
+  const hasComments =
+    fieldKey === "comments"
+      ? lastCommentsTree.length > 0 || input.value.trim().length > 0
+      : false;
   openEditor({
     title: tile.dataset.label || fieldKey,
     value: input.value,
     placeholder: tile.dataset.placeholder || "",
     readonly: false,
-    variant:
-      fieldKey === "comments" && input.value.trim() ? "comments" : null,
-    onSave: (next) => {
-      input.value =
-        fieldKey === "script"
-          ? formatScriptForDisplay(next)
-          : fieldKey === "comments"
-            ? serializeCommentsField(parseCommentsField(next))
+    variant: hasComments ? "comments" : null,
+    commentsTree: fieldKey === "comments" ? lastCommentsTree : null,
+    onSave: (next, nextTree) => {
+      if (fieldKey === "comments") {
+        lastCommentsTree = Array.isArray(nextTree)
+          ? normalizeCommentTree(nextTree, 20)
+          : normalizeCommentTree(parseCommentsField(next), 20);
+        input.value = commentTreeToText(lastCommentsTree);
+      } else {
+        input.value =
+          fieldKey === "script"
+            ? formatScriptForDisplay(next)
             : String(next || "");
+      }
       refreshAllPreviews();
       schedulePersist();
     },
@@ -604,7 +752,9 @@ function openFieldEditor(fieldKey) {
 }
 
 function readPageFromForm() {
-  const comments = parseCommentsField($("field-comments").value);
+  const commentsTree = lastCommentsTree.length
+    ? lastCommentsTree
+    : normalizeCommentTree(parseCommentsField($("field-comments").value), 20);
   return emptyPageContent({
     platform: lastPlatform,
     url: lastUrl,
@@ -614,7 +764,7 @@ function readPageFromForm() {
     mediaUrl: lastMediaUrl,
     mediaFormat: lastMediaFormat,
     mediaCandidates: lastMediaCandidates,
-    hotComments: comments,
+    hotComments: commentsTree,
   });
 }
 
@@ -628,17 +778,36 @@ function fillPage(page, { skipStatus = false } = {}) {
   $("field-title").value = page.title || "";
   $("field-description").value = page.description || "";
   $("field-script").value = formatScriptForDisplay(page.scriptText || "");
-  $("field-comments").value = formatCommentsForDisplay(page.hotComments || []);
+  lastCommentsTree = normalizeCommentTree(page.hotComments || [], 10);
+  $("field-comments").value = commentTreeToText(lastCommentsTree);
   refreshAllPreviews();
   schedulePersist();
   if (skipStatus) return;
-  if (!page.scriptText) {
+  if (!page.scriptText && !page.title && !page.description) {
     setStatus(
-      page.mediaUrl
-        ? "已读作品文案，但无平台字幕。可点「语音转口播」，或手动粘贴口播。"
-        : "已读作品文案。未找到字幕轨与音视频地址；请粘贴口播，或刷新页面后重试。",
+      "已连接当前页面，但没有取到标题、简介或字幕。请确认笔记详情已展开，或手动粘贴文案。",
       "error"
     );
+  } else if (!page.scriptText) {
+    const hasMedia =
+      Boolean(String(page.mediaUrl || "").trim()) ||
+      (Array.isArray(page.mediaCandidates) &&
+        page.mediaCandidates.some((c) => String(c?.url || "").trim()));
+    if (page.platform === "douyin" && (page.title || page.description)) {
+      setStatus(
+        hasMedia
+          ? "已读取本页作品文案。无平台字幕时可点「语音转口播」。"
+          : "已读取本页作品文案。无平台字幕时可点「语音转口播」，或手动粘贴口播。",
+        "ok"
+      );
+    } else {
+      setStatus(
+        hasMedia
+          ? "已读作品文案，但无平台字幕。可点「语音转口播」，或手动粘贴口播。"
+          : "已读作品文案。未找到字幕轨与音视频地址；请粘贴口播，或刷新页面后重试。",
+        "error"
+      );
+    }
   } else if (page.scriptSource === "text_stickers") {
     setStatus("已读到部分画面文字贴纸（非完整口播）。完整口播可点「语音转口播」或粘贴。", "ok");
   } else if (page.scriptSource === "asr") {
@@ -1108,7 +1277,7 @@ async function loadDefaults() {
     $("field-duration").value = String(s.defaultDurationSec ?? 30);
     durationUserSet = false;
   }
-  if ($("field-min-viral-score") && !String($("field-min-viral-score").value || "").trim()) {
+  if ($("field-min-viral-score") && !minViralScoreUserSet) {
     $("field-min-viral-score").value = String(s.minViralScore ?? 60);
   }
   refreshAllPreviews();
@@ -1172,6 +1341,7 @@ $("duration-presets").addEventListener("click", (ev) => {
 });
 
 function onMinViralScoreChanged() {
+  minViralScoreUserSet = true;
   schedulePersist();
   if (lastGenerateResult?.scripts?.length) {
     renderResult(lastGenerateResult, { skipPersist: true });
@@ -1183,48 +1353,99 @@ function onMinViralScoreChanged() {
   $(id)?.addEventListener("input", onMinViralScoreChanged);
 });
 
+chrome.storage?.onChanged?.addListener((changes, areaName) => {
+  if (areaName !== "local" || !changes?.minViralScore) return;
+  if (minViralScoreUserSet) return;
+  const next = changes.minViralScore.newValue;
+  if (next == null || !$("field-min-viral-score")) return;
+  $("field-min-viral-score").value = String(next);
+  if (lastGenerateResult?.scripts?.length) {
+    renderResult(lastGenerateResult, { skipPersist: true });
+  }
+  schedulePersist();
+});
+
 window.addEventListener("pagehide", () => {
   persistNow();
 });
 
-$("btn-extract").addEventListener("click", async () => {
+async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {}) {
+  let active = null;
   try {
-    const active = await getActiveTabInfo();
-    if (active?.url && normalizePageCacheKey(active.url) !== currentPageKey) {
+    active = await getActiveTabInfo();
+    if (forceRefresh && active?.url) {
+      await removeCachedPage(active.url);
+      const keepUrl = active.url;
+      const keepPlatform = active.platform || "unknown";
+      const keepKey = normalizePageCacheKey(active.url);
+      resetPageWorkspace();
+      lastUrl = keepUrl;
+      lastPlatform = keepPlatform;
+      if (keepKey) currentPageKey = keepKey;
+      pageRead = false;
+      setStatus("正在从当前页重新抓取（已忽略本地缓存）…");
+    } else if (active?.url && normalizePageCacheKey(active.url) !== currentPageKey) {
       await switchToActiveUrl(active);
     }
   } catch {
     /* 继续尝试读取，失败时再提示 */
   }
 
+  const res = await chrome.runtime.sendMessage({
+    type: MSG.GET_TAB_EXTRACT,
+    payload: {
+      tabId: active?.id,
+      url: active?.url,
+      skipAsrCache: Boolean(forceRefresh),
+    },
+  });
+  if (!res?.ok) throw new Error(res?.error || "读取失败");
+
+  const payload = res.payload || {};
+  const payloadKey = normalizePageCacheKey(payload.url || lastUrl);
+  if (payloadKey && payloadKey !== currentPageKey && lastUrl) {
+    // 后台读到的是另一个页面：先保存当前工作区，再清空页面数据
+    await persistNow();
+    resetPageWorkspace();
+    currentPageKey = payloadKey;
+  }
+  fillPage(payload);
+  pageRead = true;
+  const nextKey = normalizePageCacheKey(payload.url || lastUrl);
+  if (nextKey) currentPageKey = nextKey;
+  await persistNow();
+
+  if (
+    !autoAsr ||
+    (!forceRefresh && payload.asrCached) ||
+    String(payload.scriptText || "").trim()
+  ) {
+    return payload;
+  }
+
+  const settings = await getSettings();
+  const needAsr =
+    settings.asrAutoOnExtract !== false &&
+    Boolean(payload.mediaUrl) &&
+    Boolean(String(settings.asrApiKey || "").trim());
+  if (needAsr) {
+    await runAsr({ mediaUrl: payload.mediaUrl, force: Boolean(forceRefresh) });
+  }
+  return payload;
+}
+
+$("btn-extract").addEventListener("click", async () => {
   setStatus("正在读取本页…");
   try {
-    const res = await chrome.runtime.sendMessage({ type: MSG.GET_TAB_EXTRACT });
-    if (!res?.ok) throw new Error(res?.error || "读取失败");
-    const payload = res.payload || {};
-    const payloadKey = normalizePageCacheKey(payload.url || lastUrl);
-    if (payloadKey && payloadKey !== currentPageKey && lastUrl) {
-      // 后台跟踪到的是另一个页面：先保存当前工作区，再清空页面数据
-      await persistNow();
-      resetPageWorkspace();
-      currentPageKey = payloadKey;
-    }
-    fillPage(payload);
-    pageRead = true;
-    const nextKey = normalizePageCacheKey(payload.url || lastUrl);
-    if (nextKey) currentPageKey = nextKey;
-    await persistNow();
-    if (payload.asrCached || String(payload.scriptText || "").trim()) {
-      return;
-    }
-    const settings = await getSettings();
-    const needAsr =
-      settings.asrAutoOnExtract !== false &&
-      Boolean(payload.mediaUrl) &&
-      Boolean(String(settings.asrApiKey || "").trim());
-    if (needAsr) {
-      await runAsr({ mediaUrl: payload.mediaUrl, force: false });
-    }
+    await extractCurrentPage({ autoAsr: true, forceRefresh: false });
+  } catch (e) {
+    setStatus(`${e.message || e}\n可粘贴原文到「字幕/文案」后继续生成`, "error");
+  }
+});
+
+$("btn-extract-refresh").addEventListener("click", async () => {
+  try {
+    await extractCurrentPage({ autoAsr: true, forceRefresh: true });
   } catch (e) {
     setStatus(`${e.message || e}\n可粘贴原文到「字幕/文案」后继续生成`, "error");
   }
@@ -1245,9 +1466,25 @@ $("btn-generate").addEventListener("click", async () => {
     setStatus(dur.error, "error");
     return;
   }
-  const page = readPageFromForm();
+  let page = readPageFromForm();
   if (!page.scriptText && !page.title && !page.description) {
-    setStatus("请先读取本页或粘贴文案", "error");
+    setStatus("未读取到内容，正在自动读取本页…");
+    try {
+      await extractCurrentPage({ autoAsr: true });
+      page = readPageFromForm();
+    } catch (e) {
+      setStatus(
+        `${e.message || e}\n可粘贴原文到「字幕/文案」后继续生成`,
+        "error"
+      );
+      return;
+    }
+  }
+  if (!page.scriptText && !page.title && !page.description) {
+    setStatus(
+      "读取完成，但当前弹窗没有取到可用文案。可展开笔记详情后重试，或手动粘贴文案。",
+      "error"
+    );
     return;
   }
 

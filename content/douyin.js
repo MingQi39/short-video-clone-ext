@@ -102,18 +102,189 @@
       .trim();
   }
 
+  function buildDouyinCaption(raw) {
+    const Cap = globalThis.SVCDouyinCaption;
+    if (Cap?.buildDouyinTitleAndDescription) {
+      return Cap.buildDouyinTitleAndDescription(raw);
+    }
+    const desc = stripHashtags(String(raw || ""));
+    const firstSentence = desc.split(/[!！?？。\n]/)[0]?.trim() || desc;
+    return { title: firstSentence.slice(0, 40), description: desc };
+  }
+
   function captionFromAweme(detail) {
-    const desc = String(detail?.desc || detail?.caption || "").trim();
-    const nickname = String(
-      detail?.author?.nickname ||
-        detail?.authorInfo?.nickname ||
-        detail?.author?.nick_name ||
+    const raw = String(detail?.desc || detail?.caption || "").trim();
+    const nickname = authorFromAweme(detail);
+    const { title, description: desc } = buildDouyinCaption(raw);
+    return { desc, nickname, title };
+  }
+
+  function authorFromAweme(detail) {
+    if (!detail || typeof detail !== "object") return "";
+    const a = detail.author || detail.authorInfo || detail.author_user || {};
+    return String(
+      a.nickname ||
+        a.nick_name ||
+        a.name ||
+        a.display_name ||
+        a.displayName ||
+        detail.nickname ||
+        a.unique_id ||
+        a.uniqueId ||
+        a.short_id ||
+        a.shortId ||
         ""
     ).trim();
-    const cleaned = stripHashtags(desc);
-    const firstSentence = cleaned.split(/[!！?？。\n]/)[0]?.trim() || cleaned;
-    const title = firstSentence.slice(0, 40);
-    return { desc, nickname, title };
+  }
+
+  function isLikelyAuthorLabel(text) {
+    const s = String(text || "").trim();
+    if (!s || s.length > 48) return false;
+    if (/^[\d+.,万wWkK\s]+$/.test(s)) return false;
+    if (/^(关注|粉丝|获赞|点赞|分享|收藏|评论|转发|推荐|展开|收起)$/.test(s)) return false;
+    return true;
+  }
+
+  function authorFromPageMeta() {
+    const og = X.metaContent(["og:title", "twitter:title"]) || "";
+    const title = og || document.title || "";
+    const at = title.match(/@([^\s@#|｜\-–—]{2,32})/);
+    if (at?.[1] && isLikelyAuthorLabel(at[1])) return at[1].trim();
+    const tail = title.match(/[-|｜]\s*([^-|｜]{2,32}?)\s*[-|｜]\s*抖音/);
+    if (tail?.[1] && isLikelyAuthorLabel(tail[1])) return tail[1].trim();
+    return "";
+  }
+
+  function parseAwemeIdFromDom() {
+    const scopes = [];
+    const active = document.querySelector('[data-e2e="feed-active-video"]');
+    if (active) {
+      scopes.push(active);
+      let parent = active.parentElement;
+      for (let i = 0; i < 10 && parent; i++) {
+        scopes.push(parent);
+        parent = parent.parentElement;
+      }
+    }
+    const browse = document.querySelector('[data-e2e="browse-video"]');
+    if (browse) scopes.push(browse);
+
+    for (const scope of scopes) {
+      if (!scope?.querySelectorAll) continue;
+      const attrEls = scope.querySelectorAll(
+        "[data-aweme-id], [data-e2e-aweme-id], [data-item-id], [data-video-id]"
+      );
+      for (const el of attrEls) {
+        const v = String(
+          el.getAttribute("data-aweme-id") ||
+            el.getAttribute("data-e2e-aweme-id") ||
+            el.getAttribute("data-item-id") ||
+            el.getAttribute("data-video-id") ||
+            ""
+        ).trim();
+        if (/^\d{10,}$/.test(v)) return v;
+      }
+      for (const a of scope.querySelectorAll(
+        'a[href*="/video/"], a[href*="/note/"], a[href*="modal_id="]'
+      )) {
+        const id = parseAwemeIdFromUrl(a.href);
+        if (id) return id;
+      }
+    }
+    return "";
+  }
+
+  function resolveAuthor(aweme) {
+    const fromAweme = aweme ? authorFromAweme(aweme) : "";
+    const domAuthor = extractAuthorFromDom();
+    const onFeed = Boolean(document.querySelector('[data-e2e="feed-active-video"]'));
+    if (onFeed) {
+      return domAuthor || fromAweme || authorFromPageMeta();
+    }
+    return fromAweme || domAuthor || authorFromPageMeta();
+  }
+
+  function isVisibleInViewport(el) {
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return r.width > 24 && r.height > 12 && r.bottom > 0 && r.top < window.innerHeight;
+  }
+
+  /** 当前正在播放/浏览的作品容器，避免从整页误取其他账号名 */
+  function getActiveVideoRoot() {
+    const active = document.querySelector('[data-e2e="feed-active-video"]');
+    if (active && isVisibleInViewport(active)) return active;
+    const browse = document.querySelector('[data-e2e="browse-video"]');
+    if (browse && isVisibleInViewport(browse)) return browse;
+    const detail =
+      document.querySelector('[data-e2e="video-detail"]') ||
+      document.querySelector('[data-e2e="modal-video-container"]');
+    if (detail) return detail;
+    return document;
+  }
+
+  function extractAuthorFromDom() {
+    const selectors = [
+      '[data-e2e="video-author-name"]',
+      '[data-e2e="browse-user-name"]',
+      '[data-e2e="browse-author-name"]',
+      '[data-e2e="video-info-author"] a',
+      '[data-e2e="user-info"] [data-e2e="user-name"]',
+      '[data-e2e="user-info"] a',
+      '[class*="author-card"] [class*="name"]',
+      '[class*="authorCard"] [class*="name"]',
+      'a[href*="/user/"] [data-e2e="user-name"]',
+    ];
+
+    const roots = [];
+    const active = document.querySelector('[data-e2e="feed-active-video"]');
+    if (active) {
+      roots.push(active);
+      let parent = active.parentElement;
+      for (let i = 0; i < 8 && parent; i++) {
+        roots.push(parent);
+        parent = parent.parentElement;
+      }
+    }
+    const browse = document.querySelector('[data-e2e="browse-video"]');
+    if (browse) roots.push(browse);
+    roots.push(getActiveVideoRoot());
+    roots.push(document);
+
+    const seen = new Set();
+    for (const root of roots) {
+      if (!root) continue;
+      for (const sel of selectors) {
+        let nodes = [];
+        try {
+          nodes = root === document ? [] : [...root.querySelectorAll(sel)];
+          if (!nodes.length && root.querySelector) {
+            const one = root.querySelector(sel);
+            if (one) nodes = [one];
+          }
+          if (!nodes.length && root === document) {
+            const one = document.querySelector(sel);
+            if (one) nodes = [one];
+          }
+        } catch {
+          continue;
+        }
+        for (const el of nodes) {
+          const t = X.textOf ? X.textOf(el) : (el.innerText || el.textContent || "").trim();
+          if (!isLikelyAuthorLabel(t) || seen.has(t)) continue;
+          seen.add(t);
+          return t;
+        }
+      }
+    }
+
+    // 兼容旧版：详情页作者链接文案（仅高置信选择器，避免扫到推荐区）
+    const legacy = X.firstText([
+      '[data-e2e="video-author-name"]',
+      '[data-e2e="browse-user-name"]',
+      '[data-e2e="user-info"] a',
+    ]);
+    return isLikelyAuthorLabel(legacy) ? legacy : "";
   }
 
   function collectCaptionTracks(detail) {
@@ -190,14 +361,17 @@
     return out.filter(Boolean).join("\n");
   }
 
-  function readEmbeddedAweme() {
-    const preferId = parseAwemeIdFromUrl(location.href);
+  function readEmbeddedAweme(preferId = "") {
+    const want =
+      String(preferId || "").trim() ||
+      parseAwemeIdFromUrl(location.href) ||
+      parseAwemeIdFromDom();
     const ids = ["RENDER_DATA", "__UNIVERSAL_DATA_FOR_REHYDRATION__", "SIGI_STATE"];
     for (const id of ids) {
       const el = document.getElementById(id);
       if (!el?.textContent) continue;
       const json = parseRenderDataText(el.textContent);
-      const detail = findAwemeDetail(json, 0, preferId);
+      const detail = findAwemeDetail(json, 0, want);
       if (detail) return detail;
     }
     const candidates = [
@@ -206,11 +380,11 @@
       globalThis._ROUTER_DATA,
     ];
     for (const c of candidates) {
-      const detail = findAwemeDetail(c, 0, preferId);
+      const detail = findAwemeDetail(c, 0, want);
       if (detail) return detail;
     }
     // URL 已切到新作品，但内嵌 JSON 仍是旧页：不要误用首条，改走 DOM
-    if (preferId) return null;
+    if (want) return null;
     for (const id of ids) {
       const el = document.getElementById(id);
       if (!el?.textContent) continue;
@@ -293,31 +467,191 @@
     return { text: "", source: "none" };
   }
 
+  function extractDescriptionFromDom(root) {
+    const selectors = [
+      '[data-e2e="video-desc"]',
+      '[data-e2e="video-desc-content"]',
+      '[data-e2e="browse-video-desc"]',
+      '[class*="video-info-detail"] [class*="desc"]',
+      '[class*="VideoInfo"] [class*="desc"]',
+    ];
+    const Cap = globalThis.SVCDouyinCaption;
+    const clean = (t) =>
+      Cap?.cleanDouyinDescription ? Cap.cleanDouyinDescription(t) : stripHashtags(t);
+
+    const candidates = [];
+    const scopes = root?.querySelectorAll ? [root] : [document];
+    for (const scope of scopes) {
+      for (const sel of selectors) {
+        let nodes = [];
+        try {
+          nodes = [...scope.querySelectorAll(sel)];
+        } catch {
+          continue;
+        }
+        for (const el of nodes) {
+          const t = X.textOf ? X.textOf(el) : (el.innerText || el.textContent || "").trim();
+          if (t) candidates.push(t);
+        }
+      }
+    }
+    if (!candidates.length && root === document) {
+      const meta = X.metaContent(["og:description", "description"]);
+      if (meta) candidates.push(meta);
+    }
+
+    const cleaned = candidates.map(clean).filter(Boolean);
+    if (!cleaned.length) return "";
+    cleaned.sort((a, b) => a.length - b.length);
+    const longest = cleaned[cleaned.length - 1];
+    const shortest = cleaned[0];
+    if (
+      longest &&
+      shortest &&
+      longest !== shortest &&
+      longest.includes(shortest) &&
+      shortest.length < longest.length * 0.85
+    ) {
+      return longest;
+    }
+    return cleaned.reduce((best, cur) => (cur.length > best.length ? cur : best), "");
+  }
+
   function extractFromDom() {
-    const description =
-      X.firstText([
-        '[data-e2e="browse-video-desc"]',
-        '[data-e2e="video-desc"]',
-        '[data-e2e="video-desc-content"]',
-        '[class*="video-info-detail"] [class*="desc"]',
-        '[class*="VideoInfo"] [class*="desc"]',
-      ]) || X.metaContent(["og:description", "description"]);
-
-    const author =
-      X.firstText([
-        '[data-e2e="video-author-name"]',
-        '[data-e2e="user-info"] a',
-        'a[href*="/user/"] span',
-      ]) || "";
-
-    const cleaned = stripHashtags(description);
-    const title = (cleaned.split(/[!！?？。\n]/)[0] || cleaned).trim().slice(0, 40);
+    const root = getActiveVideoRoot();
+    const rawDescription = extractDescriptionFromDom(root);
+    const { title, description } = buildDouyinCaption(rawDescription);
+    const author = extractAuthorFromDom(root);
 
     return {
       title,
       description,
       author,
     };
+  }
+
+  function isDouyinMediaResourceUrl(url) {
+    const href = String(url || "").trim();
+    if (!href || /^blob:/i.test(href)) return false;
+    if (/\.(mp4|m3u8|mp3|m4a)(?:[?#]|$)/i.test(href)) return true;
+    return /douyinvod\.com|bytecdn\.cn|douyinstatic\.com|ixigua\.com|snssdk\.com/i.test(href);
+  }
+
+  function videoInActiveFeed() {
+    const active = document.querySelector('[data-e2e="feed-active-video"]');
+    if (active) {
+      const v = active.querySelector("video");
+      if (v) return v;
+    }
+    if (!document.elementsFromPoint) return null;
+    try {
+      const elements = document.elementsFromPoint(
+        window.innerWidth / 2,
+        window.innerHeight / 2
+      );
+      for (const el of elements) {
+        if (el?.tagName === "VIDEO") return el;
+        const video = el?.querySelector?.("video");
+        if (video) return video;
+      }
+    } catch {
+      /* ignore */
+    }
+    return null;
+  }
+
+  function collectMediaCandidatesFromDom() {
+    const out = [];
+    const seen = new Set();
+    const add = (url, kind = "video") => {
+      let href = String(url || "").trim();
+      if (!href) return;
+      if (href.startsWith("//")) href = `https:${href}`;
+      href = href.replace(/^http:\/\//i, "https://");
+      if (!isDouyinMediaResourceUrl(href) || seen.has(href)) return;
+      seen.add(href);
+      const lower = href.toLowerCase();
+      let format = "mp4";
+      if (lower.includes(".mp3")) format = "mp3";
+      else if (lower.includes(".m4a")) format = "m4a";
+      else if (/\.m3u8(?:[?#]|$)/i.test(href)) format = "m3u8";
+      else if (kind === "music") format = "mp3";
+      out.push({ url: href, kind, format });
+    };
+
+    const videos = [...document.querySelectorAll("video")];
+    const focused = videoInActiveFeed();
+    const ordered = focused ? [focused, ...videos.filter((v) => v !== focused)] : videos;
+    for (const el of ordered) {
+      const sources = [
+        el.currentSrc,
+        el.getAttribute("src"),
+        el.src,
+        ...[...el.querySelectorAll("source")].map(
+          (s) => s.getAttribute("src") || s.src
+        ),
+      ];
+      for (const source of sources) add(source, "video");
+    }
+
+    try {
+      for (const entry of performance.getEntriesByType("resource")) {
+        add(entry?.name, "video");
+      }
+    } catch {
+      /* ignore */
+    }
+    return out;
+  }
+
+  function mergeMediaCandidateLists(...lists) {
+    const out = [];
+    const seen = new Set();
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        const url = item?.url;
+        if (!url || seen.has(url)) continue;
+        seen.add(url);
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  async function fetchAwemeDetailFromWebApi(awemeId) {
+    const id = String(awemeId || "").trim();
+    if (!id) return null;
+    const params = new URLSearchParams({
+      device_platform: "webapp",
+      aid: "6383",
+      channel: "channel_pc_web",
+      pc_client_type: "1",
+      aweme_id: id,
+    });
+    const path = `/aweme/v1/web/aweme/detail/?${params.toString()}`;
+    const url = appendAbogus(`${location.origin}${path}`);
+    try {
+      const res = await fetch(url, {
+        credentials: "include",
+        headers: {
+          accept: "application/json, text/plain, */*",
+          "sec-fetch-mode": "cors",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (data?.status_code != null && data.status_code !== 0) return null;
+      const detail =
+        data?.aweme_detail ||
+        data?.awemeDetail ||
+        (Array.isArray(data?.aweme_list) ? data.aweme_list[0] : null) ||
+        (Array.isArray(data?.awemeList) ? data.awemeList[0] : null);
+      return detail && typeof detail === "object" ? detail : null;
+    } catch {
+      return null;
+    }
   }
 
   function collectMediaCandidates(detail) {
@@ -414,10 +748,23 @@
       if (!res.ok) return [];
       const data = await res.json();
       if (data?.status_code != null && data.status_code !== 0) return [];
-      const texts = (data?.comments || [])
-        .map((c) => c?.text || c?.content || "")
-        .filter(Boolean);
-      return X.normalizeHotComments?.(texts, limit) || [];
+      const comments = (data?.comments || [])
+        .map((c) => ({
+          id: c?.cid || c?.comment_id || c?.id,
+          text: c?.text || c?.content || "",
+          likes: c?.digg_count ?? c?.diggCount ?? c?.like_count,
+          replies:
+            c?.reply_comment?.comments ||
+            c?.replyComment?.comments ||
+            c?.replies ||
+            [],
+        }))
+        .filter((c) => c.text);
+      return (
+        X.normalizeCommentTree?.(comments, limit) ||
+        X.normalizeHotComments?.(comments.map((c) => c.text), limit) ||
+        []
+      );
     } catch {
       return [];
     }
@@ -430,34 +777,78 @@
       merged.push(...list);
       if (merged.length >= limit) break;
     }
-    return X.normalizeHotComments?.(merged, limit) || [];
+    return (
+      X.normalizeCommentTree?.(merged, limit) ||
+      X.normalizeHotComments?.(merged, limit) ||
+      []
+    );
+  }
+
+  function commentsLookInvalid(tree) {
+    const list = (tree || []).filter((node) => node?.text);
+    if (!list.length) return false;
+    const numeric = list.filter((node) =>
+      /^[\d\s.,+万wWkK赞点]+$/.test(String(node.text || "").trim())
+    ).length;
+    return numeric >= Math.max(1, Math.ceil(list.length * 0.6));
   }
 
   async function extractDouyinPage() {
-    const aweme = readEmbeddedAweme();
-    const awemeId = getAwemeId(aweme) || parseAwemeIdFromUrl(location.href);
+    const domAwemeId = parseAwemeIdFromDom();
+    const urlAwemeId = parseAwemeIdFromUrl(location.href);
+    const preferId = urlAwemeId || domAwemeId;
+    let aweme = readEmbeddedAweme(preferId);
+    const awemeId = preferId || getAwemeId(aweme);
+    if (aweme && awemeId && getAwemeId(aweme) !== String(awemeId)) {
+      aweme = null;
+    }
+    if (!aweme && awemeId) {
+      aweme = await fetchAwemeDetailFromWebApi(awemeId);
+    }
     let hotComments = await X.collectComments(10);
+    // DOM 选择器可能把点赞数误当正文；出现大面积纯数字时用评论接口兜底。
+    if (commentsLookInvalid(hotComments)) {
+      if (awemeId) {
+        const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
+        if (fromApi.length) hotComments = fromApi;
+      }
+      if (commentsLookInvalid(hotComments)) {
+        // 接口也失败时，宁可少展示，也不要把点赞数当评论正文。
+        hotComments = hotComments.filter(
+          (node) =>
+            !/^[\d\s.,+万wWkK赞点]+$/.test(
+              String(node.text || "").trim()
+            )
+        );
+      }
+    }
     if (aweme) {
       const { desc, nickname, title } = captionFromAweme(aweme);
       const sub = await fetchSubtitleScript(aweme);
       // 内嵌 JSON / Web API 补一层（DOM 懒加载失败时）
       const fromJson =
-        hotComments.length >= 3 ? [] : X.collectCommentsFromJson?.(aweme, 10) || [];
+        (X.countCommentTree?.(hotComments) ?? hotComments.length) >= 3
+          ? []
+          : X.collectCommentsFromJson?.(aweme, 10) || [];
       let merged = await mergeHotComments([hotComments, fromJson], 10);
-      if (merged.length < 3) {
+      if ((X.countCommentTree?.(merged) ?? merged.length) < 3) {
         const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
         merged = await mergeHotComments([merged, fromApi], 10);
       }
-      const mediaCandidates = collectMediaCandidates(aweme);
+      const mediaCandidates = mergeMediaCandidateLists(
+        collectMediaCandidates(aweme),
+        collectMediaCandidatesFromDom()
+      );
       const first = mediaCandidates[0];
+      const author = resolveAuthor(aweme) || nickname;
       return X.buildPageContent({
         platform: "douyin",
-        title: title || stripHashtags(desc).slice(0, 40),
+        title: title || buildDouyinCaption(desc).title,
         description: desc,
         // 有平台字幕才填口播；没有则留空，避免把作品简介误当成口播
         scriptText: sub.text,
         hotComments: merged,
-        author: nickname,
+        author,
         scriptSource: sub.source,
         mediaUrl: first?.url || "",
         mediaFormat: first?.format || "",
@@ -466,21 +857,39 @@
     }
 
     const dom = extractFromDom();
-    if (hotComments.length < 3) {
+    if ((X.countCommentTree?.(hotComments) ?? hotComments.length) < 3) {
       const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
       hotComments = await mergeHotComments([hotComments, fromApi], 10);
     }
+    let scriptText = "";
+    let scriptSource = "none";
+    let mediaCandidates = collectMediaCandidatesFromDom();
+    if (awemeId && !aweme) {
+      aweme = await fetchAwemeDetailFromWebApi(awemeId);
+    }
+    if (aweme) {
+      const sub = await fetchSubtitleScript(aweme);
+      scriptText = sub.text;
+      scriptSource = sub.source;
+      mediaCandidates = mergeMediaCandidateLists(
+        collectMediaCandidates(aweme),
+        mediaCandidates
+      );
+    }
+    const first = mediaCandidates[0];
+    const author = resolveAuthor(aweme) || dom.author;
+    const caption = aweme ? captionFromAweme(aweme) : null;
     return X.buildPageContent({
       platform: "douyin",
-      title: dom.title,
-      description: dom.description,
-      scriptText: "",
+      title: caption?.title || dom.title,
+      description: caption?.desc || dom.description,
+      scriptText,
       hotComments,
-      author: dom.author,
-      scriptSource: "none",
-      mediaUrl: "",
-      mediaFormat: "",
-      mediaCandidates: [],
+      author,
+      scriptSource,
+      mediaUrl: first?.url || "",
+      mediaFormat: first?.format || "",
+      mediaCandidates,
     });
   }
 

@@ -38,3 +38,37 @@ describe("buildGenerationPrompt", () => {
     assert.match(p, /45/);
   });
 });
+
+describe("buildGenerationPrompt comments", () => {
+  it("formats structured hot comments with likes and replies", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: false, customPrompt: "热评：\n{{热评}}" },
+      page: {
+        title: "t",
+        description: "d",
+        scriptText: "s",
+        platform: "xhs",
+        hotComments: [
+          {
+            text: "主评论",
+            likes: 12,
+            replies: [{ text: "回复一", likes: 3 }],
+          },
+        ],
+      },
+      niche: "饮品",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.match(p, /主评论（赞12）/);
+    assert.match(p, /  - 回复一（赞3）/);
+  });
+});
+
+describe("builtin prompt reusable knowledge", () => {
+  it("separates case facts from reusable knowledge", () => {
+    assert.match(BUILTIN_PROMPT, /案例事实/);
+    assert.match(BUILTIN_PROMPT, /可复用经验/);
+    assert.match(BUILTIN_PROMPT, /失效边界/);
+  });
+});

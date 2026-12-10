@@ -33,6 +33,38 @@ function metaContent(names) {
   return "";
 }
 
+/** 解析 WebVTT / SRT / JSON utterances 为纯文本字幕 */
+function parseSubtitleText(raw) {
+  const text = String(raw || "").replace(/^\uFEFF/, "").trim();
+  if (!text) return "";
+  if (text.startsWith("{") || text.startsWith("[")) {
+    try {
+      const data = JSON.parse(text);
+      const utterances = data.utterances || data.data?.utterances || [];
+      if (Array.isArray(utterances) && utterances.length) {
+        return utterances
+          .map((u) => String(u.text || "").trim())
+          .filter(Boolean)
+          .join("\n");
+      }
+    } catch {
+      /* fall through */
+    }
+  }
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const t = line.trim();
+    if (!t) continue;
+    if (/^WEBVTT/i.test(t)) continue;
+    if (/^NOTE\b/i.test(t)) continue;
+    if (/^\d+$/.test(t)) continue;
+    if (/^\d{2}:\d{2}/.test(t) && t.includes("-->")) continue;
+    if (/^(STYLE|REGION)\b/i.test(t)) continue;
+    out.push(t.replace(/<[^>]+>/g, "").trim());
+  }
+  return out.filter(Boolean).join("\n");
+}
+
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
@@ -107,7 +139,8 @@ function isUsefulCommentText(raw) {
 }
 
 /** 与 shared/comments.js cleanCommentBody 保持同步 */
-function cleanCommentBody(raw) {
+function cleanCommentBody(raw, options = {}) {
+  const peelName = options.peelName !== false;
   let t = String(raw || "")
     .replace(/\r\n/g, "\n")
     .trim();
@@ -141,12 +174,16 @@ function cleanCommentBody(raw) {
     .split(/\n/)
     .map((line) => line.replace(/\s+/g, " ").trim())
     .filter(Boolean);
-  const cleanedLines = lines.map((line) => peelNickname(stripUiTail(line))).filter(Boolean);
+  const cleanedLines = lines
+    .map((line) => (peelName ? peelNickname(stripUiTail(line)) : stripUiTail(line)))
+    .filter(Boolean);
   if (cleanedLines.length > 1) {
     const useful = cleanedLines.filter(isUsefulCommentText);
     if (useful.length) return clipCommentText(useful.sort((a, b) => b.length - a.length)[0], 200);
   }
-  return clipCommentText(peelNickname(stripUiTail(lines.join(" ") || t)), 200);
+  let one = stripUiTail(lines.join(" ") || t);
+  if (peelName) one = peelNickname(one);
+  return clipCommentText(one, 200);
 }
 
 function normalizeHotComments(list, limit = 10) {
@@ -173,20 +210,51 @@ function normalizeHotComments(list, limit = 10) {
   return out;
 }
 
+const COMMENT_NUMERIC_RE = /^[\d\s.,+万wWkK赞点]+$/;
+
 function commentTextFromItem(el) {
   if (!el) return "";
-  const preferred = el.querySelector?.(
-    [
-      '[data-e2e="comment-content"]',
-      '[data-e2e="comment-level-1"]',
-      '[class*="CommentContent"]',
-      '[class*="comment-content"]',
-      '[class*="CommentText"]',
-      '[class*="comment-text"]',
-      "p",
-    ].join(",")
-  );
-  if (preferred) return textOf(preferred);
+  const host = String(location.hostname || "").toLowerCase();
+  const isDouyin = host.includes("douyin.com");
+  const isXhs = host.includes("xiaohongshu.com");
+
+  const douyinSelectors = [
+    '[data-e2e="comment-content"]',
+    '[data-e2e="comment-level-1"]',
+    '[class*="CommentContent"]',
+    '[class*="comment-content"]',
+    '[class*="CommentText"]',
+    '[class*="comment-text"]',
+    "p",
+  ];
+  const xhsSelectors = [
+    ".comment-item .content",
+    ".comment-item .note-text",
+    ".comment-content .note-text",
+    ".comment-content",
+    '[class*="comment-content"] .note-text',
+    '[class*="comment-content"]',
+    '[class*="CommentContent"] .note-text',
+    '[class*="CommentContent"]',
+    '[class*="comment-item"] [class*="note-text"]',
+    '[class*="CommentItem"] [class*="note-text"]',
+    '[class*="comment-item"] [class*="content"]',
+    '[class*="CommentItem"] [class*="Content"]',
+    '[class*="note-text"]',
+    '[class*="CommentText"]',
+    '[class*="comment-text"]',
+    "p",
+  ];
+  const selectors = isDouyin
+    ? douyinSelectors
+    : isXhs
+      ? xhsSelectors
+      : [...douyinSelectors, ...xhsSelectors];
+
+  const preferred = el.querySelector?.(selectors.join(","));
+  const preferredText = preferred ? textOf(preferred) : "";
+  const numericOnly = isDouyin && COMMENT_NUMERIC_RE.test(preferredText);
+  if (preferredText && !numericOnly) return preferredText;
 
   const clone = el.cloneNode(true);
   clone
@@ -195,21 +263,267 @@ function commentTextFromItem(el) {
         "button",
         "svg",
         "img",
+        'a[href*="/user/"]',
         '[data-e2e*="like"]',
         '[data-e2e*="reply"]',
         '[class*="Reply"]',
+        '[class*="reply"]',
+        '[class*="Like"]',
+        '[class*="like"]',
         '[class*="Time"]',
         '[class*="time"]',
+        '[class*="Date"]',
+        '[class*="date"]',
         '[class*="Action"]',
         '[class*="action"]',
+        '[class*="Avatar"]',
+        '[class*="avatar"]',
+        '[class*="Author"]',
+        '[class*="author"]',
+        '[class*="Nickname"]',
+        '[class*="nickname"]',
+        '[class*="UserName"]',
+        '[class*="user-name"]',
+        '[class*="userName"]',
+        '[class*="username"]',
+        '[class*="user-info"]',
+        '[class*="userInfo"]',
+        '[class*="UserInfo"]',
+        '[class*="userinfo"]',
+        '[class*="Header"]',
+        '[class*="header"]',
+        '[class*="Footer"]',
+        '[class*="footer"]',
+        '[class*="Location"]',
+        '[class*="location"]',
+        '[class*="Follow"]',
+        '[class*="follow"]',
+        '[class*="Count"]',
+        '[class*="count"]',
       ].join(",")
     )
     .forEach((n) => n.remove());
-  return textOf(clone);
+  const cloneText = textOf(clone);
+  // 抖音改版后某些节点会把点赞数误当正文：有非数字文本时改用整条评论去噪。
+  if (cloneText && !COMMENT_NUMERIC_RE.test(cloneText)) return cloneText;
+  if (isDouyin && numericOnly) return "";
+  return preferredText || cloneText;
+}
+
+function normalizeCommentCount(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.round(value));
+  }
+  const text = String(value || "").trim().replace(/,/g, "");
+  const match = text.match(/([\d.]+)\s*(万|w|k|千)?/i);
+  if (!match) return 0;
+  const n = Number(match[1]);
+  if (!Number.isFinite(n)) return 0;
+  const unit = String(match[2] || "").toLowerCase();
+  const multiplier = unit === "万" || unit === "w" ? 10000 : unit === "千" || unit === "k" ? 1000 : 1;
+  return Math.max(0, Math.round(n * multiplier));
+}
+
+function normalizeCommentTree(list, limit = 10) {
+  const normalizeNodes = (nodes, depth = 0) => {
+    if (!Array.isArray(nodes) || depth > 3) return [];
+    const out = [];
+    const seen = new Set();
+    for (const item of nodes) {
+      if (out.length >= limit) break;
+      let node = null;
+      if (typeof item === "string") {
+        const text = cleanCommentBody(item);
+        if (!text || seen.has(text)) continue;
+        seen.add(text);
+        node = { text, likes: 0, collects: 0, replies: [] };
+      } else if (item && typeof item === "object") {
+        const text = cleanCommentBody(
+          item.text ?? item.content ?? item.body ?? item.comment_text ?? "",
+          { peelName: false }
+        );
+        if (!text) continue;
+        const id = item.id ?? item.cid ?? item.commentId ?? item.comment_id;
+        const key = id != null ? `id:${id}` : `text:${text}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const replySource =
+          item.replies ||
+          item.children ||
+          item.subComments ||
+          item.sub_comments ||
+          item.reply_comment?.comments ||
+          item.replyComment?.comments ||
+          item.reply_comment ||
+          item.replyComment ||
+          [];
+        const replies = Array.isArray(replySource)
+          ? replySource
+          : replySource
+            ? [replySource]
+            : [];
+        node = {
+          text,
+          likes: normalizeCommentCount(
+            item.likes ??
+              item.likeCount ??
+              item.like_count ??
+              item.digg_count ??
+              item.diggCount
+          ),
+          collects: normalizeCommentCount(
+            item.collects ??
+              item.collectCount ??
+              item.collect_count ??
+              item.collectedCount
+          ),
+          replies: normalizeNodes(replies, depth + 1),
+        };
+      }
+      if (node) out.push(node);
+    }
+    return out;
+  };
+  return normalizeNodes(list, 0);
+}
+
+/** 只找属于当前评论自己的节点，避免把回复里的点赞算到父评论 */
+function findOwnDescendant(el, selector, itemSelector) {
+  if (!el || !selector) return null;
+  for (const node of el.querySelectorAll(selector)) {
+    let parent = node.parentElement;
+    while (parent && parent !== el) {
+      if (parent.matches?.(itemSelector)) break;
+      parent = parent.parentElement;
+    }
+    if (parent === el) return node;
+  }
+  return null;
+}
+
+function directNestedCommentItems(el, itemSelector) {
+  return [...el.querySelectorAll(itemSelector)].filter((child) => {
+    let parent = child.parentElement;
+    while (parent && parent !== el) {
+      if (parent.matches?.(itemSelector)) return false;
+      parent = parent.parentElement;
+    }
+    return parent === el;
+  });
+}
+
+function isNestedCommentItem(el, itemSelector) {
+  let parent = el?.parentElement;
+  while (parent) {
+    if (parent.matches?.(itemSelector)) return true;
+    parent = parent.parentElement;
+  }
+  return false;
+}
+
+const COMMENT_LIKE_SELECTORS = [
+  '[data-e2e="comment-like-count"]',
+  '[data-e2e*="like-count"]',
+  '[class*="like-count"]',
+  '[class*="LikeCount"]',
+  '[class*="like-wrapper"]',
+  '[class*="LikeWrapper"]',
+  '[class*="digg"]',
+  '[class*="Digg"]',
+];
+
+const COMMENT_COLLECT_SELECTORS = [
+  '[data-e2e*="collect"]',
+  '[class*="collect-count"]',
+  '[class*="CollectCount"]',
+  '[class*="collect-wrapper"]',
+  '[class*="CollectWrapper"]',
+];
+
+function commentNodeFromItem(el, itemSelector, depth = 0) {
+  if (!el || depth > 3) return null;
+  const text = cleanCommentBody(commentTextFromItem(el), { peelName: false });
+  if (!text) return null;
+
+  let likes = 0;
+  for (const selector of COMMENT_LIKE_SELECTORS) {
+    const node = findOwnDescendant(el, selector, itemSelector);
+    if (!node) continue;
+    likes = normalizeCommentCount(textOf(node));
+    if (likes) break;
+  }
+
+  let collects = 0;
+  for (const selector of COMMENT_COLLECT_SELECTORS) {
+    const node = findOwnDescendant(el, selector, itemSelector);
+    if (!node) continue;
+    collects = normalizeCommentCount(textOf(node));
+    if (collects) break;
+  }
+
+  const replies = directNestedCommentItems(el, itemSelector)
+    .map((child) => commentNodeFromItem(child, itemSelector, depth + 1))
+    .filter(Boolean);
+
+  return { text, likes, collects, replies };
+}
+
+function countCommentTree(tree, depth = 0) {
+  if (!Array.isArray(tree) || depth > 3) return 0;
+  return tree.reduce(
+    (sum, node) =>
+      sum +
+      1 +
+      (Array.isArray(node?.replies)
+        ? countCommentTree(node.replies, depth + 1)
+        : 0),
+    0
+  );
+}
+
+/** 小红书回复容器是父评论 .comment-item 的兄弟节点，而不是子节点 */
+function xhsNextReplyContainer(el) {
+  let sibling = el?.nextElementSibling;
+  if (sibling?.classList?.contains("reply-container")) return sibling;
+  const parent = el?.parentElement;
+  if (!parent) return null;
+  const children = [...parent.children];
+  const index = children.indexOf(el);
+  for (let i = index + 1; i < children.length; i += 1) {
+    const child = children[i];
+    if (child.classList?.contains("reply-container")) return child;
+    if (child.classList?.contains("comment-item")) break;
+  }
+  return null;
+}
+
+/** 只取当前回复容器这一层的评论，排除更深层回复 */
+function xhsDirectReplyItems(container) {
+  return [...container.querySelectorAll(".comment-item")].filter((item) => {
+    let parent = item.parentElement;
+    while (parent && parent !== container) {
+      if (parent.classList?.contains("reply-container")) return false;
+      parent = parent.parentElement;
+    }
+    return parent === container;
+  });
+}
+
+function commentNodeFromXhsItem(el, depth = 0) {
+  const node = commentNodeFromItem(el, ".comment-item", depth);
+  if (!node) return null;
+  if (depth > 3) return node;
+  const replyContainer = xhsNextReplyContainer(el);
+  node.replies = replyContainer
+    ? xhsDirectReplyItems(replyContainer)
+        .map((child) => commentNodeFromXhsItem(child, depth + 1))
+        .filter(Boolean)
+    : [];
+  return node;
 }
 
 function usefulCommentCountFromDom(minUseful = 1, limit = 10) {
-  return collectCommentsFromDom(limit).length >= minUseful;
+  return countCommentTree(collectCommentsFromDom(limit)) >= minUseful;
 }
 
 function commentPanelTriggerSelectors() {
@@ -318,61 +632,77 @@ async function ensureCommentPanelOpen() {
 
 function collectCommentsFromDom(limit = 10) {
   const root = getCommentScrapeRoot();
+  const host = String(location.hostname || "").toLowerCase();
+  const itemSelectors = host.includes("xiaohongshu.com")
+    ? [".comment-item", '[class*="CommentItem"]', '[class*="comment-item"]']
+    : [
+        '[data-e2e="comment-item"]',
+        '[class*="CommentItem"]',
+        '[class*="comment-item"]',
+        'li[class*="comment"]',
+      ];
+
+  if (host.includes("xiaohongshu.com")) {
+    let all = [];
+    try {
+      all = [...root.querySelectorAll(".comment-item")];
+    } catch {
+      all = [];
+    }
+    const topLevel = all.filter(
+      (el) =>
+        !el.closest?.(".reply-container") &&
+        !isNestedCommentItem(el, ".comment-item")
+    );
+    const tree = [];
+    for (const el of topLevel) {
+      const node = commentNodeFromXhsItem(el);
+      if (node) tree.push(node);
+      if (tree.length >= limit) break;
+    }
+    if (tree.length) return normalizeCommentTree(tree, limit);
+  }
+
+  for (const itemSelector of itemSelectors) {
+    let items = [];
+    try {
+      items = [...root.querySelectorAll(itemSelector)];
+    } catch {
+      continue;
+    }
+    if (!items.length) continue;
+    const topLevel = items.filter((el) => !isNestedCommentItem(el, itemSelector));
+    const tree = [];
+    for (const el of topLevel) {
+      const node = commentNodeFromItem(el, itemSelector);
+      if (node) tree.push(node);
+      if (tree.length >= limit) break;
+    }
+    if (tree.length) return normalizeCommentTree(tree, limit);
+  }
+
+  // 找不到结构化评论节点时，退回纯文本采集，但保留去噪逻辑。
   const raw = [];
-  const seenEl = new Set();
-  const topLevelSel =
-    '[data-e2e="comment-item"]:not([data-e2e="comment-item"] [data-e2e="comment-item"])';
-
-  const pushItem = (el) => {
-    if (seenEl.has(el)) return;
-    seenEl.add(el);
-    const t = commentTextFromItem(el);
-    if (t) raw.push(t);
-  };
-
-  try {
-    root.querySelectorAll(topLevelSel).forEach(pushItem);
-  } catch {
-    /* ignore */
-  }
-
-  if (raw.length < 2) {
-    const itemSels = [
-      '[data-e2e="comment-item"]',
-      '[class*="CommentItem"]',
-      '[class*="comment-item"]',
-      'li[class*="comment"]',
-    ];
-    for (const sel of itemSels) {
-      try {
-        root.querySelectorAll(sel).forEach(pushItem);
-      } catch {
-        /* ignore */
-      }
-      if (raw.length >= limit * 2) break;
+  const loose = [
+    '[data-e2e="comment-content"]',
+    '[class*="CommentContent"]',
+    '[class*="comment-content"]',
+    '[class*="CommentText"]',
+    ".comment-item .content",
+  ];
+  for (const selector of loose) {
+    try {
+      root.querySelectorAll(selector).forEach((el) => {
+        const text = textOf(el);
+        if (text) raw.push(text);
+      });
+    } catch {
+      /* ignore */
     }
   }
-
-  if (raw.length < 2) {
-    const loose = [
-      '[data-e2e="comment-content"]',
-      '[class*="CommentContent"]',
-      '[class*="comment-content"]',
-      '[class*="CommentText"]',
-    ];
-    for (const sel of loose) {
-      try {
-        root.querySelectorAll(sel).forEach((el) => {
-          const t = textOf(el);
-          if (t) raw.push(t);
-        });
-      } catch {
-        /* ignore */
-      }
-    }
-  }
-  return normalizeHotComments(raw, limit);
+  return normalizeCommentTree(raw, limit);
 }
+
 
 /** 从内嵌 JSON 里尽量抠评论正文 */
 function collectCommentsFromJson(root, limit = 10) {
@@ -400,7 +730,22 @@ function collectCommentsFromJson(root, limit = 10) {
               item.author ||
               item.cid ||
               item.comment_id);
-          if (looksComment) found.push(String(t));
+          if (looksComment) {
+            found.push({
+              id: item.cid || item.comment_id || item.id || item.commentId,
+              text: String(t),
+              likes:
+                item.digg_count ??
+                item.diggCount ??
+                item.like_count ??
+                item.likeCount,
+              replies:
+                item.reply_comment?.comments ||
+                item.replyComment?.comments ||
+                item.replies ||
+                [],
+            });
+          }
         }
         walk(item, depth + 1);
       }
@@ -413,14 +758,14 @@ function collectCommentsFromJson(root, limit = 10) {
     }
   };
   walk(root, 0);
-  return normalizeHotComments(found, limit);
+  return normalizeCommentTree(found, limit);
 }
 
 async function collectComments(limit = 10) {
   await ensureCommentPanelOpen();
   let out = collectCommentsFromDom(limit);
   // 评论区常先出「加载中」占位：过滤后为空时多等几轮再采
-  for (let i = 0; i < 8 && out.length < Math.min(3, limit); i++) {
+  for (let i = 0; i < 8 && countCommentTree(out) < Math.min(3, limit); i++) {
     await scrollCommentPanel();
     await sleep(500);
     out = collectCommentsFromDom(limit);
@@ -469,7 +814,7 @@ function buildPageContent(partial) {
     mediaUrl: partial.mediaUrl || "",
     mediaFormat: partial.mediaFormat || "",
     mediaCandidates: Array.isArray(partial.mediaCandidates) ? partial.mediaCandidates : [],
-    hotComments: normalizeHotComments(
+    hotComments: normalizeCommentTree(
       Array.isArray(partial.hotComments) ? partial.hotComments : [],
       10
     ),
@@ -481,9 +826,13 @@ globalThis.SVCExtract = {
   detectPlatform,
   firstText,
   metaContent,
+  parseSubtitleText,
   collectComments,
   collectCommentsFromDom,
   collectCommentsFromJson,
+  normalizeCommentTree,
+  normalizeCommentCount,
+  countCommentTree,
   buildPageContent,
   textOf,
   isUsefulCommentText,

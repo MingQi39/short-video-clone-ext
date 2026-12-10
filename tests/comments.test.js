@@ -4,6 +4,10 @@ import {
   isUsefulCommentText,
   normalizeHotComments,
   cleanCommentBody,
+  normalizeCommentTree,
+  countCommentTree,
+  commentTreeToText,
+  formatCommentTreeForPrompt,
 } from "../shared/comments.js";
 
 describe("cleanCommentBody", () => {
@@ -76,5 +80,45 @@ describe("normalizeHotComments", () => {
     assert.equal(out.length, 1);
     assert.ok(out[0].length <= 200);
     assert.match(out[0], /开始做自媒体的第一周/);
+  });
+});
+
+describe("normalizeCommentTree", () => {
+  it("keeps likes/collects and nested replies", () => {
+    const tree = normalizeCommentTree(
+      [
+        {
+          text: "主评论",
+          likes: "1.2万",
+          collects: 8,
+          replies: [
+            { text: "回复一", likes: 12 },
+            "回复二",
+          ],
+        },
+        "纯文本评论",
+        { text: "主评论" },
+      ],
+      10
+    );
+    assert.equal(tree.length, 2);
+    assert.equal(tree[0].text, "主评论");
+    assert.equal(tree[0].likes, 12000);
+    assert.equal(tree[0].collects, 8);
+    assert.equal(tree[0].replies.length, 2);
+    assert.equal(tree[0].replies[0].likes, 12);
+    assert.equal(tree[1].text, "纯文本评论");
+    assert.equal(countCommentTree(tree), 4);
+  });
+
+  it("formats tree with stats and indentation for prompt", () => {
+    const tree = normalizeCommentTree(
+      [{ text: "主评论", likes: 12000, replies: [{ text: "回复一", likes: 3 }] }],
+      10
+    );
+    const text = formatCommentTreeForPrompt(tree);
+    assert.match(text, /- 主评论（赞12000）/);
+    assert.match(text, /  - 回复一（赞3）/);
+    assert.match(commentTreeToText(tree), /^ {2}回复一/m);
   });
 });
