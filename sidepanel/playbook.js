@@ -18,12 +18,12 @@ function matchNiche(entry, filter) {
 function renderList(container, entries, mode) {
   container.innerHTML = "";
   if (!entries.length) {
-    container.innerHTML = `<p class="empty">暂无${mode === "draft" ? "草稿" : "正式"}条目</p>`;
+    container.innerHTML = `<p class="playbook-empty">暂无${mode === "draft" ? "草稿" : "正式"}条目</p>`;
     return;
   }
   for (const e of entries) {
     const card = document.createElement("article");
-    card.className = "card";
+    card.className = "playbook-card";
     card.dataset.id = e.id;
     card.innerHTML = `
       <div class="meta">${e.niche || "未分赛道"} · ${e.source?.platform || ""} · ${e.createdAt || ""}</div>
@@ -51,7 +51,7 @@ async function refresh() {
 async function onAction(ev) {
   const btn = ev.target.closest("button[data-act]");
   if (!btn) return;
-  const card = btn.closest(".card");
+  const card = btn.closest(".playbook-card");
   const id = card?.dataset.id;
   if (!id) return;
   const act = btn.dataset.act;

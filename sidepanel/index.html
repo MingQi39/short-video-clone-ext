@@ -6,7 +6,7 @@
   <link rel="stylesheet" href="panel.css" />
 </head>
 <body>
-  <header>
+  <header class="app-header">
     <h1>短视频爆款工坊</h1>
     <nav>
       <a href="settings.html">设置</a>
@@ -14,40 +14,45 @@
     </nav>
   </header>
   <main class="stack">
-    <div class="toolbar">
-      <button type="button" id="btn-extract">读取本页</button>
-      <button type="button" id="btn-asr">语音转口播</button>
-      <button type="button" class="primary" id="btn-generate">分析并生成</button>
+    <div class="toolbar toolbar-main">
+      <div class="toolbar-row">
+        <button type="button" id="btn-extract">读取本页</button>
+        <button type="button" id="btn-asr">语音转口播</button>
+      </div>
+      <button type="button" class="primary toolbar-cta" id="btn-generate">分析并生成</button>
     </div>
     <p id="status">就绪</p>
 
-    <section class="section" aria-labelledby="sec-create">
+    <section class="section section-create" aria-labelledby="sec-create">
       <div class="section-head">
         <h2 class="section-title" id="sec-create">创作参数</h2>
       </div>
-      <label class="field">
-        赛道
-        <input id="field-niche" type="text" placeholder="例如：饮品制作" />
-      </label>
-      <label class="check"><input id="chk-save-niche" type="checkbox" /> 同时存为默认赛道</label>
-
-      <label class="field">
-        目标时长（秒）
-        <input id="field-duration" type="number" min="1" max="300" step="1" />
-      </label>
-      <div class="presets" id="duration-presets">
-        <button type="button" class="chip" data-sec="15">15 秒</button>
-        <button type="button" class="chip" data-sec="30">30 秒</button>
-        <button type="button" class="chip" data-sec="45">45 秒</button>
-        <button type="button" class="chip" data-sec="60">60 秒</button>
+      <div class="field-grid-2">
+        <label class="field">
+          赛道
+          <input id="field-niche" type="text" placeholder="例如：饮品制作" />
+        </label>
+        <label class="field">
+          目标时长（秒）
+          <input id="field-duration" type="number" min="1" max="300" step="1" />
+        </label>
+        <label class="field field-span-2">
+          爆款合格线
+          <input id="field-min-viral-score" type="number" min="0" max="100" step="1" placeholder="默认 60" />
+        </label>
       </div>
-      <label class="check"><input id="chk-save-duration" type="checkbox" /> 同时存为默认时长</label>
-
-      <label class="field">
-        爆款合格线（分）
-        <input id="field-min-viral-score" type="number" min="0" max="100" step="1" placeholder="60" />
-      </label>
-      <p class="section-hint" style="margin:0">低于合格线的文案标红，可单条重新生成。未填默认 60 分。</p>
+      <div class="presets" id="duration-presets">
+        <span class="hint">时长：</span>
+        <button type="button" class="chip" data-sec="60">1min</button>
+        <button type="button" class="chip" data-sec="120">2min</button>
+        <button type="button" class="chip" data-sec="180">3min</button>
+        <button type="button" class="chip" data-sec="300">5min</button>
+      </div>
+      <div class="check-row">
+        <label class="check"><input id="chk-save-niche" type="checkbox" /> 存为默认赛道</label>
+        <label class="check"><input id="chk-save-duration" type="checkbox" /> 存为默认时长</label>
+      </div>
+      <p class="field-note">低于合格线可批量「优化未达标」；列表按爆款概率从高到低排序。</p>
     </section>
 
     <section class="section" aria-labelledby="sec-source">
@@ -123,7 +128,7 @@
     <section class="section" aria-labelledby="sec-scripts">
       <div class="section-head">
         <h2 class="section-title" id="sec-scripts">改写文案</h2>
-        <span class="section-hint">点一条看详情</span>
+        <span class="section-hint">按评分从高到低 · 点一条看详情</span>
       </div>
       <div id="scripts"><p class="empty-hint">生成后将展示 5 条结构化文案</p></div>
     </section>
@@ -140,6 +145,7 @@
         <div id="editor-view" class="md-view" hidden></div>
       </div>
       <footer class="sheet-foot">
+        <button type="button" class="ghost" id="btn-editor-edit-text" hidden>编辑文本</button>
         <button type="button" class="ghost" id="btn-editor-copy">复制全文</button>
         <button type="submit" class="primary" value="save" id="btn-editor-save">完成</button>
       </footer>

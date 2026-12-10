@@ -16,7 +16,10 @@ import {
 } from "../shared/playbook.js";
 import { chatCompletions } from "../shared/llm.js";
 import { parseGenerationOutput } from "../shared/parse.js";
-import { buildRegenerateScriptPrompt } from "../shared/score-prompt.js";
+import {
+  buildRegenerateScriptPrompt,
+  buildBatchOptimizeScriptsPrompt,
+} from "../shared/score-prompt.js";
 import {
   attachViralScores,
   pickScriptFromModelOutput,
@@ -282,7 +285,10 @@ async function handleGenerate(payload) {
   };
 }
 
-async function handleRegenerateScript(payload) {
+const OPTIMIZE_SYSTEM =
+  "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。";
+
+async function resolveGenerateContext(payload) {
   const settings = await getSettings();
   const niche = (payload.niche || settings.defaultNiche || "").trim();
   const check = validateSettingsForGenerate(settings, {
@@ -290,73 +296,122 @@ async function handleRegenerateScript(payload) {
     durationSec: payload.durationSec,
   });
   if (!check.ok) throw new Error(check.errors.join("；"));
-
-  const index = Number(payload.index);
-  if (!Number.isInteger(index) || index < 1 || index > 5) {
-    throw new Error("文案序号无效");
-  }
-  const script = payload.script;
-  if (!script || script.index !== index) throw new Error("缺少待重写的文案");
-
   const minLine = normalizeMinViralScore(
     payload.minViralScore,
     settings.minViralScore
   );
   const minViralScore = minLine.ok ? minLine.value : 60;
-
   const page = emptyPageContent(payload.page || {});
-  const prompt = buildRegenerateScriptPrompt({
-    platform: page.platform,
-    niche,
-    durationSec: check.durationSec,
+  return { settings, niche, check, minViralScore, page };
+}
+
+async function scoreOptimizedScripts(ctx, scripts) {
+  const scores = await scoreScriptsWithModel({
+    apiBaseUrl: ctx.check.apiBaseUrl || ctx.settings.apiBaseUrl,
+    apiKey: ctx.settings.apiKey,
+    model: ctx.settings.model,
+    platform: ctx.page.platform,
+    niche: ctx.niche,
+    durationSec: ctx.check.durationSec,
+    scripts,
+  });
+  return mergeViralScores(scripts, scores);
+}
+
+async function handleRegenerateScript(payload) {
+  const multi = await handleRegenerateScripts({
+    ...payload,
+    indices: [Number(payload.index)],
+    scripts: payload.scripts || (payload.script ? [payload.script] : []),
+  });
+  const script = multi.scripts?.[0];
+  if (!script) throw new Error("未能优化文案");
+  return {
     script,
-    previousScore: payload.previousScore,
-    previousReason: payload.previousReason,
-    minViralScore,
+    viralScoringOk: multi.viralScoringOk,
+    viralScoringError: multi.viralScoringError,
+    minViralScore: multi.minViralScore,
+  };
+}
+
+async function handleRegenerateScripts(payload) {
+  const ctx = await resolveGenerateContext(payload);
+  const allScripts = Array.isArray(payload.scripts) ? payload.scripts : [];
+  const indices = [...new Set((payload.indices || []).map(Number))].filter(
+    (i) => Number.isInteger(i) && i >= 1 && i <= 5
+  );
+  indices.sort((a, b) => a - b);
+  if (!indices.length) throw new Error("请选择要优化的文案");
+
+  const items = indices.map((index) => {
+    const script =
+      allScripts.find((s) => s.index === index) ||
+      (payload.script?.index === index ? payload.script : null);
+    if (!script) throw new Error(`缺少文案 ${index}`);
+    return {
+      script,
+      previousScore: script.viralScore,
+      previousReason: script.viralReason,
+    };
   });
 
+  let userPrompt;
+  if (indices.length === 1) {
+    const one = items[0];
+    userPrompt = buildRegenerateScriptPrompt({
+      platform: ctx.page.platform,
+      niche: ctx.niche,
+      durationSec: ctx.check.durationSec,
+      script: one.script,
+      previousScore: one.previousScore,
+      previousReason: one.previousReason,
+      minViralScore: ctx.minViralScore,
+    });
+  } else {
+    userPrompt = buildBatchOptimizeScriptsPrompt({
+      platform: ctx.page.platform,
+      niche: ctx.niche,
+      durationSec: ctx.check.durationSec,
+      items,
+      minViralScore: ctx.minViralScore,
+    });
+  }
+
   const raw = await chatCompletions({
-    apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
-    apiKey: settings.apiKey,
-    model: settings.model,
+    apiBaseUrl: ctx.check.apiBaseUrl || ctx.settings.apiBaseUrl,
+    apiKey: ctx.settings.apiKey,
+    model: ctx.settings.model,
     messages: [
-      {
-        role: "system",
-        content: "你是短视频文案改写助手，严格按用户要求的中文结构与字段名输出单条文案。",
-      },
-      { role: "user", content: prompt },
+      { role: "system", content: OPTIMIZE_SYSTEM },
+      { role: "user", content: userPrompt },
     ],
   });
 
-  const nextScript = pickScriptFromModelOutput(raw, index);
-  if (!nextScript) throw new Error("未能解析重写后的文案，请重试");
-
-  let scored = nextScript;
-  try {
-    const scores = await scoreScriptsWithModel({
-      apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
-      apiKey: settings.apiKey,
-      model: settings.model,
-      platform: page.platform,
-      niche,
-      durationSec: check.durationSec,
-      scripts: [nextScript],
-    });
-    [scored] = mergeViralScores([nextScript], scores);
-  } catch (e) {
-    return {
-      script: nextScript,
-      viralScoringOk: false,
-      viralScoringError: String(e?.message || e),
-      minViralScore,
-    };
+  const parsed = parseGenerationOutput(raw);
+  const nextScripts = [];
+  for (const index of indices) {
+    const next =
+      parsed.scripts.find((s) => s.index === index) ||
+      pickScriptFromModelOutput(raw, index);
+    if (!next) throw new Error(`未能解析优化后的文案 ${index}，请重试`);
+    nextScripts.push(next);
   }
 
-  return {
-    script: scored,
-    viralScoringOk: true,
-    minViralScore,
-  };
+  try {
+    const scored = await scoreOptimizedScripts(ctx, nextScripts);
+    return {
+      scripts: scored,
+      viralScoringOk: true,
+      minViralScore: ctx.minViralScore,
+    };
+  } catch (e) {
+    return {
+      scripts: nextScripts,
+      viralScoringOk: false,
+      viralScoringError: String(e?.message || e),
+      minViralScore: ctx.minViralScore,
+    };
+  }
 }
 
 async function handleRunAsr(payload = {}) {
@@ -449,6 +504,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === MSG.REGENERATE_SCRIPT) {
       const result = await handleRegenerateScript(msg.payload || {});
+      return { ok: true, result };
+    }
+    if (msg?.type === MSG.REGENERATE_SCRIPTS) {
+      const result = await handleRegenerateScripts(msg.payload || {});
       return { ok: true, result };
     }
     if (msg?.type === MSG.CONFIRM_PLAYBOOK) {

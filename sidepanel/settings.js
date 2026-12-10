@@ -137,6 +137,15 @@ function fillForm(settings) {
   renderAccountUi(settings);
   renderSyncMeta(settings);
   syncProviderUi(providerId, settings.model || "");
+  syncSettingsFolds(settings);
+}
+
+function syncSettingsFolds(settings) {
+  const fold = $("fold-models-api");
+  if (!fold || !settings) return;
+  const needApi =
+    !String(settings.apiKey || "").trim() || !String(settings.model || "").trim();
+  fold.open = needApi;
 }
 
 function readForm() {

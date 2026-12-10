@@ -4,42 +4,25 @@
   <meta charset="UTF-8" />
   <title>经验库 · 短视频爆款工坊</title>
   <link rel="stylesheet" href="panel.css" />
-  <style>
-    .toolbar { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-    .toolbar input { flex: 1; min-width: 120px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
-    section { margin-bottom: 20px; }
-    h2 { margin: 0 0 8px; font-size: 14px; }
-    .card {
-      background: #fff;
-      border: 1px solid var(--line);
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin-bottom: 8px;
-    }
-    .card .meta { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-    .card textarea { width: 100%; min-height: 64px; font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
-    .card .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-    .empty { color: var(--muted); font-size: 13px; }
-  </style>
 </head>
 <body>
-  <header>
+  <header class="app-header">
     <h1>经验库</h1>
     <nav>
       <a href="index.html">返回</a>
       <a href="settings.html">设置</a>
     </nav>
   </header>
-  <main>
+  <main class="playbook-main">
     <div class="toolbar">
       <input id="filter-niche" type="text" placeholder="按赛道筛选（可空）" />
       <button type="button" id="btn-refresh">刷新</button>
     </div>
-    <section>
+    <section class="playbook-section">
       <h2>草稿（采纳后才参与生成）</h2>
       <div id="drafts"></div>
     </section>
-    <section>
+    <section class="playbook-section">
       <h2>正式库</h2>
       <div id="confirmed"></div>
     </section>

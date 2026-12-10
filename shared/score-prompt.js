@@ -75,22 +75,47 @@ export function buildViralScorePrompt({ platform, niche, durationSec, scripts })
   });
 }
 
-const REGEN_TEMPLATE = `你是同赛道短视频改写助手。用户对「文案 {{序号}}」的爆款概率不满意，请**只重写这一条**。
+const OPTIMIZE_RULES = `## 优化原则（必须遵守）
+- 这是**针对性优化**：对照上次评分与扣分原因，补强薄弱环节，目标使其爆款概率达到或超过合格线。
+- **禁止**无关的换题、换结构重写一篇；保留原选题与核心论点，只改不过线的钩子、中段留人、评论/收藏动机、搜索词等。
+- 若上次原因点明「前 3 秒」「悬念」「评论引导」「收藏点」「搜索词」等，必须在优化稿中显式加强对应位置。
+- 平台：{{平台}} · 赛道：{{赛道}} · 时长约 {{时长}} 秒 · 合格线：{{合格线}} 分`;
 
-## 要求
-- 平台：{{平台}} · 赛道：{{赛道}} · 时长约 {{时长}} 秒
-- 用户合格线：{{合格线}} 分（须朝达标方向加强）
-- 保留对标拆解方向，但必须与下面「未达标原因」逐项对齐改进
-- 输出格式与字段名严格遵守，与插件解析一致
+const REGEN_TEMPLATE = `你是同赛道短视频文案优化助手。用户对「文案 {{序号}}」的爆款评审**未达标**，请只输出优化后的这一条。
 
-## 未达标原文
+${OPTIMIZE_RULES}
+
+## 待优化原文
 {{原文块}}
 
-## 上次评分
-分数：{{上次分}} · 原因：{{上次原因}}
+## 上次评审（优化依据）
+分数：{{上次分}}（未达 {{合格线}}）· 原因：{{上次原因}}
 
-## 输出格式（只输出这一块，不要拆解、不要其他文案）
+## 输出格式（只输出下面一块，不要拆解、不要其他文案序号）
 ## 文案 {{序号}}
+字幕文案：…
+反差钩子：…
+悬念落点：…
+情绪冲突：…
+结尾引导评论：…
+抖音标题：…
+抖音描述：…
+抖音话题：…`;
+
+const BATCH_OPT_TEMPLATE = `你是同赛道短视频文案优化助手。以下 {{条数}} 条文案的爆款评审**未达合格线**，请逐条做**针对性优化**（不是随便重写）。
+
+${OPTIMIZE_RULES}
+
+## 待优化列表（按序号，勿漏条）
+{{条目列表}}
+
+## 输出要求
+- 只为下列序号各输出一块「## 文案 N」，N 必须为：{{序号列表}}
+- 不要输出拆解、不要输出未在列表中的文案序号
+- 每条字段名与格式与插件解析一致
+
+## 输出格式示例
+## 文案 2
 字幕文案：…
 反差钩子：…
 悬念落点：…
@@ -109,15 +134,55 @@ export function buildRegenerateScriptPrompt({
   previousReason,
   minViralScore,
 }) {
+  const line = String(minViralScore ?? 60);
   return fillPrompt(REGEN_TEMPLATE, {
     平台: platform || "unknown",
     赛道: niche || "",
     时长: String(durationSec ?? ""),
-    合格线: String(minViralScore ?? 60),
+    合格线: line,
     序号: String(script?.index ?? ""),
     原文块: formatScriptBlock(script || { index: 0 }),
     上次分: String(previousScore ?? ""),
-    上次原因: String(previousReason || "").trim() || "（无）",
+    上次原因: String(previousReason || "").trim() || "（无具体原因，请按评审口径补强钩子、留人、互动动机）",
+  });
+}
+
+function formatOptimizeEntry(script, previousScore, previousReason, minViralScore) {
+  const line = String(minViralScore ?? 60);
+  return `### 文案 ${script.index}
+上次分数：${previousScore ?? "—"}（合格线 ${line}）
+扣分原因：${String(previousReason || "").trim() || "（无，请按平台口径补强）"}
+${formatScriptBlock(script)}`;
+}
+
+export function buildBatchOptimizeScriptsPrompt({
+  platform,
+  niche,
+  durationSec,
+  items,
+  minViralScore,
+}) {
+  const list = (items || []).filter((x) => x?.script?.index);
+  const indices = list.map((x) => x.script.index).sort((a, b) => a - b);
+  const entries = list
+    .map((x) =>
+      formatOptimizeEntry(
+        x.script,
+        x.previousScore,
+        x.previousReason,
+        minViralScore
+      )
+    )
+    .join("\n\n---\n\n");
+  const line = String(minViralScore ?? 60);
+  return fillPrompt(BATCH_OPT_TEMPLATE, {
+    平台: platform || "unknown",
+    赛道: niche || "",
+    时长: String(durationSec ?? ""),
+    合格线: line,
+    条数: String(indices.length),
+    条目列表: entries,
+    序号列表: indices.join("、"),
   });
 }
 

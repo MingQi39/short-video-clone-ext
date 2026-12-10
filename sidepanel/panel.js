@@ -5,6 +5,7 @@ import { loadPanelSession, savePanelSession } from "../shared/panel-session.js";
 import { renderMarkdownLite } from "../shared/markdown-lite.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
+import { cleanCommentBody, normalizeHotComments } from "../shared/comments.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -174,11 +175,41 @@ function formatScriptForDisplay(text) {
     .trim();
 }
 
-function formatCommentsForDisplay(list) {
-  return (list || [])
-    .map((s) => String(s || "").replace(/\s+/g, " ").trim())
+function parseCommentsField(value) {
+  return String(value || "")
+    .split(/\n+/)
+    .map((line) => line.replace(/^\d+\.\s*/, "").trim())
     .filter(Boolean)
-    .join("\n");
+    .map((line) => cleanCommentBody(line))
+    .filter(Boolean);
+}
+
+function serializeCommentsField(items) {
+  return normalizeHotComments(items, 20)
+    .map((s, i) => `${i + 1}. ${s}`)
+    .join("\n\n");
+}
+
+function formatCommentsForDisplay(list) {
+  return serializeCommentsField(normalizeHotComments(list || [], 10));
+}
+
+function renderCommentsHtml(items) {
+  if (!items.length) return '<p class="empty-hint">暂无热评</p>';
+  return `<ol class="hot-comment-list">${items
+    .map(
+      (text) =>
+        `<li class="hot-comment-item"><span class="hot-comment-body">${escapeHtml(text)}</span></li>`
+    )
+    .join("")}</ol>`;
+}
+
+function summarizeCommentsPreview(fieldValue) {
+  const items = parseCommentsField(fieldValue);
+  if (!items.length) return { text: "未填写", empty: true };
+  const lead = items[0].length > 72 ? `${items[0].slice(0, 72)}…` : items[0];
+  const extra = items.length > 1 ? `（共 ${items.length} 条）` : "";
+  return { text: `${lead}${extra}`, empty: false };
 }
 
 function summarizeText(text, emptyLabel = "未填写") {
@@ -201,13 +232,12 @@ function refreshAllPreviews() {
   syncPreview("title", $("field-title").value, "未填写");
   syncPreview("description", $("field-description").value, "未填写");
   syncPreview("script", $("field-script").value, "未填写 · 可语音转口播");
-  const comments = $("field-comments").value.trim();
-  const commentCount = comments ? comments.split(/\n+/).filter(Boolean).length : 0;
-  syncPreview(
-    "comments",
-    comments ? `${commentCount} 条热评 · ${comments}` : "",
-    "未填写"
-  );
+  const commentsEl = $("preview-comments");
+  if (commentsEl) {
+    const { text, empty } = summarizeCommentsPreview($("field-comments").value);
+    commentsEl.textContent = text;
+    commentsEl.classList.toggle("is-empty", empty);
+  }
   syncPreview("prompt-override", $("field-prompt-override").value, "未使用");
 }
 
@@ -217,25 +247,57 @@ function openEditor({
   placeholder = "",
   readonly = false,
   markdown = false,
+  variant = null,
   onSave = null,
 }) {
   const dialog = $("editor-dialog");
   const body = $("editor-body");
   const view = $("editor-view");
   const saveBtn = $("btn-editor-save");
+  const editTextBtn = $("btn-editor-edit-text");
   const raw = value || "";
   $("editor-heading").textContent = title;
-  editorContext = { onSave, readonly, markdown, rawText: raw };
 
+  const useCommentsView = variant === "comments" && !readonly;
   const useMarkdownView = Boolean(readonly && markdown);
-  if (useMarkdownView) {
+  const commentItems = useCommentsView ? parseCommentsField(raw) : [];
+  const copyText = useCommentsView
+    ? commentItems.map((s, i) => `${i + 1}. ${s}`).join("\n")
+    : raw;
+
+  editorContext = {
+    onSave,
+    readonly,
+    markdown,
+    variant,
+    rawText: copyText,
+    commentsEditing: false,
+  };
+
+  if (useCommentsView) {
+    body.classList.remove("comments-edit-area");
     body.hidden = true;
     view.hidden = false;
+    view.className = "md-view comments-view";
+    view.innerHTML = renderCommentsHtml(commentItems);
+    body.value = serializeCommentsField(commentItems);
+    body.placeholder = placeholder;
+    body.readOnly = false;
+    saveBtn.hidden = false;
+    saveBtn.textContent = "完成";
+    editTextBtn?.removeAttribute("hidden");
+  } else if (useMarkdownView) {
+    editTextBtn?.setAttribute("hidden", "");
+    body.hidden = true;
+    view.hidden = false;
+    view.className = "md-view";
     view.innerHTML = renderMarkdownLite(raw);
     saveBtn.hidden = true;
   } else {
+    editTextBtn?.setAttribute("hidden", "");
     view.hidden = true;
     view.innerHTML = "";
+    view.className = "md-view";
     body.hidden = false;
     body.value = raw;
     body.placeholder = placeholder;
@@ -247,7 +309,9 @@ function openEditor({
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "true");
 
-  if (!useMarkdownView) {
+  if (useCommentsView) {
+    view.focus();
+  } else if (!useMarkdownView) {
     body.focus();
     body.setSelectionRange(body.value.length, body.value.length);
   } else {
@@ -258,6 +322,8 @@ function openEditor({
 function closeEditor() {
   const dialog = $("editor-dialog");
   if (dialog.open) dialog.close();
+  $("btn-editor-edit-text")?.setAttribute("hidden", "");
+  $("btn-editor-edit-text").textContent = "编辑文本";
   editorContext = null;
 }
 
@@ -269,12 +335,35 @@ function bindEditor() {
     await copyText(text);
     setStatus("已复制全文", "ok");
   });
+  $("btn-editor-edit-text")?.addEventListener("click", () => {
+    if (editorContext?.variant !== "comments") return;
+    const body = $("editor-body");
+    const view = $("editor-view");
+    const editing = !editorContext.commentsEditing;
+    editorContext.commentsEditing = editing;
+    body.hidden = !editing;
+    view.hidden = editing;
+    $("btn-editor-edit-text").textContent = editing ? "返回列表" : "编辑文本";
+    if (editing) {
+      body.classList.add("comments-edit-area");
+      body.focus();
+    } else {
+      const items = parseCommentsField(body.value);
+      view.innerHTML = renderCommentsHtml(items);
+      editorContext.rawText = items.map((s, i) => `${i + 1}. ${s}`).join("\n");
+      view.focus();
+    }
+  });
   form.addEventListener("submit", (ev) => {
     ev.preventDefault();
     const submitter = ev.submitter;
     const action = submitter?.value || "save";
     if (action === "save" && editorContext?.onSave && !editorContext.readonly) {
-      editorContext.onSave($("editor-body").value);
+      const next =
+        editorContext.variant === "comments"
+          ? serializeCommentsField(parseCommentsField($("editor-body").value))
+          : $("editor-body").value;
+      editorContext.onSave(next);
     }
     closeEditor();
   });
@@ -297,9 +386,14 @@ function openFieldEditor(fieldKey) {
     value: input.value,
     placeholder: tile.dataset.placeholder || "",
     readonly: false,
+    variant: fieldKey === "comments" ? "comments" : null,
     onSave: (next) => {
       input.value =
-        fieldKey === "script" ? formatScriptForDisplay(next) : String(next || "");
+        fieldKey === "script"
+          ? formatScriptForDisplay(next)
+          : fieldKey === "comments"
+            ? serializeCommentsField(parseCommentsField(next))
+            : String(next || "");
       refreshAllPreviews();
       schedulePersist();
     },
@@ -307,10 +401,7 @@ function openFieldEditor(fieldKey) {
 }
 
 function readPageFromForm() {
-  const comments = $("field-comments").value
-    .split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const comments = parseCommentsField($("field-comments").value);
   return emptyPageContent({
     platform: lastPlatform,
     url: lastUrl,
@@ -426,34 +517,83 @@ function getMinViralScore() {
   return m.ok ? m.value : 60;
 }
 
-function scriptRowHtml(s, minScore) {
-  const summary = summarizeText(scriptSummaryLine(s), "暂无摘要，点开查看原文");
+/** 展示用：爆款概率从高到低；无分的排后，同分按文案序号 */
+function sortScriptsByViralScore(scripts) {
+  return [...(scripts || [])].sort((a, b) => {
+    const sa = Number.isInteger(a.viralScore) ? a.viralScore : -1;
+    const sb = Number.isInteger(b.viralScore) ? b.viralScore : -1;
+    if (sb !== sa) return sb - sa;
+    return a.index - b.index;
+  });
+}
+
+function isScriptBelowMin(s, minScore) {
+  return Number.isInteger(s.viralScore) && s.viralScore < minScore;
+}
+
+function collectPickedScriptIndices() {
+  return [
+    ...($("scripts")?.querySelectorAll(".script-row-pick:checked") || []),
+  ]
+    .map((el) => Number(el.dataset.index))
+    .filter((i) => i >= 1 && i <= 5);
+}
+
+function syncPickAllFailCheckbox(minScore) {
+  const master = $("chk-pick-all-fail");
+  if (!master) return;
+  const picks = [...($("scripts")?.querySelectorAll(".script-row-pick") || [])];
+  if (!picks.length) {
+    master.checked = false;
+    master.indeterminate = false;
+    return;
+  }
+  const checked = picks.filter((el) => el.checked).length;
+  master.checked = checked === picks.length;
+  master.indeterminate = checked > 0 && checked < picks.length;
+}
+
+function scriptCardHtml(s, minScore, displayRank) {
+  const summary = summarizeText(scriptSummaryLine(s), "暂无摘要，点开查看详情");
   const hasScore = Number.isInteger(s.viralScore);
   const fail = hasScore && s.viralScore < minScore;
   const scoreText = hasScore ? `${s.viralScore}%` : s.viralScorePending ? "评分中…" : "";
   const reasonRaw = String(s.viralReason || "").trim();
   const reason = reasonRaw ? summarizeText(reasonRaw, "").text : "";
 
+  const pickCell = fail
+    ? `<div class="script-card-pick"><input type="checkbox" class="script-row-pick" data-index="${s.index}" checked aria-label="选中优化文案 ${s.index}" /></div>`
+    : `<div class="script-card-pick"><span class="script-card-pick-gap" aria-hidden="true"></span></div>`;
+
+  const scoreClass = !hasScore && s.viralScorePending
+    ? "is-pending"
+    : fail
+      ? "is-fail"
+      : "";
+
   return `
-    <div class="script-row" data-index="${s.index}" role="button" tabindex="0">
-      <span class="script-row-idx">${s.index}</span>
-      <span class="script-row-main">
-        <span class="script-row-title-row">
-          <span class="script-row-title">文案 ${s.index}</span>
-          ${scoreText ? `<span class="script-row-score ${fail ? "is-fail" : ""}">${escapeHtml(scoreText)}</span>` : ""}
-        </span>
-        <span class="script-row-text ${summary.empty ? "is-empty" : ""}">${escapeHtml(summary.text)}</span>
-        ${reason ? `<span class="script-row-reason">${escapeHtml(reason)}</span>` : ""}
-      </span>
-      <span class="script-row-actions">
-        ${
-          fail
-            ? `<button type="button" class="script-row-regen" data-index="${s.index}" title="未达 ${minScore} 分，重新生成" aria-label="重新生成文案 ${s.index}">↻</button>`
-            : ""
-        }
-        <span class="script-row-action">详情</span>
-      </span>
-    </div>
+    <article class="script-card ${fail ? "is-fail" : hasScore ? "is-pass" : ""}" data-index="${s.index}" role="button" tabindex="0">
+      <div class="script-card-inner">
+        ${pickCell}
+        <div class="script-card-body">
+          <div class="script-card-head">
+            <span class="script-card-rank" title="推荐排序">#${displayRank}</span>
+            <span class="script-card-label">文案 ${s.index}</span>
+            ${scoreText ? `<span class="script-card-score ${scoreClass}">${escapeHtml(scoreText)}</span>` : ""}
+          </div>
+          <p class="script-card-hook ${summary.empty ? "is-empty" : ""}">${escapeHtml(summary.text)}</p>
+          ${reason ? `<p class="script-card-reason">${escapeHtml(reason)}</p>` : ""}
+        </div>
+        <aside class="script-card-aside">
+          ${
+            fail
+              ? `<button type="button" class="script-card-regen script-row-regen" data-index="${s.index}" title="未达 ${minScore} 分，针对性优化" aria-label="优化文案 ${s.index}">↻</button>`
+              : ""
+          }
+          <span class="script-card-link">详情</span>
+        </aside>
+      </div>
+    </article>
   `;
 }
 
@@ -504,15 +644,33 @@ function renderResult(result, { skipPersist = false } = {}) {
     });
   } else {
     const minScore = getMinViralScore();
-    $("scripts").innerHTML = `<div class="script-list">${scripts.map((s) => scriptRowHtml(s, minScore)).join("")}</div>
+    const displayScripts = sortScriptsByViralScore(scripts);
+    const failCount = scripts.filter((s) => isScriptBelowMin(s, minScore)).length;
+    const batchBar =
+      failCount > 0
+        ? `<div class="script-batch-bar">
+        <label class="check script-batch-check"><input type="checkbox" id="chk-pick-all-fail" checked /> 全选未达标（${failCount}）</label>
+        <button type="button" class="primary" id="btn-optimize-picked">优化所选未达标</button>
+      </div>`
+        : "";
+    $("scripts").innerHTML = `${batchBar}<div class="script-list">${displayScripts
+      .map((s, i) => scriptCardHtml(s, minScore, i + 1))
+      .join("")}</div>
       <div class="actions-row" style="margin-top:8px">
         <button type="button" class="ghost" id="btn-copy-all-scripts">复制全部文案</button>
         <button type="button" class="ghost" id="btn-view-raw-scripts">查看模型原文</button>
       </div>`;
 
-    $("scripts").querySelectorAll(".script-row").forEach((row) => {
+    $("scripts").querySelectorAll(".script-card").forEach((row) => {
       const openRow = (ev) => {
-        if (ev.target.closest(".script-row-regen")) return;
+        if (
+          ev.target.closest(".script-row-regen") ||
+          ev.target.closest(".script-card-regen") ||
+          ev.target.closest(".script-row-pick") ||
+          ev.target.closest(".script-card-pick")
+        ) {
+          return;
+        }
         const idx = Number(row.dataset.index);
         const s = scripts.find((x) => x.index === idx);
         if (s) openScriptDetail(s);
@@ -530,12 +688,33 @@ function renderResult(result, { skipPersist = false } = {}) {
       btn.addEventListener("click", (ev) => {
         ev.stopPropagation();
         const idx = Number(btn.dataset.index);
-        if (idx) regenerateScript(idx);
+        if (idx) optimizeScripts([idx]);
       });
     });
 
+    $("chk-pick-all-fail")?.addEventListener("change", (ev) => {
+      const on = ev.target.checked;
+      $("scripts")
+        .querySelectorAll(".script-row-pick")
+        .forEach((el) => {
+          el.checked = on;
+        });
+    });
+    $("scripts").querySelectorAll(".script-row-pick").forEach((el) => {
+      el.addEventListener("click", (ev) => ev.stopPropagation());
+      el.addEventListener("change", () => syncPickAllFailCheckbox(minScore));
+    });
+    syncPickAllFailCheckbox(minScore);
+
+    $("btn-optimize-picked")?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      optimizeScripts(collectPickedScriptIndices());
+    });
+
     $("btn-copy-all-scripts")?.addEventListener("click", async () => {
-      const text = scripts.map((s) => `## 文案${s.index}\n${scriptPlainText(s)}`).join("\n\n");
+      const text = displayScripts
+        .map((s) => `## 文案${s.index}\n${scriptPlainText(s)}`)
+        .join("\n\n");
       await copyText(text);
       setStatus("已复制全部文案", "ok");
     });
@@ -551,11 +730,16 @@ function renderResult(result, { skipPersist = false } = {}) {
   if (!skipPersist) schedulePersist();
 }
 
-async function regenerateScript(index) {
-  const scripts = lastGenerateResult?.scripts || [];
-  const s = scripts.find((x) => x.index === index);
-  if (!s) return;
+async function optimizeScripts(indices) {
+  const unique = [...new Set(indices)]
+    .filter((i) => Number.isInteger(i) && i >= 1 && i <= 5)
+    .sort((a, b) => a - b);
+  if (!unique.length) {
+    setStatus("请先勾选未达标的文案", "error");
+    return;
+  }
 
+  const scripts = lastGenerateResult?.scripts || [];
   const niche = $("field-niche").value.trim();
   const dur = normalizeDurationSec($("field-duration").value);
   if (!niche) {
@@ -567,37 +751,43 @@ async function regenerateScript(index) {
     return;
   }
 
-  setStatus(`正在重写文案 ${index} 并重新评分…`);
-  const regenBtns = $("scripts")?.querySelectorAll(".script-row-regen");
+  const label = unique.length === 1 ? `文案 ${unique[0]}` : `文案 ${unique.join("、")}`;
+  setStatus(`正在针对性优化 ${label}（共 ${unique.length} 条）并重新评分…`);
+
+  const regenBtns = $("scripts")?.querySelectorAll(".script-row-regen, #btn-optimize-picked");
   regenBtns?.forEach((b) => {
     b.disabled = true;
   });
   try {
     const res = await chrome.runtime.sendMessage({
-      type: MSG.REGENERATE_SCRIPT,
+      type: MSG.REGENERATE_SCRIPTS,
       payload: {
         page: readPageFromForm(),
         niche,
         durationSec: dur.value,
-        index,
-        script: s,
-        previousScore: s.viralScore,
-        previousReason: s.viralReason,
+        indices: unique,
+        scripts,
         minViralScore: getMinViralScore(),
       },
     });
-    if (!res?.ok) throw new Error(res?.error || "重写失败");
-    const next = res.result?.script;
-    if (!next) throw new Error("未返回文案");
+    if (!res?.ok) throw new Error(res?.error || "优化失败");
+    const updated = res.result?.scripts || [];
+    if (!updated.length) throw new Error("未返回优化结果");
 
+    const byIndex = new Map(updated.map((s) => [s.index, s]));
     lastGenerateResult = {
       ...lastGenerateResult,
-      scripts: scripts.map((x) => (x.index === index ? next : x)),
+      scripts: scripts.map((x) => byIndex.get(x.index) || x),
       minViralScore: res.result?.minViralScore ?? getMinViralScore(),
     };
     renderResult(lastGenerateResult);
-    let msg = `文案 ${index} 已重写`;
-    if (Number.isInteger(next.viralScore)) msg += `，爆款概率 ${next.viralScore}%`;
+
+    const scoreBits = updated
+      .filter((s) => Number.isInteger(s.viralScore))
+      .map((s) => `${s.index}→${s.viralScore}%`)
+      .join("，");
+    let msg = `已优化 ${updated.length} 条`;
+    if (scoreBits) msg += `：${scoreBits}`;
     if (res.result?.viralScoringOk === false) {
       msg += `（评分失败：${res.result.viralScoringError || "未知"}）`;
     }

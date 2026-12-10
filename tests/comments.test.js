@@ -1,6 +1,22 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isUsefulCommentText, normalizeHotComments } from "../shared/comments.js";
+import {
+  isUsefulCommentText,
+  normalizeHotComments,
+  cleanCommentBody,
+} from "../shared/comments.js";
+
+describe("cleanCommentBody", () => {
+  it("strips douyin comment chrome from one blob", () => {
+    const raw =
+      "灼华 我打算做自媒体博主的第一步,打开抖音选择赛道 5月前·安徽 5 分享 回复 展开1条回复";
+    const out = cleanCommentBody(raw);
+    assert.match(out, /我打算做自媒体博主的第一步/);
+    assert.ok(!out.includes("5月前"));
+    assert.ok(!out.includes("展开"));
+    assert.ok(!out.includes("灼华"));
+  });
+});
 
 describe("isUsefulCommentText", () => {
   it("keeps real comments", () => {
