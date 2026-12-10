@@ -33,6 +33,7 @@ function readPageFromForm() {
 function fillPage(page) {
   lastPlatform = page.platform || "unknown";
   lastUrl = page.url || "";
+  if ($("field-author")) $("field-author").value = page.author || "";
   $("field-title").value = page.title || "";
   $("field-description").value = page.description || "";
   $("field-script").value = page.scriptText || "";

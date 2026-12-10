@@ -61,6 +61,7 @@ function buildPageContent(partial) {
     title: partial.title || "",
     description: partial.description || "",
     scriptText: partial.scriptText || "",
+    author: partial.author || "",
     hotComments: Array.isArray(partial.hotComments) ? partial.hotComments : [],
     capturedAt: new Date().toISOString(),
   };
