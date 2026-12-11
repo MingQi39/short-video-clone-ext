@@ -63,6 +63,7 @@ describe("buildSyncPayload", () => {
     assert.equal(payload.settings.syncToken, undefined);
     assert.equal(payload.playbookEntries.length, 1);
     assert.deepEqual(payload.publishedWorks, []);
+    assert.deepEqual(payload.favoriteScripts, []);
     assert.equal(payload.panelSession.niche, "饮品");
     for (const k of SYNC_META_KEYS) {
       assert.equal(k in (payload.settings || {}), false);
@@ -120,6 +121,20 @@ describe("published works sync", () => {
     const storage = memStorage({ publishedWorks: [{ id: "local" }] });
     await applyRemotePayload({ publishedWorks: [{ id: "remote" }] }, storage);
     assert.equal(storage._data.publishedWorks[0].id, "remote");
+  });
+});
+
+describe("favorite scripts sync", () => {
+  it("keeps local favorites when an older snapshot has no field", async () => {
+    const storage = memStorage({ favoriteScripts: [{ id: "local" }] });
+    await applyRemotePayload({ settings: {}, playbookEntries: [] }, storage);
+    assert.equal(storage._data.favoriteScripts[0].id, "local");
+  });
+
+  it("replaces favorites when the snapshot includes them", async () => {
+    const storage = memStorage({ favoriteScripts: [{ id: "local" }] });
+    await applyRemotePayload({ favoriteScripts: [{ id: "remote" }] }, storage);
+    assert.equal(storage._data.favoriteScripts[0].id, "remote");
   });
 });
 

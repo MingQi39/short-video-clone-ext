@@ -8,11 +8,19 @@ import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { loadPanelSession, savePanelSession } from "../shared/panel-session.js";
 import {
-  loadCachedPage,
+  loadBestCachedPage,
   saveCachedPage,
-  removeCachedPage,
+  removeCachedPagesForContent,
   normalizePageCacheKey,
+  generationScore,
+  mergeWorkspaceKeepGeneration,
+  workspaceToGenerateResult,
 } from "../shared/page-cache.js";
+import {
+  listEntries,
+  pickGenerationEntry,
+  generationFromEntry,
+} from "../shared/playbook.js";
 import { renderMarkdownLite } from "../shared/markdown-lite.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
@@ -23,6 +31,17 @@ import {
   markPublished,
   snapshotFromScript,
 } from "../shared/published.js";
+import {
+  isScriptFavorited,
+  listFavorites,
+  toggleFavorite,
+} from "../shared/favorites.js";
+import {
+  scriptCoverLine,
+  scriptDetailMarkdown,
+  scriptPlainText,
+  scriptSummaryLine,
+} from "../shared/script-text.js";
 import {
   describeOptimizeResult,
   summarizeOptimizeRun,
@@ -81,24 +100,11 @@ let durationUserSet = false;
 let minViralScoreUserSet = false;
 /** 已点过「这条已发布」的抖音标题 */
 let publishedWorks = [];
+/** 已收藏的生成文案 */
+let favoriteScripts = [];
 /** 生成/ASR 进行中时勿被 tab 同步误解开 disabled */
 let generateInFlight = false;
 let asrInFlight = false;
-
-const SCRIPT_FIELDS = [
-  ["douyinTitle", "抖音标题"],
-  ["douyinDescription", "抖音描述"],
-  ["subtitleScript", "字幕文案"],
-  ["douyinTopics", "抖音话题"],
-  ["hook", "反差钩子"],
-  ["suspenseAt", "悬念落点"],
-  ["emotionalConflictAt", "情绪冲突"],
-  ["commentCta", "结尾引导评论"],
-  ["coverHeadline", "封面主文案"],
-  ["coverSubline", "封面副文案"],
-  ["coverPrompt", "竖版生图提示词"],
-  ["coverPromptWide", "横版生图提示词"],
-];
 
 const FIELD_MAP = {
   title: "field-title",
@@ -116,8 +122,83 @@ function setStatus(text, kind = "") {
   schedulePersist();
 }
 
+let asrProgressRevealTimer = 0;
+let asrProgressQueued = null;
+
+function hideAsrProgress() {
+  if (asrProgressRevealTimer) {
+    clearTimeout(asrProgressRevealTimer);
+    asrProgressRevealTimer = 0;
+  }
+  asrProgressQueued = null;
+  const root = $("asr-progress");
+  if (root) {
+    root.hidden = true;
+    root.classList.remove("is-indeterminate");
+  }
+  const fill = $("asr-progress-fill");
+  if (fill) fill.style.width = "0%";
+  statusEl?.classList.remove("is-asr");
+}
+
+function applyAsrProgress(view) {
+  const root = $("asr-progress");
+  if (!root || !asrInFlight || !view) return;
+  root.hidden = false;
+  const indeterminate = Boolean(view.indeterminate);
+  root.classList.toggle("is-indeterminate", indeterminate);
+  const percent = Math.max(0, Math.min(100, Number(view.percent) || 0));
+  const fill = $("asr-progress-fill");
+  const track = $("asr-progress-track");
+  const detail = $("asr-progress-detail");
+  const pct = $("asr-progress-pct");
+  const meta = $("asr-progress-meta");
+  if (fill && !indeterminate) fill.style.width = `${percent}%`;
+  if (pct) {
+    pct.hidden = indeterminate;
+    pct.textContent = indeterminate ? "" : `${Math.round(percent)}%`;
+  }
+  if (detail) {
+    detail.hidden = !view.detail;
+    detail.textContent = view.detail || "";
+  }
+  if (meta) meta.hidden = indeterminate && !view.detail;
+  if (track) {
+    track.setAttribute("aria-valuenow", String(Math.round(percent)));
+    track.setAttribute(
+      "aria-valuetext",
+      [view.label, view.detail].filter(Boolean).join("，")
+    );
+    if (indeterminate) track.setAttribute("aria-busy", "true");
+    else track.removeAttribute("aria-busy");
+  }
+  if (view.label && statusEl) {
+    statusEl.textContent = view.label;
+    statusEl.className = "is-asr";
+    statusEl.id = "status";
+  }
+}
+
+function showAsrProgress(view) {
+  if (!asrInFlight || !view) return;
+  asrProgressQueued = view;
+  const root = $("asr-progress");
+  if (!root) return;
+  if (root.hidden) {
+    if (!asrProgressRevealTimer) {
+      asrProgressRevealTimer = setTimeout(() => {
+        asrProgressRevealTimer = 0;
+        if (asrInFlight && asrProgressQueued) applyAsrProgress(asrProgressQueued);
+      }, 280);
+    }
+    return;
+  }
+  applyAsrProgress(view);
+}
+
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === MSG.NICHE_RESEARCH_STATUS && msg.text) setStatus(msg.text);
+  if (msg?.type === MSG.ASR_PROGRESS) showAsrProgress(msg);
   if (msg?.type === MSG.OPTIMIZE_STATUS && msg.text && optimizeRun?.phase === "running") {
     optimizeRun.message = msg.text;
     setStatus(msg.text);
@@ -264,7 +345,7 @@ function currentPromptOverride() {
   return restorePromptOverride();
 }
 
-function persistNow() {
+async function persistNow() {
   clearTimeout(persistTimer);
   const session = collectSessionSnapshot();
   const jobs = [savePanelSession(session)];
@@ -274,7 +355,38 @@ function persistNow() {
     jobs.push(chrome.storage.local.set({ [PROMPT_OVERRIDE_KEY]: prompt }));
   }
   if (lastUrl && (pageRead || hasPageContent())) {
-    jobs.push(saveCachedPage(lastUrl, workspaceFromSession(session)));
+    let workspace = workspaceFromSession(session);
+    try {
+      const cached = await loadBestCachedPage(
+        lastUrl,
+        undefined,
+        workspace.contentId || ""
+      );
+      workspace = mergeWorkspaceKeepGeneration(cached?.workspace, workspace);
+      if (generationScore(workspace) < 3) {
+        const entry = pickGenerationEntry(await listEntries(), {
+          url: lastUrl,
+          contentId: workspace.contentId || lastContentId,
+          draftId: workspace.draftId || lastDraftId,
+        });
+        const fields = generationFromEntry(entry);
+        if (fields && generationScore(fields) > generationScore(workspace)) {
+          workspace = {
+            ...workspace,
+            analysisText: fields.analysisText,
+            rawOutput: fields.rawOutput,
+            generateResult: fields.generateResult,
+          };
+          if (fields.draftId) {
+            workspace.draftId = fields.draftId;
+            workspace.draftConfirmed = Boolean(fields.draftConfirmed);
+          }
+        }
+      }
+    } catch {
+      /* 读缓存失败时仍保存当前工作区 */
+    }
+    jobs.push(saveCachedPage(lastUrl, workspace));
   }
   return Promise.all(jobs)
     .then(() => syncCheckedDefaultsToSettings())
@@ -389,20 +501,9 @@ function applyPageWorkspace(workspace) {
   restorePromptOverride();
   refreshAllPreviews();
 
-  if (workspace.generateResult) {
-    lastGenerateResult = workspace.generateResult;
-    renderResult(workspace.generateResult, { skipPersist: true });
-  } else if (workspace.analysisText || workspace.rawOutput) {
-    lastAnalysisText = workspace.analysisText || "";
-    lastRawOutput = workspace.rawOutput || "";
-    renderResult(
-      {
-        analysis: lastAnalysisText,
-        rawModelOutput: lastRawOutput,
-        scripts: [],
-      },
-      { skipPersist: true }
-    );
+  const cachedResult = workspaceToGenerateResult(workspace);
+  if (cachedResult) {
+    renderResult(cachedResult, { skipPersist: true });
   }
 
   if (workspace.statusText) {
@@ -487,7 +588,7 @@ async function switchToActiveUrl(active) {
     clearTimeout(persistTimer);
   }
 
-  const cached = await loadCachedPage(active.url, undefined, liveContentId);
+  const cached = await loadBestCachedPage(active.url, undefined, liveContentId);
   currentPageKey = nextKey;
   lastContentId = liveContentId || "";
   if (cached?.workspace) {
@@ -503,6 +604,9 @@ async function switchToActiveUrl(active) {
     lastContentId = liveContentId || "";
     pageRead = false;
     setStatus("已切换作品，请先点「读取本页」再分析或转写。", "ok");
+  }
+  if (!lastGenerateResult?.scripts?.length && (lastUrl || lastDraftId)) {
+    await restoreGenerationFromPlaybook();
   }
   await persistNow();
   return true;
@@ -938,6 +1042,7 @@ function readPageFromForm() {
   return emptyPageContent({
     platform: lastPlatform,
     url: lastUrl,
+    contentId: lastContentId,
     title: $("field-title").value.trim(),
     description: $("field-description").value.trim(),
     scriptText: $("field-script").value.trim(),
@@ -975,7 +1080,8 @@ function fillPage(page, { skipStatus = false } = {}) {
   page = polishDouyinPage(page || {});
   lastPlatform = page.platform || "unknown";
   lastUrl = page.url || "";
-  lastContentId = String(page.contentId || "").trim();
+  const incomingId = String(page.contentId || "").trim();
+  if (incomingId) lastContentId = incomingId;
   lastMediaUrl = page.mediaUrl || "";
   lastMediaFormat = page.mediaFormat || "";
   lastMediaCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
@@ -1032,9 +1138,11 @@ function fillPage(page, { skipStatus = false } = {}) {
 
 async function runAsr({ mediaUrl, force = false } = {}) {
   if (!force && $("field-script").value.trim()) return false;
-  setStatus(force ? "正在重新语音转口播（ASR）…" : "正在语音转口播（ASR）…");
+  setStatus(force ? "正在重新语音转口播…" : "正在语音转口播…");
   asrInFlight = true;
+  hideAsrProgress();
   $("btn-asr").disabled = true;
+  $("btn-asr").setAttribute("aria-busy", "true");
   try {
     const res = await chrome.runtime.sendMessage({
       type: MSG.RUN_ASR,
@@ -1051,67 +1159,29 @@ async function runAsr({ mediaUrl, force = false } = {}) {
     $("field-script").value = formatScriptForDisplay(res.result.text || "");
     if (res.result.mediaUrl) lastMediaUrl = res.result.mediaUrl;
     refreshAllPreviews();
+    asrInFlight = false;
+    hideAsrProgress();
     setStatus(
-      res.result.cached ? "本作品已转写过，已复用结果（未重复调用 ASR）" : "ASR 完成，已写入口播文案",
+      res.result.cached ? "本作品已转写过，已复用结果（未重复调用 ASR）" : "转写完成，已写入口播文案",
       "ok"
     );
     await persistNow();
     return true;
   } catch (e) {
+    asrInFlight = false;
+    hideAsrProgress();
     setStatus(String(e?.message || e), "error");
     return false;
   } finally {
     asrInFlight = false;
+    hideAsrProgress();
     $("btn-asr").disabled = false;
+    $("btn-asr").removeAttribute("aria-busy");
   }
 }
 
 async function copyText(text) {
   await navigator.clipboard.writeText(text);
-}
-
-function scriptPlainText(s) {
-  return SCRIPT_FIELDS.map(([key, label]) => `${label}：${s[key] || ""}`).join("\n");
-}
-
-function scriptSummaryLine(s) {
-  return s.subtitleScript || s.hook || s.douyinTitle || "";
-}
-
-function scriptCoverLine(s) {
-  const headline = String(s.coverHeadline || "")
-    .split(/\n/)[0]
-    .trim();
-  return headline ? `封面：${headline}` : "";
-}
-
-function scriptDetailMarkdown(s) {
-  const blocks = [];
-  let coverStarted = false;
-  for (const [key, label] of SCRIPT_FIELDS) {
-    const val = String(s[key] || "").trim();
-    if (key === "coverSubline" && !val) continue;
-    if (key.startsWith("cover") && !coverStarted) {
-      coverStarted = true;
-      blocks.push("---");
-    }
-    blocks.push(`**${label}**\n${val || "（空）"}`);
-  }
-  if (!String(s.coverPrompt || "").trim()) {
-    if (String(s.coverVisual || "").trim()) {
-      blocks.push(`**封面画面**\n${String(s.coverVisual).trim()}`);
-    }
-    if (String(s.coverHowTo || "").trim()) {
-      blocks.push(`**封面做法**\n${String(s.coverHowTo).trim()}`);
-    }
-  }
-  if (Number.isInteger(s.viralScore)) {
-    blocks.push(`**爆款概率**\n${s.viralScore}%`);
-  }
-  if (s.viralReason) {
-    blocks.push(`**评分说明**\n${String(s.viralReason).trim()}`);
-  }
-  return blocks.join("\n\n");
 }
 
 function getMinViralScore() {
@@ -1164,6 +1234,7 @@ function scriptCardHtml(s, minScore, displayRank) {
   const reason = reasonRaw ? summarizeText(`评分：${reasonRaw}`, "").text : "";
   const coverLine = scriptCoverLine(s);
   const marked = isTitleMarked(publishedWorks, s.douyinTitle);
+  const favored = isScriptFavorited(favoriteScripts, s);
   const optimizing = optimizeRun?.phase === "running" && optimizeRun.indices?.includes(s.index);
   const mark = optimizeMarks.get(s.index);
 
@@ -1217,9 +1288,14 @@ function scriptCardHtml(s, minScore, displayRank) {
           <span class="script-card-link">详情</span>
         </aside>
       </div>
-      <button type="button" class="script-card-publish ${marked ? "is-marked" : ""}" data-index="${s.index}">
-        ${marked ? "已标记发布" : "这条已发布"}
-      </button>
+      <div class="script-card-actions">
+        <button type="button" class="script-card-fav ${favored ? "is-on" : ""}" data-index="${s.index}" aria-pressed="${favored ? "true" : "false"}">
+          ${favored ? "已收藏" : "收藏"}
+        </button>
+        <button type="button" class="script-card-publish ${marked ? "is-marked" : ""}" data-index="${s.index}">
+          ${marked ? "已标记发布" : "这条已发布"}
+        </button>
+      </div>
     </article>
   `;
 }
@@ -1326,6 +1402,8 @@ function renderResult(result, { skipPersist = false } = {}) {
           ev.target.closest(".script-card-regen") ||
           ev.target.closest(".script-card-copy") ||
           ev.target.closest(".script-card-publish") ||
+          ev.target.closest(".script-card-fav") ||
+          ev.target.closest(".script-card-actions") ||
           ev.target.closest(".script-row-pick") ||
           ev.target.closest(".script-card-pick")
         ) {
@@ -1350,6 +1428,15 @@ function renderResult(result, { skipPersist = false } = {}) {
         const idx = Number(btn.dataset.index);
         const s = scripts.find((x) => x.index === idx);
         if (s) markScriptPublished(s);
+      });
+    });
+
+    $("scripts").querySelectorAll(".script-card-fav").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.index);
+        const s = scripts.find((x) => x.index === idx);
+        if (s) toggleScriptFavorite(s);
       });
     });
 
@@ -1540,6 +1627,32 @@ async function refreshPublishedWorks() {
   }
 }
 
+async function refreshFavorites() {
+  try {
+    favoriteScripts = await listFavorites();
+  } catch {
+    favoriteScripts = [];
+  }
+}
+
+async function toggleScriptFavorite(script) {
+  const niche = $("field-niche").value.trim();
+  const sourceTitle = $("field-title").value.trim();
+  try {
+    const { favorited } = await toggleFavorite(script, {
+      niche,
+      platform: lastPlatform,
+      sourceTitle,
+    });
+    await refreshFavorites();
+    if (lastGenerateResult) renderResult(lastGenerateResult, { skipPersist: true });
+    maybePushCloudSync();
+    setStatus(favorited ? "已收藏，可在「收藏」里查看" : "已取消收藏", "ok");
+  } catch (e) {
+    setStatus(String(e?.message || e), "error");
+  }
+}
+
 async function markScriptPublished(script) {
   const niche = $("field-niche").value.trim();
   try {
@@ -1570,6 +1683,7 @@ async function loadDefaults() {
     /* 离线时沿用本地 */
   }
   await refreshPublishedWorks();
+  await refreshFavorites();
 
   const storedPrompt = chrome?.storage?.local?.get
     ? await chrome.storage.local.get(PROMPT_OVERRIDE_KEY)
@@ -1610,7 +1724,7 @@ async function loadDefaults() {
       ) {
         await saveCachedPage(session.url, workspaceFromSession(session));
       }
-      const cached = await loadCachedPage(active.url, undefined, liveContentId);
+      const cached = await loadBestCachedPage(active.url, undefined, liveContentId);
       if (cached?.workspace) {
         applyPageWorkspace(cached.workspace);
         currentPageKey = activeKey;
@@ -1629,7 +1743,7 @@ async function loadDefaults() {
       }
     }
   } else if (activeKey) {
-    const cached = await loadCachedPage(active.url, undefined, liveContentId);
+    const cached = await loadBestCachedPage(active.url, undefined, liveContentId);
     currentPageKey = activeKey;
     if (cached?.workspace) {
       applyPageWorkspace(cached.workspace);
@@ -1675,6 +1789,10 @@ async function loadDefaults() {
     setStatus("已切换链接，尚未读取。点「读取本页」开始。");
   } else if (!statusEl.textContent || statusEl.textContent === "就绪") {
     setStatus("已恢复上次工作区内容", "ok");
+  }
+
+  if (!lastGenerateResult?.scripts?.length && (lastUrl || lastDraftId)) {
+    await restoreGenerationFromPlaybook();
   }
 
   if (activeKey && lastUrl) {
@@ -1750,6 +1868,80 @@ window.addEventListener("pagehide", () => {
   persistNow();
 });
 
+function memoryGenerationScore() {
+  return generationScore({
+    generateResult: lastGenerateResult,
+    analysisText: lastAnalysisText,
+    rawOutput: lastRawOutput,
+    draftId: lastDraftId,
+  });
+}
+
+function applyCachedGeneration(workspace) {
+  const result = workspaceToGenerateResult(workspace);
+  if (workspace?.draftId) {
+    lastDraftId = workspace.draftId;
+    lastDraftConfirmed = Boolean(workspace.draftConfirmed);
+    updatePlaybookDraftCallout();
+  }
+  if (!result) return false;
+  renderResult(result, { skipPersist: true });
+  return true;
+}
+
+async function restoreGenerationFromPlaybook() {
+  if (lastGenerateResult?.scripts?.length) return false;
+  if (!lastUrl && !lastDraftId) return false;
+  let entries = [];
+  try {
+    entries = await listEntries();
+  } catch {
+    return false;
+  }
+  const before = memoryGenerationScore();
+  const entry = pickGenerationEntry(entries, {
+    url: lastUrl,
+    contentId: lastContentId,
+    draftId: lastDraftId,
+  });
+  const fields = generationFromEntry(entry);
+  if (!fields || generationScore(fields) <= before) return false;
+  if (fields.draftId) {
+    lastDraftId = fields.draftId;
+    lastDraftConfirmed = Boolean(fields.draftConfirmed);
+    updatePlaybookDraftCallout();
+  }
+  renderResult(fields.generateResult, { skipPersist: true });
+  return memoryGenerationScore() > before;
+}
+
+/** 读取本页后把同一作品已经生成过的拆解和文案填回去。 */
+async function restoreCachedGeneration(url, contentId) {
+  const before = memoryGenerationScore();
+  try {
+    const cached = await loadBestCachedPage(url, undefined, contentId);
+    if (cached?.workspace && generationScore(cached.workspace) > memoryGenerationScore()) {
+      applyCachedGeneration(cached.workspace);
+    }
+  } catch {
+    /* 页面缓存读不到时再看经验草稿 */
+  }
+  if (!lastGenerateResult?.scripts?.length) {
+    await restoreGenerationFromPlaybook();
+  }
+  return memoryGenerationScore() > before && memoryGenerationScore() >= 2;
+}
+
+function noteRestoredGeneration() {
+  const hasScripts = Boolean(lastGenerateResult?.scripts?.length);
+  const hasAnalysis = Boolean(String(lastAnalysisText || "").trim());
+  if (!hasScripts && !hasAnalysis) return;
+  const suffix = hasScripts ? "已恢复上次拆解和改写文案" : "已恢复上次爆款拆解";
+  const current = String(statusEl?.textContent || "").trim();
+  if (current.includes(suffix)) return;
+  setStatus(current ? `${current}；${suffix}` : suffix, "ok");
+}
+
 async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {}) {
   releaseToolbarLocks();
   let active = null;
@@ -1761,7 +1953,7 @@ async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {})
       liveContentId = (await probeDouyinContentId(active.id)) || liveContentId;
     }
     if (forceRefresh && active?.url) {
-      await removeCachedPage(active.url, undefined, liveContentId);
+      await removeCachedPagesForContent(active.url, undefined, liveContentId);
       const keepUrl = active.url;
       const keepPlatform = active.platform || "unknown";
       const keepKey = pageKeyFor(active.url, liveContentId);
@@ -1807,7 +1999,18 @@ async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {})
   pageRead = true;
   const nextKey = pageKeyFor(payload.url || lastUrl, lastContentId);
   if (nextKey) currentPageKey = nextKey;
+  let restoredGeneration = false;
+  if (forceRefresh) {
+    await removeCachedPagesForContent(
+      payload.url || lastUrl,
+      undefined,
+      lastContentId || liveContentId
+    );
+  } else {
+    restoredGeneration = await restoreCachedGeneration(payload.url || lastUrl, lastContentId);
+  }
   await persistNow();
+  if (restoredGeneration) noteRestoredGeneration();
 
   if (
     !autoAsr ||

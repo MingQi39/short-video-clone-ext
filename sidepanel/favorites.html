@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>我的收藏 · 短视频爆款工坊</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>我的收藏</h1>
+    <nav>
+      <a href="index.html">创作</a>
+      <a href="data.html">数据</a>
+      <a href="playbook.html">经验库</a>
+      <a href="settings.html">设置</a>
+    </nav>
+  </header>
+  <main class="stack">
+    <p id="status">收藏的是生成时的那一版。发出去后点「这条已发布」，再到数据页读取。</p>
+    <section class="section" aria-labelledby="sec-fav">
+      <div class="section-head">
+        <h2 class="section-title" id="sec-fav">收藏的文案</h2>
+        <span class="section-hint" id="fav-count"></span>
+      </div>
+      <div id="fav-list"></div>
+    </section>
+  </main>
+
+  <dialog id="fav-dialog" class="sheet">
+    <form method="dialog" class="sheet-inner" id="fav-form">
+      <header class="sheet-head">
+        <h3 id="fav-heading">收藏文案</h3>
+        <button type="submit" class="ghost" value="cancel" aria-label="关闭">关闭</button>
+      </header>
+      <div class="sheet-body">
+        <div id="fav-view" class="md-view"></div>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" class="ghost" id="btn-fav-remove">取消收藏</button>
+        <button type="button" class="primary" id="btn-fav-cover" hidden>复制竖版</button>
+        <button type="button" class="primary" id="btn-fav-cover-wide" hidden>复制横版</button>
+        <button type="button" class="ghost" id="btn-fav-copy">复制全文</button>
+        <button type="button" class="primary" id="btn-fav-publish">这条已发布</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <script type="module" src="favorites.js"></script>
+</body>
+</html>

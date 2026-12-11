@@ -16,6 +16,7 @@ import {
   saveDraft,
   createDraftEntry,
   confirmEntry,
+  summarizeOwnNoteWithModel,
 } from "../shared/playbook.js";
 import { chatCompletions } from "../shared/llm.js";
 import { needsFormatRepair, parseGenerationOutput } from "../shared/parse.js";
@@ -35,6 +36,7 @@ import { pickBetterScript, fillMissingFields } from "../shared/optimize-best.js"
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { guessAudioFormat, isAsrAuthError, transcribeWithCandidates } from "../shared/asr.js";
+import { buildAsrProgress } from "../shared/asr-progress.js";
 import {
   transcribeCandidatesLocalFirst,
   transcribeExtractedAacFromUrls,
@@ -512,6 +514,27 @@ function publishNicheStatus(text) {
   chrome.runtime.sendMessage({ type: MSG.NICHE_RESEARCH_STATUS, text }).catch(() => {});
 }
 
+function createAsrProgressPublisher() {
+  let recognizeStartedAt = 0;
+  return (event) => {
+    if (!event?.phase) return;
+    let next = event;
+    if (event.phase === "recognize") {
+      if (!recognizeStartedAt) recognizeStartedAt = Date.now();
+      next = { ...event, elapsedMs: Date.now() - recognizeStartedAt };
+    } else {
+      recognizeStartedAt = 0;
+    }
+    try {
+      const view = buildAsrProgress(next);
+      if (!view) return;
+      chrome.runtime.sendMessage({ type: MSG.ASR_PROGRESS, ...view }).catch(() => {});
+    } catch {
+      /* 进度展示失败不影响转写 */
+    }
+  };
+}
+
 async function learnNicheForGenerate(settings, niche, apiBaseUrl) {
   try {
     return await ensureNicheBrief({
@@ -626,11 +649,13 @@ async function handleGenerate(payload) {
       platform: page.platform,
       url: page.url,
       title: page.title,
+      contentId: page.contentId || "",
     },
     analysisSummary:
       reusable.summary || (parsed.analysis || "").slice(0, 500),
     patterns: reusable.patterns,
     rawAnalysis: parsed.analysis || raw,
+    scripts: parsed.scripts || [],
   });
   await saveDraft(draft);
   maybePushCloudSync();
@@ -921,6 +946,8 @@ async function resolveAsrTabId(payload = {}) {
 }
 
 async function handleRunAsr(payload = {}) {
+  const onProgress = createAsrProgressPublisher();
+  onProgress({ phase: "prepare" });
   const settings = await getSettings();
   const check = validateAsrSettings(settings);
   if (!check.ok) throw new Error(check.error);
@@ -984,6 +1011,7 @@ async function handleRunAsr(payload = {}) {
         candidates,
         resourceId: check.resourceId,
         tabId,
+        onProgress,
       });
     } catch (e) {
       const msg = String(e?.message || e);
@@ -994,6 +1022,7 @@ async function handleRunAsr(payload = {}) {
           candidates,
           resourceId: check.resourceId,
           tabId,
+          onProgress,
         });
       } catch (e2) {
         const msg2 = String(e2?.message || e2);
@@ -1007,6 +1036,7 @@ async function handleRunAsr(payload = {}) {
         apiKey: check.apiKey,
         candidates,
         resourceId: check.resourceId,
+        onProgress,
       });
     } catch (e) {
       const msg = String(e?.message || e);
@@ -1016,6 +1046,7 @@ async function handleRunAsr(payload = {}) {
         candidates,
         resourceId: check.resourceId,
         tabId,
+        onProgress,
       });
     }
   }
@@ -1086,6 +1117,33 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const entry = await confirmEntry(msg.payload?.draftId);
       maybePushCloudSync();
       return { ok: true, entry };
+    }
+    if (msg?.type === MSG.SUMMARIZE_OWN_NOTE) {
+      const settings = await getSettings();
+      const apiBaseUrl = resolveApiBaseUrl(settings);
+      if (!apiBaseUrl || !String(settings.apiKey || "").trim() || !String(settings.model || "").trim()) {
+        return { ok: false, error: "请先在设置里填好对话模型和 API Key" };
+      }
+      const result = await summarizeOwnNoteWithModel({
+        niche: msg.payload?.niche,
+        title: msg.payload?.title,
+        note: msg.payload?.note,
+        complete: (prompt) =>
+          chatCompletions({
+            apiBaseUrl,
+            apiKey: settings.apiKey,
+            model: settings.model,
+            temperature: 0.3,
+            messages: [
+              {
+                role: "system",
+                content: "你把口播和笔记收成可复用经验。只输出「结论」和「套路」两段，不要复述原文。",
+              },
+              { role: "user", content: prompt },
+            ],
+          }),
+      });
+      return { ok: true, result };
     }
     if (msg?.type === MSG.RUN_ASR) {
       const result = await handleRunAsr(msg.payload || {});

@@ -10,6 +10,8 @@ import {
   extractStickerTexts,
   extractMediaUrlFromAweme,
   collectMediaCandidatesFromAweme,
+  collectSeparatedAudioFromVideo,
+  decodeDouyinPackedUrl,
   buildDouyinPlayUrlsFromUri,
   rankDouyinMediaUrl,
   sanitizeDouyinPlayUrl,
@@ -154,6 +156,43 @@ describe("collectMediaCandidatesFromAweme", () => {
     assert.equal(list.at(-1).kind, "music");
   });
 
+  it("prefers separated speech audio over the video-only mp4", () => {
+    const packed = btoa("https://v.douyinvod.com/speech");
+    const list = collectMediaCandidatesFromAweme({
+      video: {
+        play_addr: { url_list: ["https://v.douyinvod.com/picture-only"] },
+        bit_rate_audio: [
+          {
+            audio_meta: {
+              bitrate: 32000,
+              url_list: { main_url: "https://v.douyinvod.com/low" },
+            },
+          },
+          {
+            audio_meta: {
+              bitrate: 128000,
+              url_list: { main_url: packed, backup_url: "https://v.douyinvod.com/speech-backup" },
+            },
+          },
+        ],
+      },
+      music: { play_url: { url_list: ["https://cdn.example/bgm.mp3"] } },
+    });
+    assert.equal(list[0].kind, "audio");
+    assert.equal(list[0].format, "m4a");
+    assert.equal(list[0].url, "https://v.douyinvod.com/speech");
+    assert.equal(list[1].url, "https://v.douyinvod.com/speech-backup");
+    assert.equal(list.find((item) => item.kind === "video").url, "https://v.douyinvod.com/picture-only");
+    assert.equal(list.at(-1).kind, "music");
+    assert.equal(decodeDouyinPackedUrl(packed), "https://v.douyinvod.com/speech");
+    assert.equal(
+      collectSeparatedAudioFromVideo({
+        bitRateAudio: [{ audioMeta: { urlList: { mainUrl: "https://cdn.example/camel.m4a" } } }],
+      })[0].url,
+      "https://cdn.example/camel.m4a"
+    );
+  });
+
   it("prefers signed play url over unsigned uri link", () => {
     const list = collectMediaCandidatesFromAweme({
       video: {
@@ -192,6 +231,7 @@ describe("buildDouyinPlayUrlsFromUri", () => {
 describe("guessMediaFormat", () => {
   it("defaults douyin-like video url to mp4 not mp3", () => {
     assert.equal(guessMediaFormat("https://v3-web.douyinvod.com/xx", "video"), "mp4");
+    assert.equal(guessMediaFormat("https://v3-web.douyinvod.com/xx", "audio"), "m4a");
   });
 });
 

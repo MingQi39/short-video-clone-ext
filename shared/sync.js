@@ -1,4 +1,4 @@
-/** 云同步：设置 + 经验库 + 已发布实测 + 侧栏会话；连接凭据仅留本地 */
+/** 云同步：设置 + 经验库 + 收藏文案 + 已发布实测 + 侧栏会话；连接凭据仅留本地 */
 
 export const SYNC_META_KEYS = [
   "syncEnabled",
@@ -47,6 +47,7 @@ export const SYNC_SETTING_KEYS = [
 
 const PLAYBOOK_KEY = "playbookEntries";
 const PUBLISHED_KEY = "publishedWorks";
+const FAVORITES_KEY = "favoriteScripts";
 const SESSION_KEY = "panelWorkingSession";
 const ASR_KEY = "asrSuccessCache";
 const NICHE_RESEARCH_KEY = "nicheResearch";
@@ -105,6 +106,7 @@ export function buildSyncPayload({
   settings,
   playbookEntries,
   publishedWorks,
+  favoriteScripts,
   panelSession,
   asrSuccessCache,
   nicheResearch,
@@ -114,6 +116,7 @@ export function buildSyncPayload({
     settings: pickSyncedSettings(settings || {}),
     playbookEntries: Array.isArray(playbookEntries) ? playbookEntries : [],
     publishedWorks: Array.isArray(publishedWorks) ? publishedWorks : [],
+    favoriteScripts: Array.isArray(favoriteScripts) ? favoriteScripts : [],
     panelSession: panelSession && typeof panelSession === "object" ? panelSession : null,
     asrSuccessCache:
       asrSuccessCache && typeof asrSuccessCache === "object" ? asrSuccessCache : {},
@@ -130,6 +133,7 @@ export async function collectLocalPayload(storage = globalThis.chrome?.storage?.
     ...SYNC_SETTING_KEYS,
     PLAYBOOK_KEY,
     PUBLISHED_KEY,
+    FAVORITES_KEY,
     SESSION_KEY,
     ASR_KEY,
     NICHE_RESEARCH_KEY,
@@ -144,6 +148,7 @@ export async function collectLocalPayload(storage = globalThis.chrome?.storage?.
       settings,
       playbookEntries: data[PLAYBOOK_KEY],
       publishedWorks: data[PUBLISHED_KEY],
+      favoriteScripts: data[FAVORITES_KEY],
       panelSession: data[SESSION_KEY],
       asrSuccessCache: data[ASR_KEY],
       nicheResearch: data[NICHE_RESEARCH_KEY],
@@ -164,6 +169,9 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
   };
   if (Array.isArray(payload.publishedWorks)) {
     patch[PUBLISHED_KEY] = payload.publishedWorks;
+  }
+  if (Array.isArray(payload.favoriteScripts)) {
+    patch[FAVORITES_KEY] = payload.favoriteScripts;
   }
   if (payload.panelSession && typeof payload.panelSession === "object") {
     patch[SESSION_KEY] = payload.panelSession;
@@ -362,6 +370,7 @@ function hasMeaningfulPayload(payload) {
   if (String(s.defaultNiche || "").trim() || String(s.customPrompt || "").trim()) return true;
   if (Array.isArray(payload.playbookEntries) && payload.playbookEntries.length) return true;
   if (Array.isArray(payload.publishedWorks) && payload.publishedWorks.length) return true;
+  if (Array.isArray(payload.favoriteScripts) && payload.favoriteScripts.length) return true;
   if (payload.nicheResearch && typeof payload.nicheResearch === "object") {
     if (Object.values(payload.nicheResearch).some((item) => String(item?.summary || "").trim())) {
       return true;

@@ -790,10 +790,29 @@
     return 7;
   }
 
+  function decodeDouyinPackedUrl(value) {
+    const raw = String(value || "").replace(/\s+/g, "");
+    if (!raw) return "";
+    if (/^https?:\/\//i.test(raw) || raw.startsWith("//")) return raw;
+    if (!/^[A-Za-z0-9+/_=-]+$/.test(raw) || raw.length < 16) return "";
+    try {
+      const pad = raw.length % 4 === 0 ? "" : "=".repeat(4 - (raw.length % 4));
+      const norm = raw.replace(/-/g, "+").replace(/_/g, "/") + pad;
+      const binary = atob(norm);
+      const text = new TextDecoder().decode(Uint8Array.from(binary, (c) => c.charCodeAt(0))).trim();
+      if (/^https?:\/\//i.test(text) || text.startsWith("//")) return text;
+    } catch {
+      return "";
+    }
+    return "";
+  }
+
   function collectMediaCandidates(detail) {
     if (!detail) return [];
+    const audioOnes = [];
     const videoOnes = [];
     const musicOnes = [];
+    const seenA = new Set();
     const seenV = new Set();
     const seenM = new Set();
 
@@ -810,6 +829,7 @@
       else if (lower.includes(".m4a")) format = "m4a";
       else if (lower.includes(".wav")) format = "wav";
       else if (kind === "music") format = "mp3";
+      else if (kind === "audio") format = "m4a";
       arr.push({ url: u, kind, format });
     };
     const pushList = (arr, seen, list, kind) => {
@@ -820,8 +840,57 @@
       }
     };
     const pushVideo = (url) => push(videoOnes, seenV, url, "video");
+    const pushAudioValue = (value) => {
+      const decoded = decodeDouyinPackedUrl(value);
+      if (decoded) push(audioOnes, seenA, decoded, "audio");
+    };
+    const pushAudioList = (urlList) => {
+      if (!urlList) return;
+      if (typeof urlList === "string") {
+        pushAudioValue(urlList);
+        return;
+      }
+      if (Array.isArray(urlList)) {
+        for (const item of urlList) {
+          if (typeof item === "string") pushAudioValue(item);
+          else if (item?.src) pushAudioValue(item.src);
+        }
+        return;
+      }
+      if (typeof urlList !== "object") return;
+      for (const key of [
+        "main_url",
+        "mainUrl",
+        "backup_url",
+        "backupUrl",
+        "fallback_url",
+        "fallbackUrl",
+        "url",
+        "src",
+      ]) {
+        pushAudioValue(urlList[key]);
+      }
+    };
 
     const video = detail.video || {};
+    const audioGroups = [video.bit_rate_audio, video.bitRateAudio, video.audio_bit_rate, video.audioBitRate].filter(
+      Array.isArray
+    );
+    const audioMetas = [];
+    for (const group of audioGroups) {
+      for (const item of group) {
+        const meta = item?.audio_meta || item?.audioMeta || item;
+        if (meta && typeof meta === "object") audioMetas.push(meta);
+      }
+    }
+    audioMetas.sort(
+      (a, b) =>
+        Number(b.bitrate || b.bit_rate || b.bitRate || 0) - Number(a.bitrate || a.bit_rate || a.bitRate || 0)
+    );
+    for (const meta of audioMetas) pushAudioList(meta.url_list || meta.urlList);
+    const audioPlay = video.audio?.play_addr || video.audio?.playAddr || video.audioPlayAddr;
+    if (audioPlay) pushAudioList(audioPlay.url_list || audioPlay.urlList || audioPlay);
+    if (audioOnes.length > 4) audioOnes.length = 4;
     const playAddr = video.play_addr || video.playAddr || {};
     const urlLists = [
       playAddr.url_list || playAddr.urlList,
@@ -855,8 +924,32 @@
     pushList(musicOnes, seenM, detail.music?.play_url?.url_list, "music");
     pushList(musicOnes, seenM, detail.music?.playUrl?.urlList, "music");
 
+    audioOnes.sort((a, b) => rankDouyinMediaUrl(a.url) - rankDouyinMediaUrl(b.url));
     videoOnes.sort((a, b) => rankDouyinMediaUrl(a.url) - rankDouyinMediaUrl(b.url));
-    return [...videoOnes, ...musicOnes];
+    return [...audioOnes, ...videoOnes, ...musicOnes];
+  }
+
+  async function ensureSeparatedAudio(aweme, awemeId) {
+    if (!aweme || !awemeId) return aweme;
+    const video = aweme.video || {};
+    const hasAudio =
+      (Array.isArray(video.bit_rate_audio) && video.bit_rate_audio.length) ||
+      (Array.isArray(video.bitRateAudio) && video.bitRateAudio.length) ||
+      video.audio?.play_addr ||
+      video.audio?.playAddr;
+    if (hasAudio) return aweme;
+    const fresh = await fetchAwemeDetailFromWebApi(awemeId);
+    const freshVideo = fresh?.video;
+    if (!freshVideo) return aweme;
+    return {
+      ...aweme,
+      video: {
+        ...video,
+        bit_rate_audio: freshVideo.bit_rate_audio || video.bit_rate_audio,
+        bitRateAudio: freshVideo.bitRateAudio || video.bitRateAudio,
+        audio: freshVideo.audio || video.audio,
+      },
+    };
   }
 
   function appendAbogus(url) {
@@ -1060,6 +1153,7 @@
       }
     }
     if (aweme) {
+      aweme = await ensureSeparatedAudio(aweme, awemeId);
       const { desc, nickname, title } = captionFromAweme(aweme);
       const sub = await fetchSubtitleScript(aweme);
       let merged = await buildDouyinHotComments(hotComments, aweme, awemeId, 10);
@@ -1091,6 +1185,7 @@
       aweme = await fetchAwemeDetailFromWebApi(awemeId);
     }
     if (aweme) {
+      aweme = await ensureSeparatedAudio(aweme, awemeId);
       const sub = await fetchSubtitleScript(aweme);
       scriptText = sub.text;
       scriptSource = sub.source;

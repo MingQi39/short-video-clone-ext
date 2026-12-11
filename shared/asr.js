@@ -269,6 +269,59 @@ export async function queryAsrTask({ apiKey, requestId, resourceId = DEFAULT_ASR
   return { status, message, body };
 }
 
+async function waitWithTicks(ms, onTick) {
+  const total = Math.max(0, Number(ms) || 0);
+  if (!total) return;
+  if (!onTick) {
+    await new Promise((r) => setTimeout(r, total));
+    return;
+  }
+  const step = 400;
+  let waited = 0;
+  while (waited < total) {
+    const slice = Math.min(step, total - waited);
+    await new Promise((r) => setTimeout(r, slice));
+    waited += slice;
+    onTick(waited);
+  }
+}
+
+function emitRecognizeProgress(onProgress, { attempt, maxAttempts, waitedMs, intervalMs }) {
+  onProgress?.({
+    phase: "recognize",
+    attempt,
+    maxAttempts,
+    waitedMs,
+    intervalMs,
+  });
+}
+
+/** 提交后轮询。处理中每隔一小段回报已等待时间，方便界面把进度条往前推。 */
+async function pollAsrTask({
+  apiKey,
+  requestId,
+  resourceId,
+  maxAttempts = 30,
+  intervalMs = 3000,
+  onProgress,
+}) {
+  for (let i = 0; i < maxAttempts; i++) {
+    emitRecognizeProgress(onProgress, { attempt: i, maxAttempts, waitedMs: 0, intervalMs });
+    await waitWithTicks(intervalMs, (waitedMs) => {
+      emitRecognizeProgress(onProgress, { attempt: i, maxAttempts, waitedMs, intervalMs });
+    });
+    const { status, message, body } = await queryAsrTask({ apiKey, requestId, resourceId });
+    if (status === "20000000") {
+      const text = textFromAsrBody(body);
+      if (!text) throw new Error("ASR 成功但未返回文本");
+      return { text, requestId };
+    }
+    if (status === "20000001" || status === "20000002") continue;
+    if (status) throw new Error(formatAsrError(status, message));
+  }
+  throw new Error("ASR 超时：请稍后重试，或手动粘贴口播");
+}
+
 /**
  * 提交并轮询，直到成功/失败/超时。
  * 短视频通常很快；标准版文档写高峰可能较慢，这里最多等约 90s。
@@ -281,22 +334,18 @@ export async function transcribeAudioUrl({
   kind = "video",
   maxAttempts = 30,
   intervalMs = 3000,
+  onProgress,
 }) {
+  onProgress?.({ phase: "submit" });
   const requestId = await submitAsrTask({ apiKey, audioUrl, resourceId, format, kind });
-
-  for (let i = 0; i < maxAttempts; i++) {
-    await new Promise((r) => setTimeout(r, intervalMs));
-    const { status, message, body } = await queryAsrTask({ apiKey, requestId, resourceId });
-
-    if (status === "20000000") {
-      const text = textFromAsrBody(body);
-      if (!text) throw new Error("ASR 成功但未返回文本");
-      return { text, requestId };
-    }
-    if (status === "20000001" || status === "20000002") continue;
-    if (status) throw new Error(formatAsrError(status, message));
-  }
-  throw new Error("ASR 超时：请稍后重试，或手动粘贴口播");
+  return pollAsrTask({
+    apiKey,
+    requestId,
+    resourceId,
+    maxAttempts,
+    intervalMs,
+    onProgress,
+  });
 }
 
 async function recognizeFlashOnce({
@@ -411,13 +460,19 @@ export async function transcribeAudioData({
   resourceId = DEFAULT_ASR_RESOURCE_ID,
   maxAttempts = 30,
   intervalMs = 3000,
+  onProgress,
 }) {
   const list = (Array.isArray(formats) ? formats : [formats]).map((f) => String(f || "").trim()).filter(Boolean);
   if (!list.length) throw new Error("未指定音频格式");
   let last = null;
-  for (const format of list) {
+  for (let formatIndex = 0; formatIndex < list.length; formatIndex++) {
+    const format = list[formatIndex];
     const rawPcm = Boolean(codec) || format === "raw" || format === "pcm";
     try {
+      onProgress?.({
+        phase: "submit",
+        note: formatIndex > 0 ? "这种格式不行，正在换一种重试" : "",
+      });
       const submitted = await submitAsrData({
         apiKey,
         audioBase64,
@@ -428,22 +483,15 @@ export async function transcribeAudioData({
         codec: rawPcm ? codec || "raw" : undefined,
         resourceId,
       });
-      for (let i = 0; i < maxAttempts; i++) {
-        await new Promise((r) => setTimeout(r, intervalMs));
-        const { status, message, body } = await queryAsrTask({
-          apiKey,
-          requestId: submitted.requestId,
-          resourceId: resourceId || DEFAULT_ASR_RESOURCE_ID,
-        });
-        if (status === "20000000") {
-          const text = textFromAsrBody(body);
-          if (!text) throw new Error("ASR 成功但未返回文本");
-          return { text, requestId: submitted.requestId, format };
-        }
-        if (status === "20000001" || status === "20000002") continue;
-        if (status) throw new Error(formatAsrError(status, message));
-      }
-      throw new Error("ASR 超时：请稍后重试，或手动粘贴口播");
+      const polled = await pollAsrTask({
+        apiKey,
+        requestId: submitted.requestId,
+        resourceId: resourceId || DEFAULT_ASR_RESOURCE_ID,
+        maxAttempts,
+        intervalMs,
+        onProgress,
+      });
+      return { text: polled.text, requestId: submitted.requestId, format };
     } catch (e) {
       last = e;
       const msg = String(e?.message || e);
@@ -500,6 +548,7 @@ export async function transcribeWithCandidates({
   apiKey,
   candidates,
   resourceId = DEFAULT_ASR_RESOURCE_ID,
+  onProgress,
 }) {
   const list = (candidates || []).filter((c) => c?.url && isAsrSupportedMediaUrl(c.url));
   if (!list.length) throw new Error("未找到可转写的音视频地址");
@@ -515,6 +564,7 @@ export async function transcribeWithCandidates({
           resourceId,
           format,
           kind: c.kind || "video",
+          onProgress,
         });
         return {
           ...result,

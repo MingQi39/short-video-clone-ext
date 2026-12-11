@@ -10,7 +10,7 @@ import {
   transcribeAudioData,
 } from "../shared/asr.js";
 import { downloadMediaBytesWithTabFallback } from "./media-fetch.js";
-import { explainAacExtract, extractAacTrack } from "../shared/mp4-aac.js";
+import { explainAacExtract, extractSpeechAudio } from "../shared/mp4-aac.js";
 
 const OFFSCREEN_URL = "background/offscreen.html";
 
@@ -64,13 +64,14 @@ function isFatalLocalError(message) {
 }
 
 /** WAV 容器只声明 format=wav。若仍 45000151，再改传去掉头的裸 PCM。 */
-async function transcribeWav(apiKey, wavBase64, resourceId) {
+async function transcribeWav(apiKey, wavBase64, resourceId, onProgress) {
   try {
     return await transcribeAudioData({
       apiKey,
       audioBase64: wavBase64,
       formats: ["wav"],
       resourceId,
+      onProgress,
     });
   } catch (e) {
     const msg = String(e?.message || e);
@@ -87,6 +88,7 @@ async function transcribeWav(apiKey, wavBase64, resourceId) {
         bits: 16,
         channels: 1,
         resourceId,
+        onProgress,
       });
     } catch (rawError) {
       if (isFatalLocalError(rawError?.message || rawError)) throw rawError;
@@ -103,71 +105,87 @@ function humanDecodeError(error) {
   return msg;
 }
 
-/** 抖音 MP4 带画面时，decodeAudioData 会报 Unable to decode audio data。先抽 AAC。 */
-async function transcribeExtractedAac(apiKey, bytes, resourceId) {
+/** 抖音 MP4 带画面时，decodeAudioData 解不开。先抽 AAC，没有的话再抽 Opus / MP3。 */
+async function transcribeExtractedSpeech(apiKey, bytes, resourceId, onProgress) {
   let track = null;
   try {
-    track = extractAacTrack(bytes);
+    onProgress?.({ phase: "extract" });
+    track = extractSpeechAudio(bytes);
   } catch {
     track = null;
   }
-  if (!track?.adts?.length) return null;
-  try {
-    return await transcribeAudioData({
-      apiKey,
-      audioBase64: bytesToBase64(track.adts),
-      formats: ["aac"],
-      resourceId,
-    });
-  } catch (e) {
-    const msg = String(e?.message || e);
-    if (isFatalLocalError(msg) || isAsrSilenceError(msg) || !isAsrFormatError(msg)) throw e;
-    if (!track.m4a?.length) throw e;
-    return transcribeAudioData({
-      apiKey,
-      audioBase64: bytesToBase64(track.m4a),
-      formats: ["m4a"],
-      resourceId,
-    });
+  if (!track) return null;
+  if (track.format === "aac") {
+    if (!track.adts?.length) return null;
+    try {
+      return await transcribeAudioData({
+        apiKey,
+        audioBase64: bytesToBase64(track.adts),
+        formats: ["aac"],
+        resourceId,
+        onProgress,
+      });
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (isFatalLocalError(msg) || isAsrSilenceError(msg) || !isAsrFormatError(msg)) throw e;
+      if (!track.m4a?.length) throw e;
+      return transcribeAudioData({
+        apiKey,
+        audioBase64: bytesToBase64(track.m4a),
+        formats: ["m4a"],
+        resourceId,
+        onProgress,
+      });
+    }
   }
+  if (!track.bytes?.length) return null;
+  return transcribeAudioData({
+    apiKey,
+    audioBase64: bytesToBase64(track.bytes),
+    formats: [track.format],
+    resourceId,
+    onProgress,
+  });
 }
 
-async function uploadDecoded(apiKey, bytes, resourceId) {
+async function uploadDecoded(apiKey, bytes, resourceId, onProgress) {
   try {
-    const fromAac = await transcribeExtractedAac(apiKey, bytes, resourceId);
-    if (fromAac) return fromAac;
+    const fromTrack = await transcribeExtractedSpeech(apiKey, bytes, resourceId, onProgress);
+    if (fromTrack) return fromTrack;
   } catch (e) {
     const msg = String(e?.message || e);
     if (isFatalLocalError(msg) || isAsrSilenceError(msg) || !isAsrFormatError(msg)) throw e;
   }
   try {
+    onProgress?.({ phase: "decode" });
     const decoded = await decodeToWavBase64(bytes);
-    return await transcribeWav(apiKey, decoded.base64, resourceId);
+    return await transcribeWav(apiKey, decoded.base64, resourceId, onProgress);
   } catch (e) {
     throw new Error(humanDecodeError(e));
   }
 }
 
-async function uploadBytes(apiKey, bytes, plan, resourceId) {
-  if (plan.decodeToWav) return uploadDecoded(apiKey, bytes, resourceId);
+async function uploadBytes(apiKey, bytes, plan, resourceId, onProgress) {
+  if (plan.decodeToWav) return uploadDecoded(apiKey, bytes, resourceId, onProgress);
   try {
     return await transcribeAudioData({
       apiKey,
       audioBase64: bytesToBase64(bytes),
       formats: plan.formats,
       resourceId,
+      onProgress,
     });
   } catch (e) {
     const msg = String(e?.message || e);
     if (isFatalLocalError(msg) || isAsrSilenceError(msg) || !isAsrFormatError(msg)) throw e;
-    return uploadDecoded(apiKey, bytes, resourceId);
+    return uploadDecoded(apiKey, bytes, resourceId, onProgress);
   }
 }
 
 /**
  * 只在本机下载后上传音频。不再把抖音直链交给豆包，否则标准版会返回 45000006。
  */
-export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resourceId, tabId }) {
+export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resourceId, tabId, onProgress }) {
   const list = (candidates || [])
     .filter((c) => c?.url && !/^(blob:|data:)/i.test(c.url) && !/\.m3u8(?:[?#]|$)/i.test(c.url))
     .slice(0, 16);
@@ -176,10 +194,17 @@ export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resou
   const downloadErrors = [];
   let lastAsrError = null;
 
-  for (const c of list) {
+  for (let index = 0; index < list.length; index++) {
+    const c = list[index];
+    const note = index > 0 ? "这条没识别出来，正在换一条音轨" : "";
+    const reportDownload = (progress = {}) => onProgress?.({ ...progress, phase: "download", note });
     let bytes;
     try {
-      bytes = await downloadMediaBytesWithTabFallback(c.url, { tabId });
+      reportDownload();
+      bytes = await downloadMediaBytesWithTabFallback(c.url, {
+        tabId,
+        onProgress: reportDownload,
+      });
     } catch (e) {
       downloadErrors.push(e);
       continue;
@@ -187,7 +212,7 @@ export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resou
 
     const plan = planAsrUpload(sniffAudioContainer(bytes));
     try {
-      const result = await uploadBytes(apiKey, bytes, plan, resourceId);
+      const result = await uploadBytes(apiKey, bytes, plan, resourceId, onProgress);
       return { ...result, mediaUrl: c.url, format: result.format || (plan.decodeToWav ? "wav" : plan.formats[0]) };
     } catch (e) {
       if (isFatalLocalError(e?.message || e)) throw e;
@@ -206,63 +231,46 @@ export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resou
 }
 
 /**
- * 标准版把抖音视频标成音频仍 45000151 时：抽出 AAC，再用模型 2.0 的 audio.data 提交。
+ * 标准版把抖音视频标成音频仍 45000151 时：抽出 AAC / Opus / MP3，再用模型 2.0 的 audio.data 提交。
  * 不走浏览器解码，也不再申请已下线的极速版。
  */
-export async function transcribeExtractedAacFromUrls({ apiKey, candidates, resourceId, tabId }) {
+export async function transcribeExtractedAacFromUrls({ apiKey, candidates, resourceId, tabId, onProgress }) {
   const list = (candidates || [])
     .filter((c) => c?.url && !/^(blob:|data:)/i.test(c.url) && !/\.m3u8(?:[?#]|$)/i.test(c.url))
     .slice(0, 16);
   if (!list.length) throw new Error("未找到可转写的音视频地址");
 
   let lastError = null;
-  for (const c of list) {
+  for (let index = 0; index < list.length; index++) {
+    const c = list[index];
+    const note = index > 0 ? "这条没识别出来，正在换一条音轨" : "";
+    const reportDownload = (progress = {}) => onProgress?.({ ...progress, phase: "download", note });
     let bytes;
     try {
-      bytes = await downloadMediaBytesWithTabFallback(c.url, { tabId });
+      reportDownload();
+      bytes = await downloadMediaBytesWithTabFallback(c.url, {
+        tabId,
+        onProgress: reportDownload,
+      });
     } catch (e) {
       lastError = e;
       continue;
     }
-    let track = null;
+    let result = null;
     try {
-      track = extractAacTrack(bytes);
-    } catch {
-      track = null;
-    }
-    if (!track?.adts?.length) {
-      lastError = new Error(explainAacExtract(bytes));
-      continue;
-    }
-    try {
-      const result = await transcribeAudioData({
-        apiKey,
-        audioBase64: bytesToBase64(track.adts),
-        formats: ["aac"],
-        resourceId,
-      });
-      return { ...result, mediaUrl: c.url, format: result.format || "aac" };
+      onProgress?.({ phase: "extract", note: "" });
+      result = await transcribeExtractedSpeech(apiKey, bytes, resourceId, onProgress);
     } catch (e) {
       const msg = String(e?.message || e);
       if (isAsrAuthError(msg) || isAsrSilenceError(msg)) throw e;
-      if (!isAsrFormatError(msg) || !track.m4a?.length) {
-        lastError = e;
-        continue;
-      }
-      try {
-        const result = await transcribeAudioData({
-          apiKey,
-          audioBase64: bytesToBase64(track.m4a),
-          formats: ["m4a"],
-          resourceId,
-        });
-        return { ...result, mediaUrl: c.url, format: result.format || "m4a" };
-      } catch (e2) {
-        const msg2 = String(e2?.message || e2);
-        if (isAsrAuthError(msg2) || isAsrSilenceError(msg2)) throw e2;
-        lastError = e2;
-      }
+      lastError = e;
+      continue;
     }
+    if (!result) {
+      lastError = new Error(explainAacExtract(bytes));
+      continue;
+    }
+    return { ...result, mediaUrl: c.url, format: result.format || "aac" };
   }
   throw lastError || new Error("ASR 失败：45000151 豆包解不开这条音视频的格式");
 }

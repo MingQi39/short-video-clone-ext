@@ -3,8 +3,10 @@ import assert from "node:assert/strict";
 import {
   normalizePageCacheKey,
   loadCachedPage,
+  loadBestCachedPage,
   saveCachedPage,
   removeCachedPage,
+  mergeWorkspaceKeepGeneration,
 } from "../shared/page-cache.js";
 
 function fakeStorage(initial = {}) {
@@ -94,5 +96,50 @@ describe("page cache", () => {
     await saveCachedPage(url, { title: "A" }, storage);
     await removeCachedPage(url, storage);
     assert.equal(await loadCachedPage(url, storage), null);
+  });
+
+  it("keeps generated scripts when a later read has no analysis yet", () => {
+    const previous = {
+      title: "旧标题",
+      draftId: "d1",
+      analysisText: "开头用反差",
+      generateResult: {
+        analysis: "开头用反差",
+        scripts: [{ index: 1, subtitleScript: "口播" }],
+      },
+    };
+    const next = { title: "新标题", contentId: "7350000000000000001", draftId: "d1" };
+    const merged = mergeWorkspaceKeepGeneration(previous, next);
+    assert.equal(merged.title, "新标题");
+    assert.equal(merged.generateResult.scripts[0].subtitleScript, "口播");
+    assert.equal(merged.analysisText, "开头用反差");
+  });
+
+  it("finds a feed video's generated scripts from the aweme cache", async () => {
+    const storage = fakeStorage();
+    const contentId = "7350000000000000001";
+    await saveCachedPage(
+      "https://www.douyin.com/user/abc?modal_id=" + contentId,
+      {
+        contentId,
+        title: "作品",
+        analysisText: "拆解正文",
+        generateResult: {
+          analysis: "拆解正文",
+          scripts: [{ index: 1, subtitleScript: "口播" }],
+        },
+      },
+      storage
+    );
+    const hit = await loadBestCachedPage(
+      "https://www.douyin.com/jingxuan",
+      storage,
+      contentId
+    );
+    assert.equal(hit.workspace.generateResult.scripts[0].subtitleScript, "口播");
+    assert.equal(
+      await loadBestCachedPage("https://www.douyin.com/jingxuan", storage, "9988776655443322110"),
+      null
+    );
   });
 });

@@ -10,6 +10,7 @@
     <h1>经验库</h1>
     <nav>
       <a href="index.html">创作</a>
+      <a href="favorites.html">收藏</a>
       <a href="data.html">数据</a>
       <a href="settings.html">设置</a>
     </nav>
@@ -17,8 +18,16 @@
   <main class="playbook-main">
     <div class="toolbar">
       <input id="filter-niche" type="text" placeholder="按赛道筛选（可空）" />
+      <button type="button" class="primary" id="btn-add">添加我的</button>
       <button type="button" id="btn-refresh">刷新</button>
     </div>
+    <section class="playbook-section">
+      <div class="section-head">
+        <h2>我的</h2>
+        <span class="section-hint">自己写的，已总结成结论和套路</span>
+      </div>
+      <div id="own"></div>
+    </section>
     <section class="playbook-section">
       <div class="section-head">
         <h2>正式库</h2>
@@ -27,6 +36,39 @@
       <div id="confirmed"></div>
     </section>
   </main>
+
+  <dialog id="add-dialog" class="sheet sheet-form">
+    <form method="dialog" id="add-form" class="sheet-inner">
+      <header class="sheet-head">
+        <h3>添加我的经验</h3>
+        <button type="submit" class="ghost" value="cancel" aria-label="关闭">关闭</button>
+      </header>
+      <div class="sheet-body">
+        <label class="field">赛道
+          <input id="add-niche" type="text" placeholder="例如：口播、知识、饮品" />
+        </label>
+        <label class="field">这条叫什么
+          <input id="add-title" type="text" placeholder="可空，不填就用总结出的结论" />
+        </label>
+        <label class="field">你的原文
+          <textarea id="add-note" rows="8" placeholder="贴上你的口播或笔记。点「总结」，收成一句结论和几条套路。"></textarea>
+        </label>
+        <div class="add-preview" id="add-preview" hidden>
+          <h4>总结结果</h4>
+          <p><span class="preview-label">可复用结论</span> <span id="add-preview-summary"></span></p>
+          <div>
+            <span class="preview-label">可复用套路</span>
+            <ul id="add-preview-patterns"></ul>
+          </div>
+        </div>
+        <p class="field-note" id="add-error" hidden></p>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" class="primary" id="btn-add-summarize">总结</button>
+        <button type="submit" value="save" id="btn-add-save" disabled>加入经验库</button>
+      </footer>
+    </form>
+  </dialog>
 
   <dialog id="editor-dialog" class="sheet">
     <form method="dialog" id="editor-form" class="sheet-inner">

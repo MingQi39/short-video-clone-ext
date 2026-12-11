@@ -448,6 +448,245 @@ export function mp4HasMoov(bytes) {
   return Boolean(findMoov(u8));
 }
 
+function trakList(u8, moov) {
+  const traks = readBoxes(u8, moov.dataStart, moov.end).filter((b) => b.type === "trak");
+  if (!traks.length) {
+    const scanned = findFourccBox(u8, moov.dataStart, moov.end, "trak");
+    if (scanned) traks.push(scanned);
+  }
+  return traks;
+}
+
+function stsdEntryType(u8, stsd) {
+  if (!stsd || stsd.dataStart + 16 > stsd.end) return "";
+  const view = viewOf(u8);
+  const entry = stsd.dataStart + 8;
+  if (entry + 8 > stsd.end) return "";
+  const size = view.getUint32(entry);
+  if (size < 8 || entry + size > stsd.end) return "";
+  return fourcc(u8, entry + 4);
+}
+
+function trackTables(u8, trak) {
+  const hdlr = findBox(u8, trak, "hdlr");
+  const stsd = findBox(u8, trak, "stsd") || findFourccBox(u8, trak.dataStart, trak.end, "stsd");
+  const codec = stsdEntryType(u8, stsd);
+  const sound =
+    (hdlr && isSoundHandler(u8, hdlr)) || codec === "mp4a" || codec === "Opus" || codec === ".mp3";
+  if (!sound) return null;
+  const stsz = findBox(u8, trak, "stsz") || findFourccBox(u8, trak.dataStart, trak.end, "stsz");
+  const stsc = findBox(u8, trak, "stsc") || findFourccBox(u8, trak.dataStart, trak.end, "stsc");
+  const stco =
+    findBox(u8, trak, "stco") ||
+    findBox(u8, trak, "co64") ||
+    findFourccBox(u8, trak.dataStart, trak.end, "stco") ||
+    findFourccBox(u8, trak.dataStart, trak.end, "co64");
+  if (!stsd || !stsz || !stsc || !stco) return null;
+  const ranges = sampleRanges(u8, stsz, stsc, stco);
+  if (!ranges?.length) return null;
+  return { trak, stsd, codec, ranges };
+}
+
+function readOpusId(u8, stsd) {
+  const defaults = { channels: 1, preSkip: 312, inputRate: 48000, gain: 0, family: 0, map: null };
+  const dops = findFourccBox(u8, stsd.dataStart, stsd.end, "dOps");
+  if (!dops || dops.dataStart + 11 > dops.end) return defaults;
+  const view = viewOf(u8);
+  const channels = u8[dops.dataStart + 1] || 1;
+  const preSkip = view.getUint16(dops.dataStart + 2);
+  const inputRate = view.getUint32(dops.dataStart + 4) || 48000;
+  const gain = view.getInt16(dops.dataStart + 8);
+  const family = u8[dops.dataStart + 10];
+  let map = null;
+  if (family !== 0 && dops.dataStart + 11 + 2 + channels <= dops.end) {
+    map = u8.subarray(dops.dataStart + 11, dops.dataStart + 11 + 2 + channels);
+  }
+  return { channels, preSkip, inputRate, gain, family, map };
+}
+
+function sampleDurations48k(u8, trak, count) {
+  const mdhd = findBox(u8, trak, "mdhd") || findFourccBox(u8, trak.dataStart, trak.end, "mdhd");
+  const stts = findBox(u8, trak, "stts") || findFourccBox(u8, trak.dataStart, trak.end, "stts");
+  let timescale = 48000;
+  if (mdhd && mdhd.dataStart < mdhd.end) {
+    const version = u8[mdhd.dataStart];
+    const offset = version === 1 ? mdhd.dataStart + 20 : mdhd.dataStart + 12;
+    if (offset + 4 <= mdhd.end) timescale = viewOf(u8).getUint32(offset) || 48000;
+  }
+  const deltas = [];
+  if (stts && stts.dataStart + 8 <= stts.end) {
+    const view = viewOf(u8);
+    const entries = view.getUint32(stts.dataStart + 4);
+    let p = stts.dataStart + 8;
+    for (let i = 0; i < entries && p + 8 <= stts.end && deltas.length < count; i++) {
+      const sampleCount = view.getUint32(p);
+      const delta = view.getUint32(p + 4);
+      p += 8;
+      const samples = Math.max(1, Math.round((delta * 48000) / timescale));
+      const take = Math.min(sampleCount, count - deltas.length);
+      for (let k = 0; k < take; k++) deltas.push(samples);
+    }
+  }
+  while (deltas.length < count) deltas.push(960);
+  return deltas;
+}
+
+let oggCrcTable = null;
+function oggCrc32(u8) {
+  if (!oggCrcTable) {
+    oggCrcTable = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let r = i << 24;
+      for (let j = 0; j < 8; j++) {
+        r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1;
+      }
+      oggCrcTable[i] = r >>> 0;
+    }
+  }
+  let crc = 0;
+  for (let i = 0; i < u8.length; i++) {
+    crc = ((crc << 8) ^ oggCrcTable[((crc >>> 24) ^ u8[i]) & 0xff]) >>> 0;
+  }
+  return crc >>> 0;
+}
+
+function writeU64le(u8, offset, value) {
+  const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const n = Math.max(0, Number(value) || 0);
+  view.setUint32(offset, n >>> 0, true);
+  view.setUint32(offset + 4, Math.floor(n / 4294967296) >>> 0, true);
+}
+
+function oggPage({ headerType, granule, serial, seq, packets }) {
+  const segs = [];
+  for (const pkt of packets) {
+    let left = pkt.length;
+    if (!left) segs.push(0);
+    while (left >= 255) {
+      segs.push(255);
+      left -= 255;
+    }
+    if (pkt.length) segs.push(left);
+  }
+  const head = new Uint8Array(27 + segs.length);
+  head.set(ascii("OggS"), 0);
+  head[5] = headerType;
+  writeU64le(head, 6, granule);
+  const view = new DataView(head.buffer);
+  view.setUint32(14, serial >>> 0, true);
+  view.setUint32(18, seq >>> 0, true);
+  head[26] = segs.length;
+  head.set(segs, 27);
+  const page = concat([head, ...packets]);
+  const crc = oggCrc32(page);
+  new DataView(page.buffer, page.byteOffset, page.byteLength).setUint32(22, crc, true);
+  return page;
+}
+
+function opusHeadPacket(id) {
+  const extra = id.map ? id.map.length : 0;
+  const pkt = new Uint8Array(19 + extra);
+  pkt.set(ascii("OpusHead"), 0);
+  pkt[8] = 1;
+  pkt[9] = id.channels || 1;
+  const view = new DataView(pkt.buffer);
+  view.setUint16(10, id.preSkip, true);
+  view.setUint32(12, id.inputRate || 48000, true);
+  view.setInt16(16, id.gain || 0, true);
+  pkt[18] = id.family || 0;
+  if (extra) pkt.set(id.map, 19);
+  return pkt;
+}
+
+function opusTagsPacket() {
+  const vendor = ascii("svc");
+  const pkt = new Uint8Array(8 + 4 + vendor.length + 4);
+  pkt.set(ascii("OpusTags"), 0);
+  const view = new DataView(pkt.buffer);
+  view.setUint32(8, vendor.length, true);
+  pkt.set(vendor, 12);
+  return pkt;
+}
+
+function lacingCount(length) {
+  return Math.max(1, Math.ceil(length / 255));
+}
+
+function extractOpusOgg(u8, moov) {
+  for (const trak of trakList(u8, moov)) {
+    const info = trackTables(u8, trak);
+    if (!info || info.codec !== "Opus") continue;
+    const id = readOpusId(u8, info.stsd);
+    const durations = sampleDurations48k(u8, info.trak, info.ranges.length);
+    let total = 0;
+    for (const range of info.ranges) total += range.size;
+    if (!total || total > MAX_AAC_BYTES) return null;
+
+    const pages = [
+      oggPage({ headerType: 0x02, granule: 0, serial: 1, seq: 0, packets: [opusHeadPacket(id)] }),
+      oggPage({ headerType: 0, granule: 0, serial: 1, seq: 1, packets: [opusTagsPacket()] }),
+    ];
+    let decoded = 0;
+    let seq = 2;
+    let batch = [];
+    let segs = 0;
+    let bytes = 0;
+    const flush = (eos) => {
+      if (!batch.length) return;
+      for (const item of batch) decoded += item.samples;
+      pages.push(
+        oggPage({
+          headerType: eos ? 0x04 : 0,
+          granule: id.preSkip + decoded,
+          serial: 1,
+          seq,
+          packets: batch.map((item) => item.packet),
+        })
+      );
+      seq += 1;
+      batch = [];
+      segs = 0;
+      bytes = 0;
+    };
+    info.ranges.forEach((range, index) => {
+      const packet = u8.subarray(range.offset, range.offset + range.size);
+      const need = lacingCount(packet.length);
+      if (batch.length && (segs + need > 255 || bytes + packet.length > 48 * 1024)) flush(false);
+      batch.push({ packet, samples: durations[index] || 960 });
+      segs += need;
+      bytes += packet.length;
+    });
+    flush(true);
+    const out = concat(pages);
+    if (out.length > MAX_AAC_BYTES) return null;
+    return out;
+  }
+  return null;
+}
+
+function extractMp3Frames(u8, moov) {
+  for (const trak of trakList(u8, moov)) {
+    const info = trackTables(u8, trak);
+    if (!info || info.codec !== ".mp3") continue;
+    let total = 0;
+    for (const range of info.ranges) total += range.size;
+    if (!total || total > MAX_AAC_BYTES) return null;
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const range of info.ranges) {
+      out.set(u8.subarray(range.offset, range.offset + range.size), offset);
+      offset += range.size;
+    }
+    return out;
+  }
+  return null;
+}
+
+function audioCodecsInMoov(u8, moov) {
+  const names = ["Opus", ".mp3", "ac-3", "ec-3", "alac", "fLaC", "ipcm", "sowt", "twos"];
+  return names.filter((name) => findFourccBox(u8, moov.start, moov.end, name));
+}
+
 /** 有效 MP4 至少应有 ftyp；抽音轨还需要 moov。 */
 export function mp4MediaLooksUsable(bytes) {
   const u8 = trimToMp4Start(bytes);
@@ -471,7 +710,13 @@ export function explainAacExtract(bytes) {
   }
   if (!moov) return `下到了 ${kb}KB 的 MP4 里没有 moov，可能未下完（抖音常见 moov 在文件尾）`;
   const mp4a = findFourccBox(u8, moov.start, moov.end, "mp4a");
-  if (!mp4a) return `下到了 ${kb}KB 的 MP4，但里面没有 AAC（mp4a）音轨`;
+  if (!mp4a) {
+    const codecs = audioCodecsInMoov(u8, moov);
+    if (!codecs.length) {
+      return `下到了 ${kb}KB 的 MP4，里面只有画面、没有音轨。抖音把口播拆成了单独音频，请刷新作品页后再识别`;
+    }
+    return `下到了 ${kb}KB 的 MP4，音轨是 ${codecs.join("/")}，但没有抽出可识别的音频`;
+  }
   return `下到了 ${kb}KB，找到了 mp4a，但采样表读不出来`;
 }
 
@@ -480,27 +725,13 @@ export function extractAacTrack(bytes) {
   if (u8.length < 32) return null;
   const moov = findMoov(u8);
   if (!moov) return null;
-  const traks = readBoxes(u8, moov.dataStart, moov.end).filter((b) => b.type === "trak");
-  const scanned = findFourccBox(u8, moov.dataStart, moov.end, "trak");
-  if (!traks.length && scanned) traks.push(scanned);
-  for (const trak of traks) {
-    const hdlr = findBox(u8, trak, "hdlr");
-    const stsd = findBox(u8, trak, "stsd") || findFourccBox(u8, trak.dataStart, trak.end, "stsd");
-    const looksAudio = (hdlr && isSoundHandler(u8, hdlr)) || (stsd && findFourccBox(u8, stsd.dataStart, stsd.end, "mp4a"));
-    if (!looksAudio) continue;
-    const stsz = findBox(u8, trak, "stsz") || findFourccBox(u8, trak.dataStart, trak.end, "stsz");
-    const stsc = findBox(u8, trak, "stsc") || findFourccBox(u8, trak.dataStart, trak.end, "stsc");
-    const stco =
-      findBox(u8, trak, "stco") ||
-      findBox(u8, trak, "co64") ||
-      findFourccBox(u8, trak.dataStart, trak.end, "stco") ||
-      findFourccBox(u8, trak.dataStart, trak.end, "co64");
-    if (!stsd || !stsz || !stsc || !stco) continue;
-    const ranges = sampleRanges(u8, stsz, stsc, stco);
-    if (!ranges) continue;
+  for (const trak of trakList(u8, moov)) {
+    const info = trackTables(u8, trak);
+    if (!info?.stsd || !findFourccBox(u8, info.stsd.dataStart, info.stsd.end, "mp4a")) continue;
+    const { stsd, ranges } = info;
     const asc = ascFromStsd(u8, stsd) || DEFAULT_ASC;
-    const info = parseAsc(asc);
-    if (!info) continue;
+    const ascInfo = parseAsc(asc);
+    if (!ascInfo) continue;
 
     const first = u8.subarray(ranges[0].offset, ranges[0].offset + 2);
     const alreadyAdts = first.length === 2 && first[0] === 0xff && (first[1] & 0xf0) === 0xf0;
@@ -519,13 +750,30 @@ export function extractAacTrack(bytes) {
         o += frame.length;
         continue;
       }
-      const header = adtsHeader(info, frame.length);
+      const header = adtsHeader(ascInfo, frame.length);
       if (!header) return null;
       adts.set(header, o);
       adts.set(frame, o + 7);
       o += 7 + frame.length;
     }
-    return { adts, m4a: buildM4a(frames, info) };
+    return { adts, m4a: buildM4a(frames, ascInfo) };
   }
+  return null;
+}
+
+/**
+ * 抽出可交给豆包的口播。抖音现在常把 AAC 拆走，或在 MP4 里放 Opus / MP3。
+ * @returns {{ format: 'aac'|'ogg'|'mp3', bytes: Uint8Array, adts?: Uint8Array, m4a?: Uint8Array } | null}
+ */
+export function extractSpeechAudio(bytes) {
+  const aac = extractAacTrack(bytes);
+  if (aac?.adts?.length) return { format: "aac", bytes: aac.adts, adts: aac.adts, m4a: aac.m4a };
+  const u8 = trimToMp4Start(bytes);
+  const moov = findMoov(u8);
+  if (!moov) return null;
+  const ogg = extractOpusOgg(u8, moov);
+  if (ogg?.length) return { format: "ogg", bytes: ogg };
+  const mp3 = extractMp3Frames(u8, moov);
+  if (mp3?.length) return { format: "mp3", bytes: mp3 };
   return null;
 }

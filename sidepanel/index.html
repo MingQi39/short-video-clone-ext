@@ -9,6 +9,7 @@
   <header class="app-header">
     <h1>短视频爆款工坊</h1>
     <nav>
+      <a href="favorites.html">收藏</a>
       <a href="data.html">数据</a>
       <a href="playbook.html">经验库</a>
       <a href="settings.html">设置</a>
@@ -24,6 +25,23 @@
       <button type="button" class="primary toolbar-cta" id="btn-generate">分析并生成</button>
     </div>
     <p id="status">就绪</p>
+    <div id="asr-progress" class="asr-progress" hidden>
+      <div
+        id="asr-progress-track"
+        class="asr-progress-track"
+        role="progressbar"
+        aria-valuemin="0"
+        aria-valuemax="100"
+        aria-valuenow="0"
+        aria-label="语音转口播进度"
+      >
+        <div id="asr-progress-fill" class="asr-progress-fill"></div>
+      </div>
+      <div id="asr-progress-meta" class="asr-progress-meta">
+        <span id="asr-progress-detail"></span>
+        <span id="asr-progress-pct"></span>
+      </div>
+    </div>
 
     <section class="section section-create" aria-labelledby="sec-create">
       <div class="section-head">
@@ -131,7 +149,7 @@
     <section class="section" aria-labelledby="sec-scripts">
       <div class="section-head">
         <h2 class="section-title" id="sec-scripts">改写文案</h2>
-        <span class="section-hint">按评分从高到低 · 竖版、横版分开复制</span>
+        <span class="section-hint">按评分从高到低 · 觉得好的先收藏</span>
       </div>
       <div id="scripts"><p class="empty-hint">生成后将展示 5 条结构化文案，每条可复制竖版和横版提示词</p></div>
     </section>

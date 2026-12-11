@@ -205,10 +205,53 @@ async function probeTotalSize(target, baseInit) {
   return 0;
 }
 
-async function downloadByRanges(target, baseInit, total, maxBytes) {
+function createDownloadReporter(onProgress) {
+  let lastEmit = 0;
+  return (loaded, total, force = false) => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (!force && lastEmit && now - lastEmit < 200) return;
+    lastEmit = now;
+    onProgress({ loaded, total: total || 0 });
+  };
+}
+
+async function readResponseBytes(res, onReceived) {
+  if (!res.body?.getReader) {
+    const buf = await res.arrayBuffer();
+    onReceived?.(buf.byteLength);
+    return buf;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let received = 0;
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (!value?.byteLength) continue;
+    chunks.push(value);
+    received += value.byteLength;
+    onReceived?.(received);
+  }
+  if (chunks.length === 1) {
+    const only = chunks[0];
+    return only.buffer.slice(only.byteOffset, only.byteOffset + only.byteLength);
+  }
+  const out = new Uint8Array(received);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
+}
+
+async function downloadByRanges(target, baseInit, total, maxBytes, onProgress) {
   if (total > maxBytes) {
     throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
   }
+  const report = createDownloadReporter(onProgress);
+  report(0, total, true);
   const out = new Uint8Array(total);
   let written = 0;
   while (written < total) {
@@ -222,21 +265,23 @@ async function downloadByRanges(target, baseInit, total, maxBytes) {
     const at = written;
     out.set(chunk, at);
     written += chunk.length;
+    report(written, total, written >= total);
     const want = end - at + 1;
     if (chunk.length < want) break;
   }
+  report(written, total, true);
   return out.subarray(0, written);
 }
 
 /** ftyp 在头、moov 常在尾的抖音 MP4：先探总长再分段拉全文件。 */
-async function ensureCompleteMp4(target, baseInit, bytes, maxBytes) {
+async function ensureCompleteMp4(target, baseInit, bytes, maxBytes, onProgress) {
   if (mp4HasMoov(bytes)) return bytes;
   if (!mp4HasFtyp(bytes)) return bytes;
 
   let total = await probeTotalSize(target, baseInit);
   if (total > bytes.length && total <= maxBytes) {
     try {
-      return await downloadByRanges(target, baseInit, total, maxBytes);
+      return await downloadByRanges(target, baseInit, total, maxBytes, onProgress);
     } catch {
       /* 继续尝试尾段探测 */
     }
@@ -253,7 +298,7 @@ async function ensureCompleteMp4(target, baseInit, bytes, maxBytes) {
 
   if (mp4HasMoov(tailBytes) && tailTotal > bytes.length && tailTotal <= maxBytes) {
     try {
-      return await downloadByRanges(target, baseInit, tailTotal, maxBytes);
+      return await downloadByRanges(target, baseInit, tailTotal, maxBytes, onProgress);
     } catch {
       /* 尽量用头+尾拼出可解析文件 */
     }
@@ -268,7 +313,7 @@ async function ensureCompleteMp4(target, baseInit, bytes, maxBytes) {
 
   if (tailTotal > bytes.length && tailTotal <= maxBytes) {
     try {
-      return await downloadByRanges(target, baseInit, tailTotal, maxBytes);
+      return await downloadByRanges(target, baseInit, tailTotal, maxBytes, onProgress);
     } catch {
       return bytes;
     }
@@ -278,12 +323,14 @@ async function ensureCompleteMp4(target, baseInit, bytes, maxBytes) {
 }
 
 /** 用扩展自己的网络权限把直链下到本地。豆包服务器拉抖音 CDN 会 45000006。 */
-export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES } = {}) {
+export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES, onProgress } = {}) {
   const target = String(url || "").trim();
   if (!/^https?:\/\//i.test(target)) throw new Error("音视频地址不是 http(s) 链接");
 
   return withMediaReferer(target, async () => {
     const baseInit = makeMediaFetchInit();
+    const report = createDownloadReporter(onProgress);
+    report(0, 0, true);
 
     let res;
     let offset = 0;
@@ -326,10 +373,13 @@ export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES } = {
         throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
       }
 
-      const buf = await res.arrayBuffer();
+      const buf = await readResponseBytes(res, (received) => {
+        report(offset + received, expectedTotal);
+      });
       if (!buf.byteLength && offset === 0) throw new Error("下载到的音视频为空");
       if (buf.byteLength) parts.push(new Uint8Array(buf));
       offset += buf.byteLength;
+      report(offset, expectedTotal, true);
 
       if (expectedTotal > 0 && offset >= expectedTotal) break;
       if (!expectedTotal && res.status === 200) break;
@@ -355,7 +405,7 @@ export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES } = {
     }
 
     bytes = trimToMp4Start(bytes);
-    bytes = await ensureCompleteMp4(target, baseInit, bytes, maxBytes);
+    bytes = await ensureCompleteMp4(target, baseInit, bytes, maxBytes, onProgress);
 
     const wrong = mediaBytesLookWrong(bytes, target);
     if (wrong) throw new Error(wrong);
@@ -363,7 +413,7 @@ export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES } = {
   });
 }
 
-async function fetchMediaBytesFromTab(tabId, url, maxBytes) {
+async function fetchMediaBytesFromTab(tabId, url, maxBytes, onProgress) {
   if (!chrome.scripting?.executeScript) {
     throw new Error("当前环境不支持页面内下载，请重新加载扩展后重试");
   }
@@ -406,7 +456,7 @@ async function fetchMediaBytesFromTab(tabId, url, maxBytes) {
       throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
     }
     bytes = trimToMp4Start(bytes);
-    bytes = await ensureCompleteMp4(url, baseInit, bytes, maxBytes);
+    bytes = await ensureCompleteMp4(url, baseInit, bytes, maxBytes, onProgress);
     const wrong = mediaBytesLookWrong(bytes, url);
     if (wrong) throw new Error(wrong);
     return bytes;
@@ -414,14 +464,15 @@ async function fetchMediaBytesFromTab(tabId, url, maxBytes) {
 }
 
 /** 扩展后台拉取失败时，改由作品页同源 fetch（带登录 Cookie）。 */
-export async function downloadMediaBytesWithTabFallback(url, { maxBytes = MAX_MEDIA_BYTES, tabId } = {}) {
+export async function downloadMediaBytesWithTabFallback(url, { maxBytes = MAX_MEDIA_BYTES, tabId, onProgress } = {}) {
   try {
-    return await downloadMediaBytes(url, { maxBytes });
+    return await downloadMediaBytes(url, { maxBytes, onProgress });
   } catch (e) {
     const msg = String(e?.message || e);
     if (!tabId || !shouldUseTabFallback(url) || !shouldRetryInPage(msg)) {
       throw humanFetchError(e);
     }
-    return fetchMediaBytesFromTab(tabId, url, maxBytes);
+    onProgress?.({ loaded: 0, total: 0, via: "page" });
+    return fetchMediaBytesFromTab(tabId, url, maxBytes, onProgress);
   }
 }

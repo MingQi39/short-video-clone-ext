@@ -360,6 +360,83 @@ function pushMediaList(out, seen, list, kind) {
   }
 }
 
+/** 抖音 bit_rate_audio 的 main_url 经常是 base64，不是明文 https。 */
+export function decodeDouyinPackedUrl(value) {
+  const raw = String(value || "").replace(/\s+/g, "");
+  if (!raw) return "";
+  if (/^https?:\/\//i.test(raw) || raw.startsWith("//")) return raw;
+  if (!/^[A-Za-z0-9+/_=-]+$/.test(raw) || raw.length < 16) return "";
+  try {
+    const pad = raw.length % 4 === 0 ? "" : "=".repeat(4 - (raw.length % 4));
+    const norm = raw.replace(/-/g, "+").replace(/_/g, "/") + pad;
+    const binary = atob(norm);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const text = new TextDecoder().decode(bytes).trim();
+    if (/^https?:\/\//i.test(text) || text.startsWith("//")) return text;
+  } catch {
+    return "";
+  }
+  return "";
+}
+
+function pushPackedMediaUrl(out, seen, value, kind) {
+  pushMediaUrl(out, seen, decodeDouyinPackedUrl(value), kind);
+}
+
+function pushAudioUrlList(out, seen, urlList) {
+  if (!urlList) return;
+  if (typeof urlList === "string") {
+    pushPackedMediaUrl(out, seen, urlList, "audio");
+    return;
+  }
+  if (Array.isArray(urlList)) {
+    for (const item of urlList) {
+      if (typeof item === "string") pushPackedMediaUrl(out, seen, item, "audio");
+      else if (item?.src) pushPackedMediaUrl(out, seen, item.src, "audio");
+    }
+    return;
+  }
+  if (typeof urlList !== "object") return;
+  for (const key of [
+    "main_url",
+    "mainUrl",
+    "backup_url",
+    "backupUrl",
+    "fallback_url",
+    "fallbackUrl",
+    "url",
+    "src",
+  ]) {
+    pushPackedMediaUrl(out, seen, urlList[key], "audio");
+  }
+}
+
+/** 画面 MP4 经常没有音轨，口播在 bit_rate_audio。最多留 4 条，避免把视频候选挤掉。 */
+export function collectSeparatedAudioFromVideo(video) {
+  const out = [];
+  const seen = new Set();
+  if (!video || typeof video !== "object") return out;
+  const groups = [video.bit_rate_audio, video.bitRateAudio, video.audio_bit_rate, video.audioBitRate].filter(
+    Array.isArray
+  );
+  const metas = [];
+  for (const group of groups) {
+    for (const item of group) {
+      const meta = item?.audio_meta || item?.audioMeta || item;
+      if (meta && typeof meta === "object") metas.push(meta);
+    }
+  }
+  metas.sort(
+    (a, b) =>
+      Number(b.bitrate || b.bit_rate || b.bitRate || 0) - Number(a.bitrate || a.bit_rate || a.bitRate || 0)
+  );
+  for (const meta of metas) pushAudioUrlList(out, seen, meta.url_list || meta.urlList);
+  const play = video.audio?.play_addr || video.audio?.playAddr || video.audioPlayAddr;
+  if (play) pushAudioUrlList(out, seen, play.url_list || play.urlList || play);
+  return out.slice(0, 4);
+}
+
 /** 抖音 CDN 常无后缀；视频误标 mp3 会导致 ASR 识别成静音 */
 export function guessMediaFormat(url, kind = "video") {
   const u = String(url || "").toLowerCase();
@@ -370,20 +447,26 @@ export function guessMediaFormat(url, kind = "video") {
   if (u.includes(".mp3")) return "mp3";
   if (u.includes(".mp4") || u.includes(".m3u8")) return "mp4";
   if (kind === "music") return "mp3";
+  if (kind === "audio") return "m4a";
   return "mp4";
 }
 
 /**
- * 收集 ASR 候选直链：优先视频轨（含人声），BGM 仅兜底。
- * @returns {{ url: string, kind: 'video'|'music', format: string }[]}
+ * 收集 ASR 候选直链：独立口播优先（画面 MP4 可能没有音轨），BGM 仅兜底。
+ * @returns {{ url: string, kind: 'audio'|'video'|'music', format: string }[]}
  */
 export function collectMediaCandidatesFromAweme(detail) {
   if (!detail) return [];
+  const audioOnes = [];
   const videoOnes = [];
   const musicOnes = [];
+  const seenA = new Set();
   const seenV = new Set();
   const seenM = new Set();
   const video = detail.video || {};
+  for (const item of collectSeparatedAudioFromVideo(video)) {
+    pushMediaUrl(audioOnes, seenA, item.url, "audio");
+  }
   const playAddr = video.play_addr || video.playAddr || {};
 
   const pushVideo = (url) => pushMediaUrl(videoOnes, seenV, url, "video");
@@ -423,12 +506,13 @@ export function collectMediaCandidatesFromAweme(detail) {
   pushMediaList(musicOnes, seenM, detail.music?.play_url?.url_list, "music");
   pushMediaList(musicOnes, seenM, detail.music?.playUrl?.urlList, "music");
 
+  audioOnes.sort((a, b) => rankDouyinMediaUrl(a.url) - rankDouyinMediaUrl(b.url));
   videoOnes.sort((a, b) => rankDouyinMediaUrl(a.url) - rankDouyinMediaUrl(b.url));
 
   const withFormat = (items) =>
     items.map((x) => ({ ...x, format: guessMediaFormat(x.url, x.kind) }));
 
-  return [...withFormat(videoOnes), ...withFormat(musicOnes)];
+  return [...withFormat(audioOnes), ...withFormat(videoOnes), ...withFormat(musicOnes)];
 }
 
 /** 从 aweme detail 尽量抽出可公网访问的音/视频直链（供 ASR） */

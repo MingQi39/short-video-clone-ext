@@ -9,6 +9,7 @@ export function emptyPageContent(partial = {}) {
   return {
     platform: partial.platform || "unknown",
     url: partial.url || "",
+    contentId: String(partial.contentId || "").trim(),
     title: partial.title || "",
     description: partial.description || "",
     scriptText: partial.scriptText || "",

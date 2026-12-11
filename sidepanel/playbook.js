@@ -1,8 +1,21 @@
-import { listEntries, updateEntry, deleteEntry } from "../shared/playbook.js";
+import { addOwnEntry, listEntries, updateEntry, deleteEntry, isOwnEntry } from "../shared/playbook.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
+import { MSG } from "../shared/messages.js";
 
+const ownEl = document.getElementById("own");
 const confirmedEl = document.getElementById("confirmed");
 const filterEl = document.getElementById("filter-niche");
+const addDialog = document.getElementById("add-dialog");
+const addForm = document.getElementById("add-form");
+const addNiche = document.getElementById("add-niche");
+const addTitle = document.getElementById("add-title");
+const addNote = document.getElementById("add-note");
+const addPreview = document.getElementById("add-preview");
+const addPreviewSummary = document.getElementById("add-preview-summary");
+const addPreviewPatterns = document.getElementById("add-preview-patterns");
+const addError = document.getElementById("add-error");
+const addSummarizeBtn = document.getElementById("btn-add-summarize");
+const addSaveBtn = document.getElementById("btn-add-save");
 const dialog = document.getElementById("editor-dialog");
 const editorForm = document.getElementById("editor-form");
 const editorBody = document.getElementById("editor-body");
@@ -11,6 +24,8 @@ const editorHeading = document.getElementById("editor-heading");
 /** @type {Map<string, object>} */
 const entryById = new Map();
 let editorContext = null;
+let pendingSummary = null;
+let pendingNote = "";
 
 function formatPlaybookTime(raw) {
   if (!raw) return "";
@@ -30,6 +45,7 @@ function formatPlatform(platform) {
   const key = String(platform || "").toLowerCase();
   if (key === "douyin") return "抖音";
   if (key === "xhs") return "小红书";
+  if (key === "mine") return "我的";
   return platform || "";
 }
 
@@ -55,11 +71,10 @@ function patternsToText(patterns) {
   return (Array.isArray(patterns) ? patterns : []).join("\n");
 }
 
-function renderList(container, entries) {
+function renderList(container, entries, emptyText) {
   container.innerHTML = "";
-  entryById.clear();
   if (!entries.length) {
-    container.innerHTML = `<p class="playbook-empty">暂无正式条目</p>`;
+    container.innerHTML = `<p class="playbook-empty">${escapeHtml(emptyText)}</p>`;
     return;
   }
   for (const e of entries) {
@@ -97,11 +112,128 @@ function renderList(container, entries) {
   }
 }
 
+function showAddError(message) {
+  if (!addError) return;
+  addError.hidden = !message;
+  addError.textContent = message || "";
+}
+
+function clearPendingSummary() {
+  pendingSummary = null;
+  pendingNote = "";
+  if (addPreview) addPreview.hidden = true;
+  if (addPreviewPatterns) addPreviewPatterns.replaceChildren();
+  if (addSaveBtn) {
+    addSaveBtn.disabled = true;
+    addSaveBtn.classList.remove("primary");
+  }
+  if (addSummarizeBtn) addSummarizeBtn.classList.add("primary");
+}
+
+function showPendingSummary(out, note) {
+  pendingSummary = out;
+  pendingNote = note;
+  if (addPreview) addPreview.hidden = false;
+  if (addPreviewSummary) addPreviewSummary.textContent = out.summary;
+  if (addPreviewPatterns) {
+    addPreviewPatterns.replaceChildren();
+    for (const line of out.patterns || []) {
+      const item = document.createElement("li");
+      item.textContent = line;
+      addPreviewPatterns.appendChild(item);
+    }
+  }
+  if (addSaveBtn) {
+    addSaveBtn.disabled = false;
+    addSaveBtn.classList.add("primary");
+  }
+  if (addSummarizeBtn) addSummarizeBtn.classList.remove("primary");
+}
+
+function openAddDialog() {
+  if (addNiche) addNiche.value = filterEl.value.trim();
+  if (addTitle) addTitle.value = "";
+  if (addNote) addNote.value = "";
+  showAddError("");
+  clearPendingSummary();
+  if (typeof addDialog.showModal === "function") addDialog.showModal();
+  else addDialog.setAttribute("open", "true");
+  addNote?.focus();
+}
+
+async function summarizeCurrentNote() {
+  const note = String(addNote?.value || "").trim();
+  if (!note) {
+    showAddError("先写一点你自己的做法");
+    return;
+  }
+  if (addSummarizeBtn) {
+    addSummarizeBtn.disabled = true;
+    addSummarizeBtn.textContent = "正在总结…";
+  }
+  if (addSaveBtn) addSaveBtn.disabled = true;
+  showAddError("");
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: MSG.SUMMARIZE_OWN_NOTE,
+      payload: {
+        niche: addNiche?.value || "",
+        title: addTitle?.value || "",
+        note,
+      },
+    });
+    if (!res?.ok) throw new Error(res?.error || "总结失败");
+    showPendingSummary(res.result, note);
+  } catch (err) {
+    showAddError(String(err?.message || err));
+    if (pendingSummary && pendingNote === note && addSaveBtn) addSaveBtn.disabled = false;
+  } finally {
+    if (addSummarizeBtn) {
+      addSummarizeBtn.disabled = false;
+      addSummarizeBtn.textContent = "总结";
+    }
+  }
+}
+
+async function saveOwnEntry() {
+  const note = String(addNote?.value || "").trim();
+  if (!pendingSummary || note !== pendingNote) {
+    showAddError("先总结成结论和套路，再加入");
+    return false;
+  }
+  try {
+    await addOwnEntry({
+      niche: addNiche?.value || "",
+      title: addTitle?.value || "",
+      note,
+      analysisSummary: pendingSummary.summary,
+      patterns: pendingSummary.patterns,
+    });
+    showAddError("");
+    await refresh();
+    maybePushCloudSync();
+    return true;
+  } catch (err) {
+    showAddError(String(err?.message || err));
+    return false;
+  }
+}
+
 async function refresh() {
   const filter = filterEl.value.trim();
   const all = await listEntries();
-  const confirmed = all.filter((e) => e.status === "confirmed" && matchNiche(e, filter));
-  renderList(confirmedEl, confirmed);
+  entryById.clear();
+  const visible = all.filter((e) => e.status === "confirmed" && matchNiche(e, filter));
+  renderList(
+    ownEl,
+    visible.filter((e) => isOwnEntry(e)),
+    "还没有自己的经验。点「添加我的」，写下来后会总结到这里。"
+  );
+  renderList(
+    confirmedEl,
+    visible.filter((e) => !isOwnEntry(e)),
+    "暂无正式条目"
+  );
 }
 
 function openEntryFieldEditor(entryId, field) {
@@ -199,7 +331,23 @@ document.getElementById("btn-editor-copy")?.addEventListener("click", () => {
   copyEditorText();
 });
 
+ownEl.addEventListener("click", onCardClick);
 confirmedEl.addEventListener("click", onCardClick);
+document.getElementById("btn-add").addEventListener("click", openAddDialog);
+addNote?.addEventListener("input", () => {
+  if (pendingSummary) clearPendingSummary();
+});
+addSummarizeBtn?.addEventListener("click", () => {
+  summarizeCurrentNote();
+});
+addForm?.addEventListener("submit", (ev) => {
+  const submitter = ev.submitter;
+  if (submitter?.value !== "save") return;
+  ev.preventDefault();
+  saveOwnEntry().then((ok) => {
+    if (ok && addDialog.open) addDialog.close();
+  });
+});
 document.getElementById("btn-refresh").addEventListener("click", refresh);
 filterEl.addEventListener("change", refresh);
 filterEl.addEventListener("input", refresh);
