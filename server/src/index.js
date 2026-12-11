@@ -4,6 +4,8 @@ import path from "node:path";
 import { deriveKey } from "./crypto-box.js";
 import { createStore } from "./store.js";
 import { createAsrStore } from "./asr-store.js";
+import { createLlmStore } from "./llm-store.js";
+import { createNicheStore } from "./niche-store.js";
 import { createUserStore } from "./users.js";
 import { createSessionStore } from "./sessions.js";
 import { signAccessToken, verifyAccessToken } from "./jwt.js";
@@ -44,6 +46,14 @@ function storeForUser(userId) {
 
 function asrForUser(userId) {
   return createAsrStore({ dataDir: DATA_DIR, key, userId: String(userId) });
+}
+
+function llmForUser(userId) {
+  return createLlmStore({ dataDir: DATA_DIR, key, userId: String(userId) });
+}
+
+function nicheForUser(userId) {
+  return createNicheStore({ dataDir: DATA_DIR, key, userId: String(userId) });
 }
 
 async function maybeMigrateLegacySnapshot(userId) {
@@ -237,6 +247,8 @@ const server = http.createServer(async (req, res) => {
 
     const store = storeForUser(auth.userId);
     const asrStore = asrForUser(auth.userId);
+    const llmStore = llmForUser(auth.userId);
+    const nicheStore = nicheForUser(auth.userId);
 
     if (req.method === "GET" && pathName === "/v1/me") {
       sendJson(res, 200, { ok: true, user_id: auth.userId, user_name: auth.username });
@@ -318,6 +330,75 @@ const server = http.createServer(async (req, res) => {
           at: body?.at,
         });
         sendJson(res, 200, { ok: true, entry });
+      } catch (e) {
+        if (e?.code === "BAD_REQUEST") {
+          sendJson(res, 400, { ok: false, error: e.message });
+          return;
+        }
+        throw e;
+      }
+      return;
+    }
+
+    if (req.method === "GET" && pathName === "/v1/llm") {
+      const cacheKey = String(url.searchParams.get("key") || "").trim();
+      if (!cacheKey) {
+        sendJson(res, 400, { ok: false, error: "key required" });
+        return;
+      }
+      const entry = await llmStore.get(cacheKey);
+      sendJson(res, 200, { ok: true, entry });
+      return;
+    }
+
+    if (req.method === "PUT" && pathName === "/v1/llm") {
+      const buf = await readBody(req);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      try {
+        const entry = await llmStore.put(body?.key, {
+          text: body?.text,
+          at: body?.at,
+        });
+        sendJson(res, 200, { ok: true, entry });
+      } catch (e) {
+        if (e?.code === "BAD_REQUEST") {
+          sendJson(res, 400, { ok: false, error: e.message });
+          return;
+        }
+        throw e;
+      }
+      return;
+    }
+
+    if (req.method === "GET" && pathName === "/v1/niche-research") {
+      const niche = String(url.searchParams.get("niche") || "").trim();
+      if (!niche) {
+        sendJson(res, 400, { ok: false, error: "niche required" });
+        return;
+      }
+      const brief = await nicheStore.get(niche);
+      sendJson(res, 200, { ok: true, brief });
+      return;
+    }
+
+    if (req.method === "PUT" && pathName === "/v1/niche-research") {
+      const buf = await readBody(req);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      try {
+        const brief = await nicheStore.put(body?.niche, body?.brief);
+        sendJson(res, 200, { ok: true, brief });
       } catch (e) {
         if (e?.code === "BAD_REQUEST") {
           sendJson(res, 400, { ok: false, error: e.message });

@@ -1,4 +1,9 @@
-import { getSettings, normalizeDurationSec, normalizeMinViralScore } from "../shared/settings.js";
+import {
+  getSettings,
+  saveSettings,
+  normalizeDurationSec,
+  normalizeMinViralScore,
+} from "../shared/settings.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { loadPanelSession, savePanelSession } from "../shared/panel-session.js";
@@ -11,6 +16,21 @@ import {
 import { renderMarkdownLite } from "../shared/markdown-lite.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
+import { buildDouyinTitleAndDescription } from "../shared/douyin-caption.js";
+import {
+  isTitleMarked,
+  listPublished,
+  markPublished,
+  snapshotFromScript,
+} from "../shared/published.js";
+import {
+  describeOptimizeResult,
+  summarizeOptimizeRun,
+} from "../shared/optimize-best.js";
+import {
+  PROMPT_OVERRIDE_KEY,
+  mergePromptOverride,
+} from "../shared/prompt-override.js";
 import {
   cleanCommentBody,
   normalizeCommentTree,
@@ -32,6 +52,16 @@ let lastMediaCandidates = [];
 let lastAnalysisText = "";
 let lastRawOutput = "";
 let lastGenerateResult = null;
+/** 本轮优化：{ phase: "running"|"done", indices, message, ok } */
+let optimizeRun = null;
+/** index -> { tone, text }，标在对应卡片上 */
+let optimizeMarks = new Map();
+let optimizeBusy = false;
+/** 「优化所选未达标」旁的这次修改说明，和扣分原因一起送给模型。 */
+let optimizeNote = "";
+/** 本次 Prompt 微调的正文。页面工作区重置不能把它清掉。 */
+let keptPromptOverride = "";
+let promptOverrideExplicitClear = false;
 let editorContext = null;
 let persistTimer = null;
 let activeTabSyncTimer = null;
@@ -45,16 +75,22 @@ let lastCommentsTree = [];
 let durationUserSet = false;
 /** 用户手动改过面板里的爆款合格线后，不再被设置页默认值覆盖 */
 let minViralScoreUserSet = false;
+/** 已点过「这条已发布」的抖音标题 */
+let publishedWorks = [];
 
 const SCRIPT_FIELDS = [
+  ["douyinTitle", "抖音标题"],
+  ["douyinDescription", "抖音描述"],
   ["subtitleScript", "字幕文案"],
+  ["douyinTopics", "抖音话题"],
   ["hook", "反差钩子"],
   ["suspenseAt", "悬念落点"],
   ["emotionalConflictAt", "情绪冲突"],
   ["commentCta", "结尾引导评论"],
-  ["douyinTitle", "抖音标题"],
-  ["douyinDescription", "抖音描述"],
-  ["douyinTopics", "抖音话题"],
+  ["coverHeadline", "封面主文案"],
+  ["coverSubline", "封面副文案"],
+  ["coverPrompt", "竖版生图提示词"],
+  ["coverPromptWide", "横版生图提示词"],
 ];
 
 const FIELD_MAP = {
@@ -72,6 +108,16 @@ function setStatus(text, kind = "") {
   if (kind) statusEl.classList.add(kind);
   schedulePersist();
 }
+
+chrome.runtime.onMessage.addListener((msg) => {
+  if (msg?.type === MSG.NICHE_RESEARCH_STATUS && msg.text) setStatus(msg.text);
+  if (msg?.type === MSG.OPTIMIZE_STATUS && msg.text && optimizeRun?.phase === "running") {
+    optimizeRun.message = msg.text;
+    setStatus(msg.text);
+    const el = $("script-opt-status");
+    if (el) el.textContent = msg.text;
+  }
+});
 
 function updatePlaybookDraftCallout() {
   const el = $("playbook-draft-callout");
@@ -95,7 +141,7 @@ function collectSessionSnapshot() {
     scriptText: $("field-script")?.value || "",
     comments: $("field-comments")?.value || "",
     commentsTree: lastCommentsTree,
-    promptOverride: $("field-prompt-override")?.value || "",
+    promptOverride: currentPromptOverride(),
     platform: lastPlatform,
     url: lastUrl,
     pageRead,
@@ -109,6 +155,7 @@ function collectSessionSnapshot() {
     generateResult: lastGenerateResult,
     minViralScore: $("field-min-viral-score")?.value ?? "",
     minViralScoreUserSet,
+    optimizeNote: currentOptimizeNote(),
     statusText: statusEl?.textContent || "",
     statusKind: statusEl?.classList.contains("error")
       ? "error"
@@ -126,6 +173,8 @@ const GLOBAL_SESSION_KEYS = new Set([
   "saveDuration",
   "minViralScore",
   "minViralScoreUserSet",
+  "promptOverride",
+  "optimizeNote",
 ]);
 
 function workspaceFromSession(session) {
@@ -154,7 +203,7 @@ function hasPageContent() {
       $("field-description")?.value.trim() ||
       $("field-script")?.value.trim() ||
       $("field-comments")?.value.trim() ||
-      $("field-prompt-override")?.value.trim() ||
+      currentPromptOverride().trim() ||
       lastGenerateResult?.scripts?.length ||
       lastAnalysisText
   );
@@ -167,14 +216,61 @@ function schedulePersist() {
   }, 120);
 }
 
+/** 勾选「存为默认」时立即写入 chrome.storage，设置页与下次打开侧栏可读到 */
+async function syncCheckedDefaultsToSettings() {
+  const partial = {};
+  if ($("chk-save-niche")?.checked) {
+    const niche = ($("field-niche")?.value || "").trim();
+    if (niche) partial.defaultNiche = niche;
+  }
+  if ($("chk-save-duration")?.checked) {
+    const dur = normalizeDurationSec($("field-duration")?.value);
+    if (dur.ok) partial.defaultDurationSec = dur.value;
+  }
+  if (!Object.keys(partial).length) return;
+  await saveSettings(partial);
+  maybePushCloudSync();
+}
+
+function setPromptOverride(value, { explicit = false } = {}) {
+  keptPromptOverride = mergePromptOverride(keptPromptOverride, value, { explicit });
+  if (explicit) promptOverrideExplicitClear = !String(keptPromptOverride || "").trim();
+  else if (String(keptPromptOverride || "").trim()) promptOverrideExplicitClear = false;
+  const el = $("field-prompt-override");
+  if (el) el.value = keptPromptOverride;
+  return keptPromptOverride;
+}
+
+function restorePromptOverride() {
+  const el = $("field-prompt-override");
+  if (!el) return keptPromptOverride;
+  if (!String(el.value || "").trim() && keptPromptOverride.trim()) {
+    el.value = keptPromptOverride;
+  } else if (String(el.value || "").trim()) {
+    keptPromptOverride = el.value;
+  }
+  return keptPromptOverride;
+}
+
+function currentPromptOverride() {
+  return restorePromptOverride();
+}
+
 function persistNow() {
   clearTimeout(persistTimer);
   const session = collectSessionSnapshot();
   const jobs = [savePanelSession(session)];
+  const prompt = session.promptOverride || "";
+  // 空串不能覆盖已经记住的微调；只有用户在编辑框里亲手清空才写空。
+  if (chrome?.storage?.local?.set && (prompt.trim() || promptOverrideExplicitClear)) {
+    jobs.push(chrome.storage.local.set({ [PROMPT_OVERRIDE_KEY]: prompt }));
+  }
   if (lastUrl && (pageRead || hasPageContent())) {
     jobs.push(saveCachedPage(lastUrl, workspaceFromSession(session)));
   }
-  return Promise.all(jobs).catch(() => {});
+  return Promise.all(jobs)
+    .then(() => syncCheckedDefaultsToSettings())
+    .catch(() => {});
 }
 
 function resetPageWorkspace() {
@@ -197,7 +293,7 @@ function resetPageWorkspace() {
   $("field-description").value = "";
   $("field-script").value = "";
   $("field-comments").value = "";
-  $("field-prompt-override").value = "";
+  restorePromptOverride();
   refreshAllPreviews();
 
   const tile = $("analysis-tile");
@@ -211,7 +307,15 @@ function resetPageWorkspace() {
   }
   const scriptsEl = $("scripts");
   if (scriptsEl) {
-    scriptsEl.innerHTML = '<p class="empty-hint">生成后将展示 5 条结构化文案</p>';
+    scriptsEl.innerHTML = '<p class="empty-hint">生成后将展示 5 条结构化文案，每条可复制竖版和横版提示词</p>';
+  }
+}
+
+function syncMinViralScoreField(defaultFromSettings) {
+  const el = $("field-min-viral-score");
+  if (!el) return;
+  if (!String(el.value || "").trim() && defaultFromSettings != null) {
+    el.value = String(defaultFromSettings);
   }
 }
 
@@ -220,20 +324,32 @@ function applyGlobalSession(session) {
   durationUserSet = Boolean(session.durationUserSet);
   minViralScoreUserSet = Boolean(session.minViralScoreUserSet);
   if (session.niche != null) $("field-niche").value = session.niche;
-  if (
-    minViralScoreUserSet &&
-    session.minViralScore != null &&
-    $("field-min-viral-score")
-  ) {
+  if (session.minViralScore != null && $("field-min-viral-score")) {
     $("field-min-viral-score").value = session.minViralScore;
   }
   if ($("chk-save-niche")) $("chk-save-niche").checked = Boolean(session.saveNiche);
   if ($("chk-save-duration")) $("chk-save-duration").checked = Boolean(session.saveDuration);
+  setPromptOverride(session.promptOverride);
+  if (session.optimizeNote != null) optimizeNote = String(session.optimizeNote);
+}
+
+function currentOptimizeNote() {
+  const el = $("field-optimize-note");
+  if (el) optimizeNote = el.value;
+  return String(optimizeNote || "");
 }
 
 function applyPageWorkspace(workspace) {
   resetPageWorkspace();
   if (!workspace) return false;
+
+  const polished = polishDouyinPage({
+    platform: workspace.platform,
+    title: workspace.title,
+    description: workspace.description,
+    author: workspace.author,
+  });
+  workspace = { ...workspace, ...polished };
 
   pageRead = Boolean(workspace.pageRead);
   lastPlatform = workspace.platform || "unknown";
@@ -258,7 +374,8 @@ function applyPageWorkspace(workspace) {
   $("field-comments").value = lastCommentsTree.length
     ? commentTreeToText(lastCommentsTree)
     : workspace.comments || "";
-  $("field-prompt-override").value = workspace.promptOverride || "";
+  if (workspace.promptOverride) setPromptOverride(workspace.promptOverride);
+  restorePromptOverride();
   refreshAllPreviews();
 
   if (workspace.generateResult) {
@@ -366,8 +483,10 @@ function bindActiveTabWatcher() {
     }, 250);
   };
   chrome.tabs?.onActivated?.addListener(scheduleActiveTabSync);
-  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo) => {
-    if (changeInfo.url) scheduleActiveTabSync();
+  chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo, tab) => {
+    // 赛道学习会在后台打开搜索页。未激活的标签不能把当前作品工作区重置掉。
+    if (!changeInfo.url || tab?.active === false) return;
+    scheduleActiveTabSync();
   });
   chrome.windows?.onFocusChanged?.addListener((windowId) => {
     if (windowId !== chrome.windows.WINDOW_ID_NONE) scheduleActiveTabSync();
@@ -420,7 +539,8 @@ function renderCommentNode(node, depth = 0) {
         .join("")}</span>`
     : "";
   const replies = Array.isArray(node.replies) ? node.replies : [];
-  const replyCount = replies.length ? countCommentTree(replies) : 0;
+  const loadedReplies = replies.length ? countCommentTree(replies) : 0;
+  const replyCount = Math.max(loadedReplies, Number(node.replyTotal) || 0);
   const hasReplies = replyCount > 0;
   const className = `${depth === 0 ? "hot-comment-item" : "hot-comment-reply"}${
     hasReplies ? " has-replies" : ""
@@ -428,11 +548,14 @@ function renderCommentNode(node, depth = 0) {
   const toggleHtml = hasReplies
     ? `<span class="hot-comment-toggle">展开 ${replyCount} 条回复</span>`
     : "";
-  const replyHtml = hasReplies
-    ? `<ul class="hot-comment-replies" hidden>${replies
-        .map((reply) => renderCommentNode(reply, depth + 1))
-        .join("")}</ul>`
-    : "";
+  const replyHtml =
+    loadedReplies > 0
+      ? `<ul class="hot-comment-replies" hidden>${replies
+          .map((reply) => renderCommentNode(reply, depth + 1))
+          .join("")}</ul>`
+      : replyCount > 0
+        ? `<ul class="hot-comment-replies" hidden><li class="hot-comment-reply"><span class="hot-comment-body empty-hint">子评论未加载，请在抖音页点「读取本页」重试</span></li></ul>`
+        : "";
   return `<li class="${className}" data-comment-node${
     hasReplies
       ? ` data-has-replies="1" data-reply-count="${replyCount}" role="button" tabindex="0" aria-expanded="false"`
@@ -514,7 +637,7 @@ function refreshAllPreviews() {
     commentsEl.classList.toggle("is-empty", empty);
     updatePreviewAction("comments", empty);
   }
-  syncPreview("prompt-override", $("field-prompt-override").value, "未使用");
+  syncPreview("prompt-override", currentPromptOverride(), "未使用");
 }
 
 function openEditor({
@@ -534,6 +657,8 @@ function openEditor({
   const editTextBtn = $("btn-editor-edit-text");
   const raw = value || "";
   $("editor-heading").textContent = title;
+  $("btn-editor-copy-cover")?.setAttribute("hidden", "");
+  $("btn-editor-copy-cover-wide")?.setAttribute("hidden", "");
 
   const useCommentsView = variant === "comments" && !readonly;
   const useMarkdownView = Boolean(readonly && markdown);
@@ -610,6 +735,8 @@ function closeEditor() {
   if (dialog.open) dialog.close();
   $("btn-editor-edit-text")?.setAttribute("hidden", "");
   $("btn-editor-edit-text").textContent = "编辑文本";
+  $("btn-editor-copy-cover")?.setAttribute("hidden", "");
+  $("btn-editor-copy-cover-wide")?.setAttribute("hidden", "");
   editorContext = null;
 }
 
@@ -728,7 +855,7 @@ function openFieldEditor(fieldKey) {
       : false;
   openEditor({
     title: tile.dataset.label || fieldKey,
-    value: input.value,
+    value: fieldKey === "prompt-override" ? currentPromptOverride() : input.value,
     placeholder: tile.dataset.placeholder || "",
     readonly: false,
     variant: hasComments ? "comments" : null,
@@ -740,10 +867,12 @@ function openFieldEditor(fieldKey) {
           : normalizeCommentTree(parseCommentsField(next), 20);
         input.value = commentTreeToText(lastCommentsTree);
       } else {
-        input.value =
-          fieldKey === "script"
-            ? formatScriptForDisplay(next)
-            : String(next || "");
+        if (fieldKey === "prompt-override") {
+          setPromptOverride(next, { explicit: true });
+        } else {
+          input.value =
+            fieldKey === "script" ? formatScriptForDisplay(next) : String(next || "");
+        }
       }
       refreshAllPreviews();
       schedulePersist();
@@ -768,7 +897,31 @@ function readPageFromForm() {
   });
 }
 
+function scrubAuthorDisplay(name) {
+  return String(name || "")
+    .replace(/认证徽章|官方认证|企业认证|个人认证|已认证/g, "")
+    .replace(/^@+/, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function polishDouyinPage(page) {
+  if (page.platform !== "douyin") return page;
+  const raw = String(page.description || page.title || "").trim();
+  const next = { ...page, author: scrubAuthorDisplay(page.author) };
+  if (!raw) return next;
+  const blob =
+    String(page.description || "").length >= String(page.title || "").length
+      ? String(page.description || page.title || "").trim()
+      : String(page.title || page.description || "").trim();
+  const { title, description } = buildDouyinTitleAndDescription(blob);
+  if (title) next.title = title;
+  if (description) next.description = description;
+  return next;
+}
+
 function fillPage(page, { skipStatus = false } = {}) {
+  page = polishDouyinPage(page || {});
   lastPlatform = page.platform || "unknown";
   lastUrl = page.url || "";
   lastMediaUrl = page.mediaUrl || "";
@@ -867,14 +1020,36 @@ function scriptPlainText(s) {
 }
 
 function scriptSummaryLine(s) {
-  return s.hook || s.subtitleScript || s.douyinTitle || "";
+  return s.subtitleScript || s.hook || s.douyinTitle || "";
+}
+
+function scriptCoverLine(s) {
+  const headline = String(s.coverHeadline || "")
+    .split(/\n/)[0]
+    .trim();
+  return headline ? `封面：${headline}` : "";
 }
 
 function scriptDetailMarkdown(s) {
-  const blocks = SCRIPT_FIELDS.map(([key, label]) => {
-    const val = String(s[key] || "").trim() || "（空）";
-    return `**${label}**\n${val}`;
-  });
+  const blocks = [];
+  let coverStarted = false;
+  for (const [key, label] of SCRIPT_FIELDS) {
+    const val = String(s[key] || "").trim();
+    if (key === "coverSubline" && !val) continue;
+    if (key.startsWith("cover") && !coverStarted) {
+      coverStarted = true;
+      blocks.push("---");
+    }
+    blocks.push(`**${label}**\n${val || "（空）"}`);
+  }
+  if (!String(s.coverPrompt || "").trim()) {
+    if (String(s.coverVisual || "").trim()) {
+      blocks.push(`**封面画面**\n${String(s.coverVisual).trim()}`);
+    }
+    if (String(s.coverHowTo || "").trim()) {
+      blocks.push(`**封面做法**\n${String(s.coverHowTo).trim()}`);
+    }
+  }
   if (Number.isInteger(s.viralScore)) {
     blocks.push(`**爆款概率**\n${s.viralScore}%`);
   }
@@ -931,7 +1106,11 @@ function scriptCardHtml(s, minScore, displayRank) {
   const fail = hasScore && s.viralScore < minScore;
   const scoreText = hasScore ? `${s.viralScore}%` : s.viralScorePending ? "评分中…" : "";
   const reasonRaw = String(s.viralReason || "").trim();
-  const reason = reasonRaw ? summarizeText(reasonRaw, "").text : "";
+  const reason = reasonRaw ? summarizeText(`评分：${reasonRaw}`, "").text : "";
+  const coverLine = scriptCoverLine(s);
+  const marked = isTitleMarked(publishedWorks, s.douyinTitle);
+  const optimizing = optimizeRun?.phase === "running" && optimizeRun.indices?.includes(s.index);
+  const mark = optimizeMarks.get(s.index);
 
   const pickCell = fail
     ? `<div class="script-card-pick"><input type="checkbox" class="script-row-pick" data-index="${s.index}" checked aria-label="选中优化文案 ${s.index}" /></div>`
@@ -944,7 +1123,7 @@ function scriptCardHtml(s, minScore, displayRank) {
       : "";
 
   return `
-    <article class="script-card ${fail ? "is-fail" : hasScore ? "is-pass" : ""}" data-index="${s.index}" role="button" tabindex="0">
+    <article class="script-card ${fail ? "is-fail" : hasScore ? "is-pass" : ""} ${optimizing ? "is-optimizing" : ""} ${mark?.tone === "up" ? "is-improved" : ""}" data-index="${s.index}" role="button" tabindex="0">
       <div class="script-card-inner">
         ${pickCell}
         <div class="script-card-body">
@@ -954,17 +1133,38 @@ function scriptCardHtml(s, minScore, displayRank) {
             ${scoreText ? `<span class="script-card-score ${scoreClass}">${escapeHtml(scoreText)}</span>` : ""}
           </div>
           <p class="script-card-hook ${summary.empty ? "is-empty" : ""}">${escapeHtml(summary.text)}</p>
+          ${coverLine ? `<p class="script-card-cover">${escapeHtml(coverLine)}</p>` : ""}
           ${reason ? `<p class="script-card-reason">${escapeHtml(reason)}</p>` : ""}
+          ${
+            optimizing
+              ? `<p class="script-card-opt is-busy">正在重写并重新打分…</p>`
+              : mark
+                ? `<p class="script-card-opt is-${mark.tone === "up" ? "up" : "same"}">${escapeHtml(mark.text)}</p>`
+                : ""
+          }
         </div>
         <aside class="script-card-aside">
           ${
             fail
-              ? `<button type="button" class="script-card-regen script-row-regen" data-index="${s.index}" title="未达 ${minScore} 分，针对性优化" aria-label="优化文案 ${s.index}">↻</button>`
+              ? `<button type="button" class="script-card-regen script-row-regen ${optimizing ? "is-busy" : ""}" data-index="${s.index}" title="未达 ${minScore} 分。先重写一次，不过线就换角度再试，最多 3 轮，留下分数最高的" aria-label="重新生成文案 ${s.index}" ${optimizing ? "disabled" : ""}>↻</button>`
+              : ""
+          }
+          ${
+            String(s.coverPrompt || "").trim()
+              ? `<button type="button" class="script-card-copy" data-index="${s.index}" data-cover="portrait">竖版</button>`
+              : ""
+          }
+          ${
+            String(s.coverPromptWide || "").trim()
+              ? `<button type="button" class="script-card-copy" data-index="${s.index}" data-cover="landscape">横版</button>`
               : ""
           }
           <span class="script-card-link">详情</span>
         </aside>
       </div>
+      <button type="button" class="script-card-publish ${marked ? "is-marked" : ""}" data-index="${s.index}">
+        ${marked ? "已标记发布" : "这条已发布"}
+      </button>
     </article>
   `;
 }
@@ -978,9 +1178,23 @@ function openScriptDetail(s) {
   });
   // 弹窗展示用 Markdown，复制按钮给纯文本字段格式
   if (editorContext) editorContext.rawText = scriptPlainText(s);
+  bindCoverCopyButton($("btn-editor-copy-cover"), s.coverPrompt, "竖版");
+  bindCoverCopyButton($("btn-editor-copy-cover-wide"), s.coverPromptWide, "横版");
+}
+
+function bindCoverCopyButton(button, prompt, label) {
+  if (!button) return;
+  const text = String(prompt || "").trim();
+  button.hidden = !text;
+  button.onclick = async () => {
+    if (!text) return;
+    await copyText(text);
+    setStatus(`已复制${label}提示词，可直接贴到即梦、可灵或豆包`, "ok");
+  };
 }
 
 function renderResult(result, { skipPersist = false } = {}) {
+  currentOptimizeNote();
   lastGenerateResult = result || null;
   lastAnalysisText = result.analysis || "";
   lastRawOutput = result.rawModelOutput || "";
@@ -1004,7 +1218,8 @@ function renderResult(result, { skipPersist = false } = {}) {
     if (!String(lastRawOutput || "").trim()) {
       $("scripts").innerHTML = '<p class="empty-hint">暂无结构化文案</p>';
     } else {
-      $("scripts").innerHTML = `<button type="button" class="preview-tile" id="raw-output-tile">
+      $("scripts").innerHTML = `<p class="empty-hint">模型没有按「文案 1–5」输出，评分和竖版、横版提示词没有生成。</p>
+      <button type="button" class="preview-tile" id="raw-output-tile">
       <span class="preview-label">原文输出</span>
       <span class="preview-text">${escapeHtml(
         summarizeText(lastRawOutput, "无结构化文案").text
@@ -1024,14 +1239,24 @@ function renderResult(result, { skipPersist = false } = {}) {
     const minScore = getMinViralScore();
     const displayScripts = sortScriptsByViralScore(scripts);
     const failCount = scripts.filter((s) => isScriptBelowMin(s, minScore)).length;
+    const running = optimizeRun?.phase === "running";
     const batchBar =
       failCount > 0
         ? `<div class="script-batch-bar">
-        <label class="check script-batch-check"><input type="checkbox" id="chk-pick-all-fail" checked /> 全选未达标（${failCount}）</label>
-        <button type="button" class="primary" id="btn-optimize-picked">优化所选未达标</button>
+        <label class="script-opt-note">
+          <span>这次怎么改（可选）</span>
+          <textarea id="field-optimize-note" rows="2" placeholder="写这次要改的方向，会和未达标原因一起改。例如：开头改成第11天，别提价格" ${running ? "disabled" : ""}>${escapeHtml(optimizeNote)}</textarea>
+        </label>
+        <div class="script-batch-row">
+          <label class="check script-batch-check"><input type="checkbox" id="chk-pick-all-fail" checked /> 全选未达标（${failCount}）</label>
+          <button type="button" class="primary" id="btn-optimize-picked" ${running ? "disabled" : ""}>${running ? "正在重试…" : "重试所选未达标"}</button>
+        </div>
       </div>`
         : "";
-    $("scripts").innerHTML = `${batchBar}<div class="script-list">${displayScripts
+    const optStatus = optimizeRun?.message
+      ? `<p class="script-opt-status ${running ? "is-busy" : optimizeRun.ok ? "is-ok" : "is-warn"}" id="script-opt-status">${escapeHtml(optimizeRun.message)}</p>`
+      : "";
+    $("scripts").innerHTML = `${optStatus}${batchBar}<div class="script-list">${displayScripts
       .map((s, i) => scriptCardHtml(s, minScore, i + 1))
       .join("")}</div>
       <div class="actions-row" style="margin-top:8px">
@@ -1044,6 +1269,8 @@ function renderResult(result, { skipPersist = false } = {}) {
         if (
           ev.target.closest(".script-row-regen") ||
           ev.target.closest(".script-card-regen") ||
+          ev.target.closest(".script-card-copy") ||
+          ev.target.closest(".script-card-publish") ||
           ev.target.closest(".script-row-pick") ||
           ev.target.closest(".script-card-pick")
         ) {
@@ -1059,6 +1286,36 @@ function renderResult(result, { skipPersist = false } = {}) {
           ev.preventDefault();
           openRow(ev);
         }
+      });
+    });
+
+    $("scripts").querySelectorAll(".script-card-publish").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.index);
+        const s = scripts.find((x) => x.index === idx);
+        if (s) markScriptPublished(s);
+      });
+    });
+
+    $("scripts").querySelectorAll(".script-card-copy").forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.index);
+        const s = scripts.find((x) => x.index === idx);
+        const wide = btn.dataset.cover === "landscape";
+        const text = String((wide ? s?.coverPromptWide : s?.coverPrompt) || "").trim();
+        if (!text) {
+          setStatus(wide ? "这条还没有横版提示词" : "这条还没有竖版提示词", "error");
+          return;
+        }
+        await copyText(text);
+        setStatus(
+          wide
+            ? "已复制横版提示词，可直接贴到即梦、可灵或豆包"
+            : "已复制竖版提示词，可直接贴到即梦、可灵或豆包",
+          "ok"
+        );
       });
     });
 
@@ -1084,6 +1341,12 @@ function renderResult(result, { skipPersist = false } = {}) {
     });
     syncPickAllFailCheckbox(minScore);
 
+    const noteEl = $("field-optimize-note");
+    noteEl?.addEventListener("click", (ev) => ev.stopPropagation());
+    noteEl?.addEventListener("input", (ev) => {
+      optimizeNote = ev.target.value;
+      schedulePersist();
+    });
     $("btn-optimize-picked")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       optimizeScripts(collectPickedScriptIndices());
@@ -1108,7 +1371,18 @@ function renderResult(result, { skipPersist = false } = {}) {
   if (!skipPersist) schedulePersist();
 }
 
+function rememberOptimizeResults(results, { ok = true, error = "" } = {}) {
+  const list = Array.isArray(results) ? results : [];
+  for (const row of list) {
+    if (!row?.index) continue;
+    optimizeMarks.set(row.index, describeOptimizeResult(row));
+  }
+  const message = error || summarizeOptimizeRun(list);
+  optimizeRun = { phase: "done", indices: list.map((r) => r.index), message, ok: ok && !error };
+}
+
 async function optimizeScripts(indices) {
+  if (optimizeBusy) return;
   const unique = [...new Set(indices)]
     .filter((i) => Number.isInteger(i) && i >= 1 && i <= 5)
     .sort((a, b) => a - b);
@@ -1129,13 +1403,15 @@ async function optimizeScripts(indices) {
     return;
   }
 
-  const label = unique.length === 1 ? `文案 ${unique[0]}` : `文案 ${unique.join("、")}`;
-  setStatus(`正在针对性优化 ${label}（共 ${unique.length} 条）并重新评分…`);
+  optimizeBusy = true;
+  optimizeRun = {
+    phase: "running",
+    indices: unique,
+    message: "第 1/3 轮：按扣分原因重写…",
+    ok: true,
+  };
+  renderResult(lastGenerateResult);
 
-  const regenBtns = $("scripts")?.querySelectorAll(".script-row-regen, #btn-optimize-picked");
-  regenBtns?.forEach((b) => {
-    b.disabled = true;
-  });
   try {
     const res = await chrome.runtime.sendMessage({
       type: MSG.REGENERATE_SCRIPTS,
@@ -1146,6 +1422,8 @@ async function optimizeScripts(indices) {
         indices: unique,
         scripts,
         minViralScore: getMinViralScore(),
+        promptOverride: currentPromptOverride(),
+        optimizeNote: currentOptimizeNote(),
       },
     });
     if (!res?.ok) throw new Error(res?.error || "优化失败");
@@ -1158,39 +1436,71 @@ async function optimizeScripts(indices) {
       scripts: scripts.map((x) => byIndex.get(x.index) || x),
       minViralScore: res.result?.minViralScore ?? getMinViralScore(),
     };
-    renderResult(lastGenerateResult);
 
     const optResults = Array.isArray(res.result?.optimization?.results)
       ? res.result.optimization.results
-      : [];
-    const scoreBits = optResults.length
-      ? optResults
-          .map(
-            (r) =>
-              `${r.index}: ${r.before ?? "—"}→${r.after ?? "—"}%`
-          )
-          .join("，")
-      : updated
-          .filter((s) => Number.isInteger(s.viralScore))
-          .map((s) => `${s.index}→${s.viralScore}%`)
-          .join("，");
+      : updated.map((s) => ({
+          index: s.index,
+          before: null,
+          after: Number.isInteger(s.viralScore) ? s.viralScore : null,
+          candidate: Number.isInteger(s.viralScore) ? s.viralScore : null,
+          kept: false,
+        }));
+    const scoringFailed = res.result?.viralScoringOk === false;
+    rememberOptimizeResults(optResults, {
+      ok: !scoringFailed,
+      error: scoringFailed
+        ? `优化请求已返回，但重新评分失败：${res.result.viralScoringError || "未知"}`
+        : "",
+    });
     const attempts = Number(res.result?.optimization?.attempts || 0);
-    const keptPrevious = Number(res.result?.optimization?.keptPrevious || 0);
-    let msg = `已优化 ${updated.length} 条`;
-    if (scoreBits) msg += `：${scoreBits}`;
-    if (attempts > 1) msg += `（自动尝试 ${attempts} 轮）`;
-    if (keptPrevious > 0) msg += `；${keptPrevious} 条新稿未提分，已保留原版本`;
-    if (res.result?.viralScoringOk === false) {
-      msg += `（评分失败：${res.result.viralScoringError || "未知"}）`;
+    if (attempts > 1 && optimizeRun?.message) {
+      optimizeRun.message += `（试了 ${attempts} 轮，留下分数最高的）`;
     }
-    setStatus(msg, res.result?.viralScoringOk === false ? "error" : "ok");
+    renderResult(lastGenerateResult);
+    $("script-opt-status")?.scrollIntoView({ block: "nearest" });
+    setStatus(optimizeRun.message, scoringFailed ? "error" : "ok");
     await persistNow();
   } catch (e) {
-    setStatus(String(e?.message || e), "error");
+    optimizeRun = {
+      phase: "done",
+      indices: unique,
+      message: String(e?.message || e),
+      ok: false,
+    };
+    renderResult(lastGenerateResult);
+    setStatus(optimizeRun.message, "error");
   } finally {
-    regenBtns?.forEach((b) => {
-      b.disabled = false;
-    });
+    optimizeBusy = false;
+    restorePromptOverride();
+    syncPreview("prompt-override", keptPromptOverride, "未使用");
+  }
+}
+
+async function refreshPublishedWorks() {
+  try {
+    publishedWorks = await listPublished();
+  } catch {
+    publishedWorks = [];
+  }
+}
+
+async function markScriptPublished(script) {
+  const niche = $("field-niche").value.trim();
+  try {
+    const snapshot = snapshotFromScript(script, { niche, platform: lastPlatform });
+    const { updated } = await markPublished(snapshot);
+    await refreshPublishedWorks();
+    if (lastGenerateResult) renderResult(lastGenerateResult, { skipPersist: true });
+    maybePushCloudSync();
+    setStatus(
+      updated
+        ? `已更新这条${snapshot.platform === "xhs" ? "小红书" : "抖音"}文案。发出去时请沿用这个标题`
+        : `已记下这条${snapshot.platform === "xhs" ? "小红书" : "抖音"}文案。发出去时请沿用这个标题，之后到「数据」页读取`,
+      "ok"
+    );
+  } catch (e) {
+    setStatus(String(e?.message || e), "error");
   }
 }
 
@@ -1204,13 +1514,19 @@ async function loadDefaults() {
   } catch {
     /* 离线时沿用本地 */
   }
+  await refreshPublishedWorks();
 
+  const storedPrompt = chrome?.storage?.local?.get
+    ? await chrome.storage.local.get(PROMPT_OVERRIDE_KEY)
+    : {};
+  setPromptOverride(storedPrompt?.[PROMPT_OVERRIDE_KEY]);
   const session = await loadPanelSession();
   const active = await getActiveTabInfo();
   const activeKey = normalizePageCacheKey(active?.url);
   const sessionKey = normalizePageCacheKey(session?.url);
 
   if (session) applyGlobalSession(session);
+  syncMinViralScoreField(s.minViralScore ?? 60);
 
   let restored = false;
   let restoredFromCache = false;
@@ -1279,6 +1595,9 @@ async function loadDefaults() {
   }
   if ($("field-min-viral-score") && !minViralScoreUserSet) {
     $("field-min-viral-score").value = String(s.minViralScore ?? 60);
+  }
+  if (lastGenerateResult?.scripts?.length) {
+    renderResult(lastGenerateResult, { skipPersist: true });
   }
   refreshAllPreviews();
 
@@ -1488,7 +1807,7 @@ $("btn-generate").addEventListener("click", async () => {
     return;
   }
 
-  setStatus("正在分析并生成…");
+  setStatus("正在对照抖音、小红书学习这个赛道，学完再写文案…");
   $("btn-generate").disabled = true;
   try {
     const res = await chrome.runtime.sendMessage({
@@ -1497,7 +1816,7 @@ $("btn-generate").addEventListener("click", async () => {
         page,
         niche,
         durationSec: dur.value,
-        promptOverride: $("field-prompt-override").value,
+        promptOverride: currentPromptOverride(),
         saveNiche: $("chk-save-niche").checked,
         saveDuration: $("chk-save-duration").checked,
         minViralScore: getMinViralScore(),
@@ -1506,24 +1825,51 @@ $("btn-generate").addEventListener("click", async () => {
     if (!res?.ok) throw new Error(res?.error || "生成失败");
     lastDraftId = res.result.draftId;
     lastDraftConfirmed = false;
+    optimizeRun = null;
+    optimizeMarks = new Map();
     updatePlaybookDraftCallout();
     if (res.result?.minViralScore != null && $("field-min-viral-score")) {
       $("field-min-viral-score").value = String(res.result.minViralScore);
     }
     renderResult(res.result);
     let doneMsg = `生成完成（时长 ${res.result.durationSec}s）`;
+    if (res.result.nicheResearch?.note) doneMsg += `；${res.result.nicheResearch.note}`;
+    if (res.result.generationCached || res.result.scoreCached) {
+      const parts = [];
+      if (res.result.generationCached) {
+        parts.push(
+          res.result.generationCacheSource === "cloud"
+            ? "拆解/文案已复用云端缓存"
+            : "拆解/文案已复用本地缓存"
+        );
+      }
+      if (res.result.scoreCached) {
+        parts.push(
+          res.result.scoreCacheSource === "cloud"
+            ? "评分已复用云端缓存"
+            : "评分已复用本地缓存"
+        );
+      }
+      if (parts.length) doneMsg += `；${parts.join("，")}（未重复调用模型）`;
+    }
+    if (res.result.formatRepaired) {
+      doneMsg += "；已把跑偏的原文整理回带封面提示词的文案";
+    } else if (res.result.formatRepairFailed && res.result.scripts?.length) {
+      doneMsg += "；封面提示词仍没有解析出来";
+    }
     if (res.result.scripts?.length) {
       if (res.result.viralScoringOk === false) {
         doneMsg += `；爆款评分失败：${res.result.viralScoringError || "请稍后重试"}`;
         setStatus(doneMsg, "error");
       } else if (res.result.viralScoringOk) {
-        doneMsg += "；已为 5 条文案预测爆款概率";
+        doneMsg += "；已为文案预测爆款概率";
         setStatus(doneMsg, "ok");
       } else {
         setStatus(doneMsg, "ok");
       }
     } else {
-      setStatus(doneMsg, "ok");
+      doneMsg += "；模型没有按文案结构输出，评分和封面提示词没有生成";
+      setStatus(doneMsg, "error");
     }
     await persistNow();
     maybePushCloudSync();
@@ -1531,6 +1877,8 @@ $("btn-generate").addEventListener("click", async () => {
     setStatus(String(e?.message || e), "error");
   } finally {
     $("btn-generate").disabled = false;
+    restorePromptOverride();
+    syncPreview("prompt-override", keptPromptOverride, "未使用");
   }
 });
 

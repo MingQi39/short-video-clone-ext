@@ -7,6 +7,12 @@ import {
 } from "./providers.js";
 import { DEFAULT_ASR_RESOURCE_ID } from "./asr.js";
 import { LOCAL_DEFAULTS as FILE_LOCAL_DEFAULTS } from "./local-defaults.js";
+import {
+  restoreAuthToLocal,
+  mirrorAuthToSync,
+  isAuthPatch,
+  readPersistedAuth,
+} from "./auth-persist.js";
 
 const LOCAL_DEFAULTS =
   FILE_LOCAL_DEFAULTS && typeof FILE_LOCAL_DEFAULTS === "object" ? FILE_LOCAL_DEFAULTS : {};
@@ -113,6 +119,7 @@ export async function seedLocalDefaults(storage = globalThis.chrome?.storage?.lo
 
 /** @param {{ get: Function, set: Function }} storage chrome.storage.local-like */
 export async function getSettings(storage = globalThis.chrome?.storage?.local) {
+  await restoreAuthToLocal(storage);
   // 每次读取前补种，避免 SW 冷启动时 storage 仍为空
   await seedLocalDefaults(storage);
 
@@ -131,6 +138,10 @@ export async function getSettings(storage = globalThis.chrome?.storage?.local) {
     merged.apiBaseUrl = provider.apiBaseUrl;
   }
   if (!merged.asrResourceId) merged.asrResourceId = DEFAULT_ASR_RESOURCE_ID;
+  if (String(merged.authRefreshToken || "").trim()) {
+    const synced = await readPersistedAuth();
+    if (!synced) await mirrorAuthToSync(merged);
+  }
   return merged;
 }
 
@@ -150,6 +161,19 @@ export async function saveSettings(partial, storage = globalThis.chrome?.storage
     next.apiBaseUrl = getProvider(next.providerId).apiBaseUrl;
   }
   await storage.set(next);
+  if (isAuthPatch(next)) {
+    const snapshot = await storage.get([
+      "authAccessToken",
+      "authRefreshToken",
+      "authExpiresAt",
+      "authUserId",
+      "authUserName",
+      "authUsernameRemember",
+      "syncEnabled",
+      "syncBaseUrl",
+    ]);
+    await mirrorAuthToSync(snapshot);
+  }
   return getSettings(storage);
 }
 

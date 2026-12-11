@@ -15,6 +15,14 @@ describe("cleanDouyinDescription", () => {
     );
   });
 
+  it("handles typo duplicate hook in second clause", () => {
+    const raw = "普通人就做三件事 男人，普通人就做三件事，就三三件事就够了";
+    assert.equal(
+      cleanDouyinDescription(raw),
+      "男人，普通人就做三件事，就三三件事就够了"
+    );
+  });
+
   it("removes duplicate adjacent clause", () => {
     const raw = "普通人就做三件事，普通人就做三件事，就三件事就够了";
     assert.equal(

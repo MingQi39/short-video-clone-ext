@@ -1,3 +1,5 @@
+import { calibrateViralScores } from "./score-guard.js";
+
 function clampScore(n) {
   const v = Math.round(Number(n));
   if (!Number.isFinite(v)) return null;
@@ -63,7 +65,7 @@ function parseViralScoreFallback(text) {
  */
 export function mergeViralScores(scripts, scores) {
   const map = new Map(scores.map((s) => [s.index, s]));
-  return scripts.map((s) => {
+  const merged = scripts.map((s) => {
     const hit = map.get(s.index);
     if (!hit) return { ...s };
     return {
@@ -73,4 +75,5 @@ export function mergeViralScores(scripts, scores) {
       viralScoredAt: new Date().toISOString(),
     };
   });
+  return calibrateViralScores(merged);
 }

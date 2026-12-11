@@ -62,6 +62,7 @@ describe("buildSyncPayload", () => {
     assert.equal(payload.settings.defaultNiche, "饮品");
     assert.equal(payload.settings.syncToken, undefined);
     assert.equal(payload.playbookEntries.length, 1);
+    assert.deepEqual(payload.publishedWorks, []);
     assert.equal(payload.panelSession.niche, "饮品");
     for (const k of SYNC_META_KEYS) {
       assert.equal(k in (payload.settings || {}), false);
@@ -86,6 +87,39 @@ describe("applyRemotePayload", () => {
     assert.equal(storage._data.playbookEntries[0].id, "p1");
     assert.equal(storage._data.panelWorkingSession.foo, 1);
     assert.equal(storage._data.syncRevision, 3);
+  });
+});
+
+describe("niche research sync", () => {
+  it("keeps local briefs when an older snapshot has no field", async () => {
+    const storage = memStorage({
+      nicheResearch: { 饮品: { summary: "本地", updatedAt: "2026-12-11T00:00:00.000Z" } },
+    });
+    await applyRemotePayload({ settings: {}, playbookEntries: [] }, storage);
+    assert.equal(storage._data.nicheResearch.饮品.summary, "本地");
+  });
+
+  it("writes briefs when the snapshot includes them", async () => {
+    const storage = memStorage({ nicheResearch: { 饮品: { summary: "本地" } } });
+    await applyRemotePayload(
+      { nicheResearch: { 饮品: { summary: "云端", updatedAt: "2026-12-11T00:00:00.000Z" } } },
+      storage
+    );
+    assert.equal(storage._data.nicheResearch.饮品.summary, "云端");
+  });
+});
+
+describe("published works sync", () => {
+  it("keeps local works when an older snapshot has no field", async () => {
+    const storage = memStorage({ publishedWorks: [{ id: "local" }] });
+    await applyRemotePayload({ settings: {}, playbookEntries: [] }, storage);
+    assert.equal(storage._data.publishedWorks[0].id, "local");
+  });
+
+  it("replaces works when the snapshot includes them", async () => {
+    const storage = memStorage({ publishedWorks: [{ id: "local" }] });
+    await applyRemotePayload({ publishedWorks: [{ id: "remote" }] }, storage);
+    assert.equal(storage._data.publishedWorks[0].id, "remote");
   });
 });
 

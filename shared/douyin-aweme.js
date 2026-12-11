@@ -280,6 +280,7 @@ function pushMediaUrl(out, seen, url, kind) {
   let u = url.trim();
   if (u.startsWith("//")) u = `https:${u}`;
   if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
+  if (/\.m3u8(?:[?#]|$)/i.test(u)) return;
   seen.add(u);
   out.push({ url: u, kind });
 }

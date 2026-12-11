@@ -1,6 +1,12 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { pickBetterScript, scriptScore, fillMissingFields } from "../shared/optimize-best.js";
+import {
+  pickBetterScript,
+  scriptScore,
+  fillMissingFields,
+  describeOptimizeResult,
+  summarizeOptimizeRun,
+} from "../shared/optimize-best.js";
 
 describe("scriptScore", () => {
   it("returns integer score or null", () => {
@@ -20,6 +26,7 @@ describe("fillMissingFields", () => {
       hook: "原钩子",
       douyinTitle: "原标题",
       douyinTopics: "#原话题",
+      coverPrompt: "原提示词",
     };
     const candidate = {
       index: 1,
@@ -32,6 +39,7 @@ describe("fillMissingFields", () => {
     assert.equal(out.hook, "原钩子");
     assert.equal(out.douyinTitle, "原标题");
     assert.equal(out.douyinTopics, "#原话题");
+    assert.equal(out.coverPrompt, "原提示词");
   });
 });
 
@@ -63,6 +71,49 @@ describe("pickBetterScript", () => {
     const previous = { index: 1 };
     const candidate = { index: 1, viralScore: 49 };
     assert.equal(pickBetterScript(previous, candidate).script, candidate);
+  });
+
+  it("describes whether a card actually changed", () => {
+    assert.match(
+      describeOptimizeResult({ before: 78, after: 84, candidate: 84, kept: false }).text,
+      /78% → 84%/
+    );
+    assert.match(
+      describeOptimizeResult({ before: 78, after: 78, candidate: 74, kept: true }).text,
+      /74%/
+    );
+    assert.match(
+      describeOptimizeResult({ before: 78, after: 78, candidate: 74, kept: true }).text,
+      /仍是原文/
+    );
+    assert.match(
+      summarizeOptimizeRun([
+        { index: 3, before: 78, after: 84, kept: false },
+        { index: 4, before: 78, after: 78, kept: true },
+      ]),
+      /文案 3 78%→84%/
+    );
+    assert.match(
+      summarizeOptimizeRun([{ index: 1, before: 78, after: 78, kept: true }]),
+      /仍是原文/
+    );
+  });
+
+  it("keeps a lower-scoring rewrite when the user wrote a change note", () => {
+    const previous = { index: 1, viralScore: 79, subtitleScript: "过节饮品" };
+    const candidate = { index: 1, viralScore: 76, subtitleScript: "橙子气泡" };
+    const out = pickBetterScript(previous, candidate, { requireHigherScore: false });
+    assert.equal(out.script, candidate);
+    assert.equal(out.keptPrevious, false);
+    assert.equal(out.candidateScore, 76);
+    assert.match(
+      describeOptimizeResult({ before: 79, after: 76, candidate: 76, kept: false }).text,
+      /已按你的要求换成新稿，79% → 76%/
+    );
+    assert.match(
+      summarizeOptimizeRun([{ index: 1, before: 79, after: 76, kept: false }]),
+      /已按你的要求换成新稿：文案 1 79%→76%/
+    );
   });
 
   it("never replaces previous with an unscored candidate", () => {

@@ -107,9 +107,47 @@
     if (Cap?.buildDouyinTitleAndDescription) {
       return Cap.buildDouyinTitleAndDescription(raw);
     }
+    if (Cap?.cleanDouyinDescription && Cap?.douyinTitleFromDescription) {
+      const description = Cap.cleanDouyinDescription(raw);
+      const title = Cap.douyinTitleFromDescription(description);
+      return { title, description };
+    }
     const desc = stripHashtags(String(raw || ""));
     const firstSentence = desc.split(/[!！?？。\n]/)[0]?.trim() || desc;
     return { title: firstSentence.slice(0, 40), description: desc };
+  }
+
+  function scrubAuthorDisplay(name) {
+    return String(name || "")
+      .replace(/认证徽章|官方认证|企业认证|个人认证|已认证/g, "")
+      .replace(/^@+/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function authorTextFromElement(el) {
+    if (!el) return "";
+    const clone = el.cloneNode(true);
+    try {
+      clone
+        .querySelectorAll(
+          [
+            "img",
+            "svg",
+            '[class*="badge"]',
+            '[class*="Badge"]',
+            '[class*="verify"]',
+            '[class*="Verify"]',
+            '[aria-label*="认证"]',
+            '[data-e2e*="badge"]',
+          ].join(",")
+        )
+        .forEach((n) => n.remove());
+    } catch {
+      /* ignore */
+    }
+    const t = X.textOf ? X.textOf(clone) : (clone.innerText || clone.textContent || "").trim();
+    return scrubAuthorDisplay(t);
   }
 
   function captionFromAweme(detail) {
@@ -122,7 +160,7 @@
   function authorFromAweme(detail) {
     if (!detail || typeof detail !== "object") return "";
     const a = detail.author || detail.authorInfo || detail.author_user || {};
-    return String(
+    return scrubAuthorDisplay(
       a.nickname ||
         a.nick_name ||
         a.name ||
@@ -134,7 +172,7 @@
         a.short_id ||
         a.shortId ||
         ""
-    ).trim();
+    );
   }
 
   function isLikelyAuthorLabel(text) {
@@ -223,16 +261,21 @@
     return document;
   }
 
-  function extractAuthorFromDom() {
+  function extractAuthorFromDom(scopeRoot) {
     const selectors = [
       '[data-e2e="video-author-name"]',
       '[data-e2e="browse-user-name"]',
       '[data-e2e="browse-author-name"]',
+      '[data-e2e="feed-video-nickname"]',
+      '[data-e2e="video-info-author"]',
       '[data-e2e="video-info-author"] a',
       '[data-e2e="user-info"] [data-e2e="user-name"]',
       '[data-e2e="user-info"] a',
+      '[data-e2e="live-avatar"] + a',
       '[class*="author-card"] [class*="name"]',
       '[class*="authorCard"] [class*="name"]',
+      '[class*="account-name"]',
+      '[class*="AccountName"]',
       'a[href*="/user/"] [data-e2e="user-name"]',
     ];
 
@@ -248,6 +291,7 @@
     }
     const browse = document.querySelector('[data-e2e="browse-video"]');
     if (browse) roots.push(browse);
+  if (scopeRoot && scopeRoot !== document) roots.unshift(scopeRoot);
     roots.push(getActiveVideoRoot());
     roots.push(document);
 
@@ -270,7 +314,7 @@
           continue;
         }
         for (const el of nodes) {
-          const t = X.textOf ? X.textOf(el) : (el.innerText || el.textContent || "").trim();
+          const t = authorTextFromElement(el);
           if (!isLikelyAuthorLabel(t) || seen.has(t)) continue;
           seen.add(t);
           return t;
@@ -282,9 +326,25 @@
     const legacy = X.firstText([
       '[data-e2e="video-author-name"]',
       '[data-e2e="browse-user-name"]',
+      '[data-e2e="feed-video-nickname"]',
       '[data-e2e="user-info"] a',
     ]);
-    return isLikelyAuthorLabel(legacy) ? legacy : "";
+    if (isLikelyAuthorLabel(legacy)) return scrubAuthorDisplay(legacy);
+
+    for (const root of roots) {
+      if (!root?.querySelectorAll) continue;
+      let links = [];
+      try {
+        links = [...root.querySelectorAll('a[href*="/user/"]')];
+      } catch {
+        continue;
+      }
+      for (const a of links) {
+        const t = authorTextFromElement(a);
+        if (isLikelyAuthorLabel(t)) return t;
+      }
+    }
+    return "";
   }
 
   function collectCaptionTracks(detail) {
@@ -569,12 +629,12 @@
       if (href.startsWith("//")) href = `https:${href}`;
       href = href.replace(/^http:\/\//i, "https://");
       if (!isDouyinMediaResourceUrl(href) || seen.has(href)) return;
+      if (/\.m3u8(?:[?#]|$)/i.test(href)) return;
       seen.add(href);
       const lower = href.toLowerCase();
       let format = "mp4";
       if (lower.includes(".mp3")) format = "mp3";
       else if (lower.includes(".m4a")) format = "m4a";
-      else if (/\.m3u8(?:[?#]|$)/i.test(href)) format = "m3u8";
       else if (kind === "music") format = "mp3";
       out.push({ url: href, kind, format });
     };
@@ -666,6 +726,7 @@
       let u = url.trim();
       if (u.startsWith("//")) u = `https:${u}`;
       if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
+      if (/\.m3u8(?:[?#]|$)/i.test(u)) return;
       seen.add(u);
       const lower = u.toLowerCase();
       let format = "mp4";
@@ -721,6 +782,75 @@
     }
   }
 
+  function mapApiCommentRow(c) {
+    const replyTotal =
+      Number(
+        c?.reply_comment_total ??
+          c?.replyCommentTotal ??
+          c?.reply_total ??
+          c?.replyTotal ??
+          0
+      ) || 0;
+    let replies =
+      c?.reply_comments ||
+      c?.replyComments ||
+      c?.reply_comment?.comments ||
+      c?.replyComment?.comments ||
+      c?.replies ||
+      [];
+    if (!Array.isArray(replies)) {
+      const single = c?.reply_comment || c?.replyComment;
+      replies =
+        single && typeof single === "object" && (single.text || single.content)
+          ? [single]
+          : [];
+    }
+    return {
+      id: c?.cid || c?.comment_id || c?.id,
+      text: c?.text || c?.content || "",
+      likes: c?.digg_count ?? c?.diggCount ?? c?.like_count,
+      replies,
+      replyTotal,
+    };
+  }
+
+  async function fetchCommentRepliesFromWebApi(awemeId, commentId, limit = 12) {
+    const aweme = String(awemeId || "").trim();
+    const cid = String(commentId || "").trim();
+    if (!aweme || !cid) return [];
+    const params = new URLSearchParams({
+      device_platform: "webapp",
+      aid: "6383",
+      channel: "channel_pc_web",
+      pc_client_type: "1",
+      item_id: aweme,
+      comment_id: cid,
+      cursor: "0",
+      count: String(Math.min(20, Math.max(limit, 6))),
+      item_type: "0",
+    });
+    const path = `/aweme/v1/web/comment/list/reply/?${params.toString()}`;
+    const url = appendAbogus(`${location.origin}${path}`);
+    try {
+      const res = await fetch(url, {
+        credentials: "include",
+        headers: {
+          accept: "application/json, text/plain, */*",
+          "sec-fetch-mode": "cors",
+          "sec-fetch-site": "same-origin",
+        },
+      });
+      if (!res.ok) return [];
+      const data = await res.json();
+      if (data?.status_code != null && data.status_code !== 0) return [];
+      return (data?.comments || [])
+        .map((c) => mapApiCommentRow(c))
+        .filter((c) => c.text);
+    } catch {
+      return [];
+    }
+  }
+
   async function fetchHotCommentsFromWebApi(awemeId, limit = 10) {
     const id = String(awemeId || "").trim();
     if (!id) return [];
@@ -748,19 +878,21 @@
       if (!res.ok) return [];
       const data = await res.json();
       if (data?.status_code != null && data.status_code !== 0) return [];
-      const comments = (data?.comments || [])
-        .map((c) => ({
-          id: c?.cid || c?.comment_id || c?.id,
-          text: c?.text || c?.content || "",
-          likes: c?.digg_count ?? c?.diggCount ?? c?.like_count,
-          replies:
-            c?.reply_comment?.comments ||
-            c?.replyComment?.comments ||
-            c?.replies ||
-            [],
-        }))
-        .filter((c) => c.text);
+      let comments = (data?.comments || []).map((c) => mapApiCommentRow(c)).filter((c) => c.text);
+      const withReplies = [];
+      for (const c of comments) {
+        let replies = Array.isArray(c.replies) ? c.replies : [];
+        const replyTotal = Number(c.replyTotal) || 0;
+        const loaded = replies.filter((r) => r && (r.text || r.content)).length;
+        if (replyTotal > loaded && c.id) {
+          const fromApi = await fetchCommentRepliesFromWebApi(awemeId, c.id, 20);
+          if (fromApi.length) replies = fromApi;
+        }
+        withReplies.push({ ...c, replies, replyTotal: Math.max(replyTotal, loaded, replies.length) });
+      }
+      comments = withReplies;
       return (
+        X.mergeCommentTrees?.([comments], limit) ||
         X.normalizeCommentTree?.(comments, limit) ||
         X.normalizeHotComments?.(comments.map((c) => c.text), limit) ||
         []
@@ -771,17 +903,28 @@
   }
 
   async function mergeHotComments(sources, limit = 10) {
-    const merged = [];
-    for (const list of sources) {
-      if (!Array.isArray(list) || !list.length) continue;
-      merged.push(...list);
-      if (merged.length >= limit) break;
-    }
+    const lists = (sources || []).filter((list) => Array.isArray(list) && list.length);
     return (
-      X.normalizeCommentTree?.(merged, limit) ||
-      X.normalizeHotComments?.(merged, limit) ||
+      X.mergeCommentTrees?.(lists, limit) ||
+      X.normalizeCommentTree?.(lists.flat(), limit) ||
+      X.normalizeHotComments?.(lists.flat(), limit) ||
       []
     );
+  }
+
+  async function buildDouyinHotComments(hotComments, aweme, awemeId, limit = 10) {
+    const sources = [];
+    if (awemeId) {
+      const fromApi = await fetchHotCommentsFromWebApi(awemeId, limit);
+      if (fromApi.length) sources.push(fromApi);
+    }
+    if (Array.isArray(hotComments) && hotComments.length) sources.push(hotComments);
+    const needJson = (X.countCommentTree?.(hotComments) ?? hotComments.length) < 3;
+    if (needJson && aweme) {
+      const fromJson = X.collectCommentsFromJson?.(aweme, limit) || [];
+      if (fromJson.length) sources.push(fromJson);
+    }
+    return mergeHotComments(sources, limit);
   }
 
   function commentsLookInvalid(tree) {
@@ -825,16 +968,7 @@
     if (aweme) {
       const { desc, nickname, title } = captionFromAweme(aweme);
       const sub = await fetchSubtitleScript(aweme);
-      // 内嵌 JSON / Web API 补一层（DOM 懒加载失败时）
-      const fromJson =
-        (X.countCommentTree?.(hotComments) ?? hotComments.length) >= 3
-          ? []
-          : X.collectCommentsFromJson?.(aweme, 10) || [];
-      let merged = await mergeHotComments([hotComments, fromJson], 10);
-      if ((X.countCommentTree?.(merged) ?? merged.length) < 3) {
-        const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
-        merged = await mergeHotComments([merged, fromApi], 10);
-      }
+      let merged = await buildDouyinHotComments(hotComments, aweme, awemeId, 10);
       const mediaCandidates = mergeMediaCandidateLists(
         collectMediaCandidates(aweme),
         collectMediaCandidatesFromDom()
@@ -857,10 +991,7 @@
     }
 
     const dom = extractFromDom();
-    if ((X.countCommentTree?.(hotComments) ?? hotComments.length) < 3) {
-      const fromApi = await fetchHotCommentsFromWebApi(awemeId, 10);
-      hotComments = await mergeHotComments([hotComments, fromApi], 10);
-    }
+    hotComments = await buildDouyinHotComments(hotComments, aweme, awemeId, 10);
     let scriptText = "";
     let scriptSource = "none";
     let mediaCandidates = collectMediaCandidatesFromDom();

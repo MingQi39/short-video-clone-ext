@@ -6,6 +6,8 @@ import path from "node:path";
 import { deriveKey, encryptJson, decryptJson } from "../src/crypto-box.js";
 import { createStore } from "../src/store.js";
 import { createAsrStore } from "../src/asr-store.js";
+import { createLlmStore } from "../src/llm-store.js";
+import { createNicheStore } from "../src/niche-store.js";
 
 describe("crypto-box", () => {
   it("roundtrips json", () => {
@@ -47,6 +49,48 @@ describe("store", () => {
         payload: { settings: { apiKey: "sk-2" } },
       });
       assert.equal(second.revision, 2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("llm-store", () => {
+  it("put/get by cache key", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "llm-store-"));
+    try {
+      const store = createLlmStore({
+        dataDir: dir,
+        key: deriveKey("test-encryption-key-32"),
+        userId: "1",
+      });
+      assert.equal(await store.get("llm:1"), null);
+      await store.put("llm:1", { text: "模型原文" });
+      const hit = await store.get("llm:1");
+      assert.equal(hit.text, "模型原文");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("niche-store", () => {
+  it("put/get a niche brief", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "niche-store-"));
+    try {
+      const store = createNicheStore({
+        dataDir: dir,
+        key: deriveKey("test-encryption-key-32"),
+        userId: "1",
+      });
+      assert.equal(await store.get("不露脸饮品制作"), null);
+      await store.put("不露脸饮品制作", {
+        niche: "不露脸饮品制作",
+        summary: "## 标题\n先写结果",
+        updatedAt: "2026-12-11T00:00:00.000Z",
+      });
+      const hit = await store.get("不露脸饮品制作");
+      assert.match(hit.summary, /先写结果/);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

@@ -52,6 +52,17 @@ export async function refreshSession(
     body: { refresh_token: refreshToken },
   });
   if (!res.ok || !json?.ok || !json?.access_token) {
+    const fatal =
+      res.status === 401 ||
+      res.status === 403 ||
+      /invalid|expired|revoked|未授权|无效/i.test(String(json?.error || ""));
+    if (!fatal) {
+      return {
+        ok: false,
+        error: json?.error || `刷新失败 HTTP ${res.status}`,
+        retryable: true,
+      };
+    }
     await saveSettings(
       {
         authAccessToken: "",
@@ -63,7 +74,7 @@ export async function refreshSession(
       },
       storage
     );
-    return { ok: false, error: json?.error || `刷新失败 HTTP ${res.status}` };
+    return { ok: false, error: json?.error || `登录已失效，请重新登录` };
   }
 
   await saveSettings(
@@ -100,7 +111,12 @@ export async function ensureAuthSession(
   }
   if (isTokenFresh(settings)) return { ok: true, settings };
   const refreshed = await refreshSession(settings, storage);
-  if (!refreshed.ok) return refreshed;
+  if (!refreshed.ok) {
+    if (refreshed.retryable && isLoggedIn(settings)) {
+      return { ok: true, settings, syncDeferred: true };
+    }
+    return refreshed;
+  }
   const next = await getSettings(storage);
   return { ok: true, settings: next };
 }

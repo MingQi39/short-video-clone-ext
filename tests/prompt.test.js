@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { fillPrompt, resolvePromptTemplate, buildGenerationPrompt } from "../shared/prompt.js";
+import {
+  fillPrompt,
+  resolvePromptTemplate,
+  buildGenerationPrompt,
+  buildFormatRepairPrompt,
+} from "../shared/prompt.js";
 import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
 
 describe("fillPrompt", () => {
@@ -39,6 +44,64 @@ describe("buildGenerationPrompt", () => {
   });
 });
 
+describe("buildGenerationPrompt niche practice", () => {
+  it("puts learned title and subtitle practice into the builtin prompt", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "橙子气泡", platform: "douyin" },
+      niche: "不露脸饮品制作",
+      durationSec: 30,
+      playbookSummary: "",
+      nichePractice: "## 标题\n先写口味结果",
+    });
+    assert.match(p, /先写口味结果/);
+    assert.match(p, /赛道热门做法/);
+    assert.match(p, /不要写成泛泛口播/);
+  });
+
+  it("appends practice when a custom template has no slot", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: false, customPrompt: "只要赛道{{赛道}}" },
+      page: { platform: "douyin" },
+      niche: "饮品",
+      durationSec: 30,
+      playbookSummary: "",
+      nichePractice: "标题用结果句",
+    });
+    assert.match(p, /标题用结果句/);
+    assert.match(p, /写标题、字幕和口播时优先对齐/);
+  });
+});
+
+describe("buildGenerationPrompt measured", () => {
+  it("appends real results when a custom template has no slot", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: false, customPrompt: "只要赛道{{赛道}}" },
+      page: { title: "t", platform: "douyin" },
+      niche: "饮品",
+      durationSec: 30,
+      playbookSummary: "对标",
+      measuredSummary: "完播 40%",
+    });
+    assert.match(p, /只要赛道饮品/);
+    assert.match(p, /我的实测/);
+    assert.match(p, /完播 40%/);
+  });
+
+  it("appends weak-data advice when a custom template has no slot", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: false, customPrompt: "只要赛道{{赛道}}" },
+      page: { title: "t", platform: "douyin" },
+      niche: "饮品",
+      durationSec: 30,
+      playbookSummary: "",
+      adviceSummary: "完播偏低，第一句给结果",
+    });
+    assert.match(p, /改进建议/);
+    assert.match(p, /第一句给结果/);
+  });
+});
+
 describe("buildGenerationPrompt comments", () => {
   it("formats structured hot comments with likes and replies", () => {
     const p = buildGenerationPrompt({
@@ -70,5 +133,129 @@ describe("builtin prompt reusable knowledge", () => {
     assert.match(BUILTIN_PROMPT, /案例事实/);
     assert.match(BUILTIN_PROMPT, /可复用经验/);
     assert.match(BUILTIN_PROMPT, /失效边界/);
+    assert.match(BUILTIN_PROMPT, /生图提示词/);
+    assert.match(BUILTIN_PROMPT, /即梦/);
+    assert.match(BUILTIN_PROMPT, /4 到 8 个字/);
+    assert.match(BUILTIN_PROMPT, /不要水印/);
+    assert.match(BUILTIN_PROMPT, /使用我的照片，保持我的脸/);
+    assert.match(BUILTIN_PROMPT, /不要写背景/);
+    assert.match(BUILTIN_PROMPT, /横版生图提示词/);
+    assert.match(BUILTIN_PROMPT, /16:9/);
+    assert.match(BUILTIN_PROMPT, /我的实测/);
+    assert.match(BUILTIN_PROMPT, /优先沿用/);
+    assert.match(BUILTIN_PROMPT, /改进建议/);
+    assert.match(BUILTIN_PROMPT, /标题优化/);
+    assert.match(BUILTIN_PROMPT, /能直接念出来/);
+    assert.match(BUILTIN_PROMPT, /第11天开头先给橙片贴壁的成品杯特写/);
+    assert.match(BUILTIN_PROMPT, /五种开口/);
+    assert.doesNotMatch(BUILTIN_PROMPT, /一位约28岁的中国女性，白衬衫，半身/);
+  });
+});
+
+describe("prompt tweak and format repair", () => {
+  it("puts the user prompt before the output format", () => {
+    const shoot = "现在拍的是：挑战100自制饮品第11天";
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "橙子气泡", platform: "xhs" },
+      niche: "饮品",
+      durationSec: 30,
+      playbookSummary: "",
+      promptOverride: shoot,
+    });
+    const shootAt = p.indexOf(shoot);
+    const formatAt = p.indexOf("## 输出格式");
+    assert.ok(shootAt !== -1);
+    assert.ok(formatAt !== -1);
+    assert.ok(shootAt < formatAt);
+    assert.match(p, /本次实际拍摄/);
+    assert.match(p, /五条字幕文案/);
+    assert.match(p, /生图提示词/);
+    assert.match(p, /横版生图提示词/);
+    assert.match(p, /橙子气泡/);
+    assert.doesNotMatch(p, /___USER_SHOOT_BLOCK___/);
+  });
+
+  it("keeps the user prompt when repairing a drifted draft", () => {
+    const shoot = "现在拍的是：挑战100自制饮品第11天";
+    const p = buildFormatRepairPrompt({
+      raw: "## 爆款拆解\n开头很好\n## 一、标题优化（3选1）",
+      platform: "xhs",
+      niche: "饮品",
+      durationSec: 60,
+      promptOverride: shoot,
+    });
+    const materialAt = p.indexOf("材料：");
+    const shootAt = p.indexOf("本次实际拍摄");
+    const schemaAt = p.lastIndexOf("## 爆款拆解");
+    assert.ok(materialAt !== -1);
+    assert.ok(shootAt > materialAt);
+    assert.ok(schemaAt > shootAt);
+    assert.match(p, new RegExp(shoot));
+    assert.doesNotMatch(p, /___USER_SHOOT_BLOCK___/);
+  });
+
+  it("asks a drifted draft to come back as five scored scripts", () => {
+    const p = buildFormatRepairPrompt({
+      raw: "# 挑战100天\n## 一、标题优化（3选1）",
+      platform: "xhs",
+      niche: "饮品",
+      durationSec: 60,
+    });
+    assert.match(p, /文案 1/);
+    assert.match(p, /文案 5/);
+    assert.match(p, /生图提示词/);
+    assert.match(p, /横版生图提示词/);
+    assert.match(p, /3:4/);
+    assert.match(p, /标题优化/);
+    assert.match(p, /能直接念的人话/);
+    assert.match(p, /使用我的照片，保持我的脸/);
+    assert.doesNotMatch(p, /___USER_SHOOT_BLOCK___/);
+    assert.doesNotMatch(p, /本次实际拍摄/);
+  });
+});
+
+describe("faceless niche", () => {
+  it("drops on-camera person rules when the niche says 不露脸", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "橙子气泡", platform: "douyin", scriptText: "有人早起做一杯" },
+      niche: "不露脸饮品制作",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.match(p, /赛道画面/);
+    assert.match(p, /禁止「有人」/);
+    assert.match(p, /画面里没有人/);
+    assert.match(p, /先苦后回甘/);
+    assert.match(p, /douyin/);
+    assert.doesNotMatch(p, /使用我的照片，保持我的脸/);
+    assert.doesNotMatch(p, /我怎么出镜/);
+    assert.doesNotMatch(p, /出镜的是创作者本人/);
+  });
+
+  it("keeps the face rules for a normal niche", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "橙子气泡", platform: "douyin" },
+      niche: "饮品制作",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.match(p, /使用我的照片，保持我的脸/);
+    assert.doesNotMatch(p, /## 赛道画面/);
+  });
+
+  it("repairs a drifted draft without putting a person back", () => {
+    const p = buildFormatRepairPrompt({
+      raw: "有人把牛奶倒进杯里",
+      platform: "douyin",
+      niche: "不露脸饮品制作",
+      durationSec: 30,
+    });
+    assert.match(p, /画面里没有人/);
+    assert.match(p, /不要写「有人」/);
+    assert.doesNotMatch(p, /保持我的脸/);
+    assert.doesNotMatch(p, /我怎么出镜/);
   });
 });

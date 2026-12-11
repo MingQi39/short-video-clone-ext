@@ -6,6 +6,7 @@ import {
   normalizeMinViralScore,
 } from "../shared/settings.js";
 import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
+import { MSG } from "../shared/messages.js";
 import {
   listProviders,
   getProvider,
@@ -29,11 +30,16 @@ function setMsg(text, kind = "") {
   msg.className = `msg${kind ? ` ${kind}` : ""}`;
 }
 
-function formatTs(v) {
-  if (!v) return "—";
-  const n = typeof v === "number" ? v : Date.parse(v);
-  if (!Number.isFinite(n)) return String(v);
-  return new Date(n).toLocaleString();
+function friendlySyncLine(settings, note = "") {
+  const bad =
+    note &&
+    /失败|无效|冲突|请先登录|登录失败|登录已失效/.test(note);
+  if (bad) return note.replace(/\s*·\s*完成\s*\([^)]*\)\s*$/i, "").trim();
+
+  if (!isSyncActive(settings)) {
+    return note || "未登录 · 登录后自动与云端同步";
+  }
+  return "已与云端同步";
 }
 
 function renderAccountUi(settings) {
@@ -50,18 +56,10 @@ function renderAccountUi(settings) {
 function renderSyncMeta(settings, note = "") {
   const el = $("sync-meta");
   if (!el) return;
-  if (!isSyncActive(settings)) {
-    el.textContent = note || "未登录 · 登录后自动与云端同步";
-    el.className = "hint";
-    return;
-  }
-  const base = `已同步 · 修订 ${settings.syncRevision || 0} · 云端更新 ${formatTs(
-    settings.syncUpdatedAt
-  )} · 拉取 ${formatTs(settings.syncLastPulledAt)} · 推送 ${formatTs(
-    settings.syncLastPushedAt
-  )}`;
-  el.textContent = note ? `${base} · ${note}` : base;
-  el.className = note.includes("失败") || note.includes("无效") ? "hint msg error" : "hint msg ok";
+  const text = friendlySyncLine(settings, note);
+  el.textContent = text;
+  const isError = /失败|无效|冲突|请先登录|登录失败|登录已失效/.test(text);
+  el.className = isError ? "hint msg error" : isSyncActive(settings) ? "hint msg ok" : "hint";
 }
 
 async function saveSyncBaseUrlOnly() {
@@ -186,7 +184,13 @@ async function refreshFormFromStorage() {
 async function load() {
   fillProviderSelect();
   try {
-    fillForm(await getSettings());
+    let settings = await getSettings();
+    fillForm(settings);
+    if (isLoggedIn(settings)) {
+      autoSyncIfLoggedIn()
+        .then(() => refreshFormFromStorage())
+        .catch(() => {});
+    }
   } catch (e) {
     setMsg(String(e?.message || e), "error");
   }
@@ -268,7 +272,7 @@ $("settings-form").addEventListener("submit", async (ev) => {
     let extra = "";
     if (isSyncActive(saved)) {
       const pushed = await pushToCloud(saved);
-      if (pushed.ok) extra = ` · 已推送云端 (r${pushed.revision})`;
+      if (pushed.ok) extra = " · 已同步到云端";
       else {
         kind = "error";
         extra = pushed.conflict
@@ -277,7 +281,25 @@ $("settings-form").addEventListener("submit", async (ev) => {
       }
     }
     await refreshFormFromStorage();
-    setMsg(`已保存${extra}`, kind);
+    let learnedNote = "";
+    if (saved.defaultNiche) {
+      setMsg(`已保存${extra}。正在对照抖音、小红书学习「${saved.defaultNiche}」…`, kind);
+      try {
+        const learned = await chrome.runtime.sendMessage({
+          type: MSG.LEARN_NICHE,
+          payload: { niche: saved.defaultNiche },
+        });
+        learnedNote = learned?.ok
+          ? learned.result?.meta?.note || ""
+          : learned?.error || "赛道经验还没学成";
+      } catch (err) {
+        learnedNote = String(err?.message || err);
+      }
+    }
+    const learnFailed = /失败|没搜到|请先/.test(learnedNote);
+    const pieces = [`已保存${extra}`];
+    if (learnedNote) pieces.push(learnedNote);
+    setMsg(pieces.join("。"), learnFailed ? "error" : kind);
   } catch (e) {
     setMsg(String(e?.message || e), "error");
   }
@@ -298,8 +320,7 @@ $("btn-login").addEventListener("click", async () => {
       setMsg(r.error || "登录失败", "error");
       return;
     }
-    const syncNote = r.sync?.action ? `同步：${r.sync.action}` : "登录成功，已自动同步";
-    renderSyncMeta(s, syncNote);
+    renderSyncMeta(s);
     setMsg("登录成功，已与云端同步", "ok");
     $("authPassword").value = "";
   } catch (e) {
@@ -320,8 +341,7 @@ $("btn-sync-now").addEventListener("click", async () => {
       setMsg(r.error || "同步失败", "error");
       return;
     }
-    const note = r.skipped ? "未登录" : `完成 (${r.action || "ok"})`;
-    renderSyncMeta(s, note);
+    renderSyncMeta(s, r.skipped ? "请先登录" : "");
     setMsg(r.skipped ? "请先登录" : "已与云端同步", r.skipped ? "error" : "ok");
   } catch (e) {
     setMsg(String(e?.message || e), "error");

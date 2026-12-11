@@ -9,8 +9,9 @@
   <header class="app-header">
     <h1>短视频爆款工坊</h1>
     <nav>
-      <a href="settings.html">设置</a>
+      <a href="data.html">数据</a>
       <a href="playbook.html">经验库</a>
+      <a href="settings.html">设置</a>
     </nav>
   </header>
   <main class="stack">
@@ -31,7 +32,7 @@
       <div class="field-grid-2">
         <label class="field">
           赛道
-          <input id="field-niche" type="text" placeholder="例如：饮品制作" />
+          <input id="field-niche" type="text" placeholder="例如：不露脸饮品制作" />
         </label>
         <label class="field">
           目标时长（秒）
@@ -53,7 +54,8 @@
         <label class="check"><input id="chk-save-niche" type="checkbox" /> 存为默认赛道</label>
         <label class="check"><input id="chk-save-duration" type="checkbox" /> 存为默认时长</label>
       </div>
-      <p class="field-note">低于合格线可批量「优化未达标」；列表按爆款概率从高到低排序。</p>
+      <p class="field-note">赛道里写了「不露脸」，口播和封面都不会写人，只写饮品、步骤和成品。</p>
+      <p class="field-note">低于合格线可重试。先按扣分重写，不过线就换角度再试，最多 3 轮，留下分数最高的。列表按爆款概率从高到低排序。</p>
     </section>
 
     <section class="section" aria-labelledby="sec-source">
@@ -129,9 +131,9 @@
     <section class="section" aria-labelledby="sec-scripts">
       <div class="section-head">
         <h2 class="section-title" id="sec-scripts">改写文案</h2>
-        <span class="section-hint">按评分从高到低 · 点一条看详情</span>
+        <span class="section-hint">按评分从高到低 · 竖版、横版分开复制</span>
       </div>
-      <div id="scripts"><p class="empty-hint">生成后将展示 5 条结构化文案</p></div>
+      <div id="scripts"><p class="empty-hint">生成后将展示 5 条结构化文案，每条可复制竖版和横版提示词</p></div>
     </section>
   </main>
 
@@ -147,6 +149,8 @@
       </div>
       <footer class="sheet-foot">
         <button type="button" class="ghost" id="btn-editor-edit-text" hidden>编辑文本</button>
+        <button type="button" class="primary" id="btn-editor-copy-cover" hidden>复制竖版</button>
+        <button type="button" class="primary" id="btn-editor-copy-cover-wide" hidden>复制横版</button>
         <button type="button" class="ghost" id="btn-editor-copy">复制全文</button>
         <button type="submit" class="primary" value="save" id="btn-editor-save">完成</button>
       </footer>

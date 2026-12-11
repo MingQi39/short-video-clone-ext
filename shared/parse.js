@@ -7,6 +7,14 @@ const FIELD_MAP = [
   ["抖音标题", "douyinTitle"],
   ["抖音描述", "douyinDescription"],
   ["抖音话题", "douyinTopics"],
+  ["封面主文案", "coverHeadline"],
+  ["封面大字", "coverHeadline"],
+  ["封面副文案", "coverSubline"],
+  ["横版生图提示词", "coverPromptWide"],
+  ["竖版生图提示词", "coverPrompt"],
+  ["生图提示词", "coverPrompt"],
+  ["封面画面", "coverVisual"],
+  ["封面做法", "coverHowTo"],
 ];
 
 const CN_NUM = { 一: 1, 二: 2, 三: 3, 四: 4, 五: 5 };
@@ -21,6 +29,12 @@ function emptyFields() {
     douyinTitle: "",
     douyinDescription: "",
     douyinTopics: "",
+    coverHeadline: "",
+    coverSubline: "",
+    coverPrompt: "",
+    coverPromptWide: "",
+    coverVisual: "",
+    coverHowTo: "",
   };
 }
 
@@ -37,9 +51,13 @@ function parseFields(block) {
   const out = emptyFields();
   const lines = String(block || "").split(/\r?\n/);
   let current = null;
+  let pendingBlank = false;
   for (const rawLine of lines) {
     const line = stripDecor(rawLine);
-    if (!line) continue;
+    if (!line) {
+      if (current && out[current]) pendingBlank = true;
+      continue;
+    }
     let matched = false;
     for (const [label, key] of FIELD_MAP) {
       const re = new RegExp(`^${label}\\s*[:：]\\s*(.*)$`);
@@ -47,12 +65,16 @@ function parseFields(block) {
       if (m) {
         out[key] = (m[1] || "").trim();
         current = key;
+        pendingBlank = false;
         matched = true;
         break;
       }
     }
     if (!matched && current) {
-      out[current] = `${out[current]}\n${line}`.trim();
+      if (!out[current]) out[current] = line;
+      else if (pendingBlank) out[current] = `${out[current].replace(/\n+$/, "")}\n\n${line}`;
+      else out[current] = `${out[current]}\n${line}`;
+      pendingBlank = false;
     }
   }
   return out;
@@ -104,4 +126,18 @@ export function parseGenerationOutput(raw) {
     scripts,
     rawModelOutput: text,
   };
+}
+
+function hasCoverPrompt(script) {
+  return Boolean(
+    String(script?.coverPrompt || "").trim() ||
+      String(script?.coverPromptWide || "").trim()
+  );
+}
+
+/** 没有文案，或五条都没有封面提示词时，评分和复制按钮都挂不上去 */
+export function needsFormatRepair(parsed) {
+  const scripts = Array.isArray(parsed?.scripts) ? parsed.scripts : [];
+  if (!scripts.length) return true;
+  return scripts.every((script) => !hasCoverPrompt(script));
 }

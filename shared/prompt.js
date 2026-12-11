@@ -1,5 +1,6 @@
 import { BUILTIN_PROMPT } from "./builtin-prompt.js";
 import { formatCommentTreeForPrompt } from "./comments.js";
+import { EMPTY_NICHE_PRACTICE } from "./niche-research.js";
 
 export function resolvePromptTemplate(settings) {
   if (settings.useBuiltinPrompt !== false) return BUILTIN_PROMPT;
@@ -14,21 +15,162 @@ export function fillPrompt(template, vars) {
   });
 }
 
+/** 赛道写明不露脸时，成片里没有出镜的人。 */
+export function isFacelessNiche(niche) {
+  return /不露脸|不出镜|无露脸|不拍脸|不要露脸|无人出镜/.test(String(niche || ""));
+}
+
+const FACELESS_PREAMBLE = `## 赛道画面（优先于后文）
+当前赛道是不露脸：要拍的成片里没有出镜的人。
+- 「案例事实」可以写对标原片里的人。从「可复用经验」起，五条字幕文案、钩子、标题、描述、评论引导和封面都不要写人。
+- 这些成片文案里禁止「有人」「一个人」「他」「她」「男生」「女生」「博主」「我」在做某事。对标里的人物全部拿掉，只迁移钩子和步骤。主语只能是饮品、原料、步骤和成品。可以用「你」称呼观众。
+- 后文关于出镜、表情、手势、照片和脸的要求，这次作废。封面只拍成品、原料和制作过程，不要脸，不要人。
+
+`;
+
+const FACELESS_COVER = `## 封面（不露脸：画面里没有人，写成能直接贴进即梦、可灵、豆包的生图提示词）
+用户会把提示词原样粘贴去出图。每条要给两段，分开写，不要并进同一段。竖版按当前平台 {{平台}}：抖音 9:16，小红书 3:4，平台不明 9:16。横版一律 16:9，给横屏封面、B 站和转发卡片用。
+
+封面主文案 4 到 8 个字，写这条饮品或这个结果。抖音标题另写为什么值得点，两句不要一样。封面副文案默认写「无」；只有不到 8 个字、而且是具体结果时才写一行。主文案不要用「最、第一、保证」。
+
+这条赛道不露脸，画面里没有人。不要写「有人」，不要写我、他、她，不要人脸，不要上半身。只拍杯子、液体、原料和制作过程。手只在倒、搅、加料时露出局部，不要把人写成主体。不要写背景颜色或「干净背景」。
+
+竖版「生图提示词」和横版「横版生图提示词」都是 4 行，行与行之间空一行。
+1. 画幅：竖版写「一张9:16竖版抖音封面，画面里没有人」，小红书改成 3:4。横版写「一张16:9横版封面，画面里没有人」。
+2. 拍什么：杯子、液体、原料或制作过程特写。不要脸，不要人。
+3. 文字：字不要压在杯子上。主文案放进「」，写明白色或黑色粗黑体、要不要描边。竖版字在上方或下方，横版字在饮品对面那一侧。副文案为「无」时写「不要第二行字」。
+4. 排除：不要水印，不要播放按钮，不要点赞数字，不要别的文字，不要出现人。
+
+禁止写进生图提示词：背景、像素、安全区、距顶部多少、标题和封面怎么分工、坑、配色理论。也不要出现人物。
+
+好例子：
+封面主文案：先苦后回甘
+封面副文案：无
+生图提示词：
+一张9:16竖版抖音封面，画面里没有人。
+
+俯拍一只玻璃杯，深色液体刚没过冰块，旁边一颗切开的橙子。不要脸，不要人。
+
+画面上方留白，用超大白色粗黑体、亮黄描边，只写「先苦后回甘」。不要第二行字。
+
+不要水印，不要播放按钮，不要别的文字，不要出现人。
+
+横版生图提示词：
+一张16:9横版封面，画面里没有人。
+
+玻璃杯在画面左侧，深色液体刚没过冰块，旁边一颗切开的橙子。不要脸，不要人。
+
+画面右侧留白，用超大白色粗黑体、亮黄描边，只写「先苦后回甘」。不要第二行字。
+
+不要水印，不要播放按钮，不要别的文字，不要出现人。
+
+坏例子（不要这样写）：
+有人把橙子挤进杯里。或：我半身看镜头。或：一位男性讲师。
+
+输出时不要保留「这里写」「例如」「好例子」这些提示语。五条只换饮品状态、原料和「」里的字，不要五条套同一句，也不要画出一个人。
+`;
+
+const FACELESS_SWAPS = [
+  [
+    "竖版生图提示词和横版生图提示词都用「我」写，各 4 行：画幅、我的表情和手势、引号里的原文字、不要的东西。横版固定 16:9，人在一侧、字在另一侧。不要写背景，不要换背景。不要编年龄、性别、发型、衣服，不要写成另一位男人或女人。不要写像素、安全区、标题分工和拍摄坑。",
+    "竖版生图提示词和横版生图提示词都写成没有人的成品或过程特写，各 4 行：画幅、饮品或步骤、引号里的原文字、不要的东西。横版固定 16:9，饮品在一侧、字在另一侧。不要脸，不要人，不要写「有人」。不要写像素、安全区、标题分工和拍摄坑。",
+  ],
+  [
+    "生图提示词用「我」写：画幅、表情和手势、引号里的原文字、不要的东西。不要写背景，不要编年龄、性别、发型和衣服",
+    "生图提示词写成没有人的成品或过程特写：画幅、饮品或步骤、引号里的原文字、不要的东西。不要脸，不要人，不要写「有人」",
+  ],
+  [
+    "这里写画幅，并写使用我的照片，保持我的脸。",
+    "这里写画幅，并写画面里没有人。",
+  ],
+  [
+    "这里写我怎么出镜：半身位置、表情、手势。不要改我的脸，不要换背景。",
+    "这里写杯子、液体、原料或制作过程特写。不要脸，不要人。",
+  ],
+  [
+    "这里写我怎么出镜：半身位置、表情、手势。不要换背景。",
+    "这里写杯子、液体、原料或制作过程特写。不要脸，不要人。",
+  ],
+  [
+    "这里写我在画面左侧或右侧，以及表情和手势。不要改我的脸，不要换背景。",
+    "这里写饮品在画面左侧或右侧。不要脸，不要人。",
+  ],
+  [
+    "这里写我在画面左侧或右侧，以及表情和手势。不要换背景。",
+    "这里写饮品在画面左侧或右侧。不要脸，不要人。",
+  ],
+  ["使用我的照片，保持我的脸", "画面里没有人"],
+  ["我怎么出镜。不要换背景。", "饮品或制作过程特写。不要脸，不要人。"],
+  ["我在画面左侧或右侧。不要换背景。", "饮品在画面左侧或右侧。不要脸，不要人。"],
+  ["一张对应平台画幅的封面。", "一张对应平台画幅的封面，画面里没有人。"],
+];
+
+/** 侧栏「Prompt 微调」：用户这次真正要拍的内容，生成和重新生成都必须写进成片。 */
+export function formatUserShootBlock(promptOverride) {
+  const tweak = String(promptOverride || "").trim();
+  if (!tweak) return "";
+  return `## 本次实际拍摄（硬约束，优先于同赛道改写，也优先于「去掉一次性数字」）
+用户这次真正在拍的是下面这段。五条字幕文案、钩子、标题、描述、话题和封面主文案都要写进去，不要只留在拆解里。
+这是成片事实。重新生成时，原文如果漏了，这次补上，不算换题。
+输出格式、字段名、五条文案和封面提示词照旧保留。
+${tweak}`;
+}
+
+const USER_SHOOT_ANCHOR = "___USER_SHOOT_BLOCK___";
+
+/** 插在输出模板前面。放在模板后面时，模型会按模板开写，不再读这段。 */
+export function injectUserShootBlock(template, promptOverride) {
+  const block = formatUserShootBlock(promptOverride);
+  let text = String(template || "");
+  if (text.includes(USER_SHOOT_ANCHOR)) {
+    const replacement = block ? `${block}\n\n` : "";
+    return text.replaceAll(USER_SHOOT_ANCHOR, replacement);
+  }
+  if (!block) return text;
+  const markers = ["## 输出格式", "## 爆款拆解"];
+  for (const marker of markers) {
+    const idx = text.indexOf(marker);
+    if (idx !== -1) return `${text.slice(0, idx)}${block}\n\n${text.slice(idx)}`;
+  }
+  return `${block}\n\n${text}`;
+}
+
+/** 不露脸赛道：拿掉「我出镜」规则，成片文案和封面都不写人。 */
+export function applyFacelessNiche(prompt, niche) {
+  if (!isFacelessNiche(niche)) return prompt;
+  let out = String(prompt || "");
+  if (out.includes("## 封面（写成能直接贴进即梦、可灵、豆包的生图提示词）")) {
+    out = out.replace(
+      /## 封面（写成能直接贴进即梦、可灵、豆包的生图提示词）[\s\S]*?(?=\n## 输出格式)/,
+      FACELESS_COVER
+    );
+  }
+  for (const [from, to] of FACELESS_SWAPS) {
+    if (out.includes(from)) out = out.replaceAll(from, to);
+  }
+  if (!out.startsWith("## 赛道画面")) out = `${FACELESS_PREAMBLE}${out}`;
+  return out;
+}
+
 export function buildGenerationPrompt({
   settings,
   page,
   niche,
   durationSec,
   playbookSummary,
+  measuredSummary = "暂无实测",
+  adviceSummary = "暂无改进建议",
+  nichePractice = "",
   promptOverride,
 }) {
-  const template = promptOverride?.trim()
-    ? promptOverride
-    : resolvePromptTemplate(settings);
+  const template = applyFacelessNiche(resolvePromptTemplate(settings), niche);
   const comments = Array.isArray(page.hotComments)
     ? formatCommentTreeForPrompt(page.hotComments)
     : String(page.hotComments || "");
-  return fillPrompt(template, {
+  const measured = measuredSummary || "暂无实测";
+  const advice = adviceSummary || "暂无改进建议";
+  const practice = String(nichePractice || "").trim() || EMPTY_NICHE_PRACTICE;
+  const filled = fillPrompt(template, {
     赛道: niche,
     时长: String(durationSec),
     原文标题: page.title || "",
@@ -37,5 +179,101 @@ export function buildGenerationPrompt({
     热评: comments,
     平台: page.platform || "unknown",
     经验库摘要: playbookSummary || "暂无沉淀经验",
+    我的实测: measured,
+    改进建议: advice,
+    赛道热门做法: practice,
   });
+  const extras = [];
+  if (!template.includes("{{赛道热门做法}}") && practice !== EMPTY_NICHE_PRACTICE) {
+    extras.push(`## 赛道热门做法（写标题、字幕和口播时优先对齐）\n${practice}`);
+  }
+  if (!template.includes("{{我的实测}}") && measured !== "暂无实测") {
+    extras.push(`## 我的实测（优先参考，来自已发布作品的真实数据）\n${measured}`);
+  }
+  if (!template.includes("{{改进建议}}") && advice !== "暂无改进建议") {
+    extras.push(`## 改进建议（数据偏低的作品，下次避开并试一条）\n${advice}`);
+  }
+  const withExtras = extras.length ? `${filled}\n\n${extras.join("\n\n")}` : filled;
+  return injectUserShootBlock(withExtras, promptOverride);
+}
+
+function coverAspect(platform) {
+  const p = String(platform || "").toLowerCase();
+  if (p === "xhs" || p === "xiaohongshu" || p === "小红书") return "3:4";
+  return "9:16";
+}
+
+/** 模型跑成「标题优化」这类成稿时，逼它改回可评分、可复制封面的字段 */
+export function buildFormatRepairPrompt({ raw, platform, niche, durationSec, promptOverride }) {
+  const aspect = coverAspect(platform);
+  const prompt = `下面这份输出没有按插件的字段写，评分和封面提示词都接不上。请只根据材料整理，不要再写成一篇成稿。
+
+平台：${platform || "unknown"}
+赛道：${niche || ""}
+目标时长：${durationSec ?? ""} 秒
+竖版画幅：${aspect}
+横版画幅：16:9
+
+材料：
+${String(raw || "").trim()}
+
+硬性要求：
+- 只允许「## 爆款拆解」和「## 文案 1」到「## 文案 5」
+- 禁止「标题优化」「3选1」「正文改写」
+- 材料若不是五条，就拆成五条同赛道、约 ${durationSec ?? ""} 秒的可拍口播
+- 每条字段名必须一字不差，且都要有竖版生图提示词和横版生图提示词
+- 字幕文案和反差钩子必须是能直接念的人话，不要写先给、特写、前3秒、视觉钩子。五条不要同一个句式只换一个物件
+- 封面主文案 4 到 8 个字。生图提示词用「我」写：画幅、表情和手势、引号里的原文字、不要的东西。不要写背景，不要编年龄、性别、发型和衣服
+- 字段名不要加粗、不要改字
+
+___USER_SHOOT_BLOCK___
+## 爆款拆解
+### 案例事实
+- 开头钩子：
+- 中段留人：
+- 互动/评论动机：
+- 可验证的信号：
+- 本案例短板：
+
+### 可复用经验
+一句话结论：
+- 适用条件：
+- 钩子模板：
+- 留人结构：
+- 互动诱饵：
+- 迁移变量：
+- 失效边界：
+- 可复用规则：
+
+## 文案 1
+字幕文案：
+反差钩子：
+悬念落点：
+情绪冲突：
+结尾引导评论：
+抖音标题：
+抖音描述：
+抖音话题：
+封面主文案：
+封面副文案：无
+生图提示词：
+一张${aspect}竖版封面，使用我的照片，保持我的脸。
+
+我怎么出镜。不要换背景。
+
+只写「封面主文案」。
+
+不要水印，不要别的文字。
+
+横版生图提示词：
+一张16:9横版封面，使用我的照片，保持我的脸。
+
+我在画面左侧或右侧。不要换背景。
+
+只写「封面主文案」。
+
+不要水印，不要别的文字。
+
+按同样字段继续写完 ## 文案 2、## 文案 3、## 文案 4、## 文案 5。`;
+  return injectUserShootBlock(applyFacelessNiche(prompt, niche), promptOverride);
 }

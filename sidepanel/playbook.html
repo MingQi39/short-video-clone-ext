@@ -9,7 +9,8 @@
   <header class="app-header">
     <h1>经验库</h1>
     <nav>
-      <a href="index.html">返回</a>
+      <a href="index.html">创作</a>
+      <a href="data.html">数据</a>
       <a href="settings.html">设置</a>
     </nav>
   </header>
@@ -19,14 +20,30 @@
       <button type="button" id="btn-refresh">刷新</button>
     </div>
     <section class="playbook-section">
-      <h2>草稿（采纳后才参与生成）</h2>
-      <div id="drafts"></div>
-    </section>
-    <section class="playbook-section">
-      <h2>正式库</h2>
+      <div class="section-head">
+        <h2>正式库</h2>
+        <span class="section-hint">点条目查看 / 编辑</span>
+      </div>
       <div id="confirmed"></div>
     </section>
   </main>
+
+  <dialog id="editor-dialog" class="sheet">
+    <form method="dialog" id="editor-form" class="sheet-inner">
+      <header class="sheet-head">
+        <h3 id="editor-heading">编辑</h3>
+        <button type="submit" class="ghost" value="cancel" id="btn-editor-close" aria-label="关闭">关闭</button>
+      </header>
+      <div class="sheet-body">
+        <textarea id="editor-body" rows="14" placeholder=""></textarea>
+      </div>
+      <footer class="sheet-foot">
+        <button type="button" class="ghost" id="btn-editor-copy">复制全文</button>
+        <button type="submit" class="primary" value="save" id="btn-editor-save">完成</button>
+      </footer>
+    </form>
+  </dialog>
+
   <script type="module" src="playbook.js"></script>
 </body>
 </html>

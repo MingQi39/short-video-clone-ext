@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>我的数据 · 短视频爆款工坊</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header class="app-header">
+    <h1>我的数据</h1>
+    <nav>
+      <a href="index.html">创作</a>
+      <a href="playbook.html">经验库</a>
+      <a href="settings.html">设置</a>
+    </nav>
+  </header>
+  <main class="stack">
+    <div class="toolbar">
+      <button type="button" class="primary toolbar-cta" id="btn-read">读取创作者中心</button>
+    </div>
+    <p id="status">抖音打开创作者中心的作品数据页；小红书打开创作服务平台的笔记数据页。两边分开比较。</p>
+    <section class="section" aria-labelledby="sec-data">
+      <div class="section-head">
+        <h2 class="section-title" id="sec-data">已读到的作品</h2>
+        <span class="section-hint" id="avg-hint"></span>
+      </div>
+      <div id="data-list"></div>
+      <p class="field-note" id="pending-note" hidden></p>
+    </section>
+  </main>
+  <script type="module" src="data.js"></script>
+</body>
+</html>

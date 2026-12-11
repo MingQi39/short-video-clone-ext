@@ -26,12 +26,29 @@
     return cur;
   }
 
+  function peelStickerFromFirstClause(parts) {
+    if (!Array.isArray(parts) || parts.length < 2) return parts;
+    const hook = String(parts[1] || "").trim();
+    const hookKey = normalizeClauseKey(hook);
+    if (hookKey.length < 6) return parts;
+    let first = String(parts[0] || "").trim();
+    const idx = first.indexOf(hook);
+    if (idx >= 0) {
+      const leftover = `${first.slice(0, idx)} ${first.slice(idx + hook.length)}`
+        .replace(/\s+/g, " ")
+        .trim();
+      if (leftover) parts[0] = leftover;
+    }
+    return parts;
+  }
+
   function dedupeRepeatedClauses(s) {
-    const parts = String(s || "")
+    let parts = String(s || "")
       .split(/[，,。！？!?；;]+/)
       .map((p) => p.trim())
       .filter(Boolean);
     if (parts.length <= 1) return collapseAdjacentDuplicatePhrase(s);
+    parts = peelStickerFromFirstClause(parts);
 
     const out = [];
     for (const part of parts) {

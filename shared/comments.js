@@ -60,6 +60,55 @@ export function clipCommentText(raw, maxLen = 200) {
   return t.slice(0, maxLen);
 }
 
+/** 抖音 DOM 折叠长评时常带前导省略号，接口里是完整正文 */
+export function stripLeadingCommentEllipsis(raw) {
+  return String(raw || "")
+    .replace(/^(\.{3}|…)+\s*/, "")
+    .replace(/\s+(\.{3}|…)+\s*$/u, "")
+    .trim();
+}
+
+export function commentTextLooksTruncated(raw) {
+  const t = String(raw || "").replace(/\s+/g, " ").trim();
+  if (!t) return false;
+  return /^(\.{3}|…)/.test(t) || /(\.{3}|…)$/.test(t);
+}
+
+export function commentsLikelySame(a, b) {
+  const left = stripLeadingCommentEllipsis(a);
+  const right = stripLeadingCommentEllipsis(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const short = left.length <= right.length ? left : right;
+  const long = left.length <= right.length ? right : left;
+  // 过短正文不做子串合并，避免把「真的」并进另一条评论
+  if (short.length < 8) return false;
+  if (long.startsWith(short) || short.startsWith(long)) return true;
+  return short.length >= 12 && long.includes(short.slice(0, Math.min(24, short.length)));
+}
+
+export function commentTreeHasReplies(tree) {
+  if (!Array.isArray(tree)) return false;
+  for (const node of tree) {
+    if (Array.isArray(node?.replies) && node.replies.length) return true;
+    if (Number(node?.replyTotal) > 0) return true;
+  }
+  return false;
+}
+
+export function pickBetterCommentText(a, b) {
+  const left = stripLeadingCommentEllipsis(a);
+  const right = stripLeadingCommentEllipsis(b);
+  if (!left) return right;
+  if (!right) return left;
+  if (left === right) return left;
+  if (left.includes(right) && left.length > right.length) return left;
+  if (right.includes(left) && right.length > left.length) return right;
+  if (commentTextLooksTruncated(left) && !commentTextLooksTruncated(right)) return right;
+  if (commentTextLooksTruncated(right) && !commentTextLooksTruncated(left)) return left;
+  return left.length >= right.length ? left : right;
+}
+
 /** 去掉抖音评论区 DOM 整段文案里混入的昵称、时间属地、赞/回复等 UI */
 export function cleanCommentBody(raw, options = {}) {
   const peelName = options.peelName !== false;
@@ -111,6 +160,7 @@ export function cleanCommentBody(raw, options = {}) {
 
   let one = stripUiTail(lines.join(" ") || t);
   if (peelName) one = peelNickname(one);
+  one = stripLeadingCommentEllipsis(one);
   return clipCommentText(one, 200);
 }
 
@@ -172,6 +222,154 @@ export function normalizeCommentCount(value) {
  * 把字符串或 {text, likes, replies} 统一成树形评论。
  * @returns {Array<{text: string, likes: number, collects: number, replies: Array}>}
  */
+/**
+ * 合并多路评论（DOM/API/JSON），同 id 或相似正文时保留更长、更完整的文案与子回复。
+ */
+export function mergeCommentTrees(sources, limit = 10) {
+  const bucket = new Map();
+  const order = [];
+
+  const remember = (key) => {
+    if (!bucket.has(key)) order.push(key);
+    return key;
+  };
+
+  const findSimilarTextKey = (text) => {
+    for (const key of order) {
+      if (!String(key).startsWith("text:")) continue;
+      const node = bucket.get(key);
+      if (node && commentsLikelySame(node.text, text)) return key;
+    }
+    return "";
+  };
+
+  const promoteKey = (fromKey, toKey) => {
+    if (fromKey === toKey || !bucket.has(fromKey)) return toKey;
+    const node = bucket.get(fromKey);
+    bucket.delete(fromKey);
+    const idx = order.indexOf(fromKey);
+    if (idx >= 0) order.splice(idx, 1);
+    if (!bucket.has(toKey)) {
+      bucket.set(toKey, node);
+      remember(toKey);
+    } else {
+      const prev = bucket.get(toKey);
+      prev.text = pickBetterCommentText(prev.text, node.text);
+      prev.likes = Math.max(prev.likes || 0, node.likes || 0);
+      prev.collects = Math.max(prev.collects || 0, node.collects || 0);
+      prev._replyItems = [...(prev._replyItems || []), ...(node._replyItems || [])];
+    }
+    return toKey;
+  };
+
+  const ingestNode = (item, depth = 0) => {
+    if (depth > 3) return;
+    if (typeof item === "string") {
+      const text = cleanCommentBody(item);
+      if (!text) return;
+      const similar = findSimilarTextKey(text);
+      const key = similar || remember(`text:${text.slice(0, 48)}:${text.length}`);
+      const prev = bucket.get(key);
+      if (!prev) {
+        bucket.set(key, { text, likes: 0, collects: 0, replies: [], _replyItems: [] });
+        return;
+      }
+      prev.text = pickBetterCommentText(prev.text, text);
+      return;
+    }
+    if (!item || typeof item !== "object") return;
+
+    const rawText = item.text ?? item.content ?? item.body ?? item.comment_text ?? "";
+    const text = cleanCommentBody(rawText, { peelName: false });
+    if (!text) return;
+    const id = item.id ?? item.cid ?? item.commentId ?? item.comment_id;
+    let key = id != null ? `id:${id}` : findSimilarTextKey(text) || `text:${text.slice(0, 48)}:${text.length}`;
+    if (id != null) {
+      const similar = findSimilarTextKey(text);
+      if (similar && similar !== key) key = promoteKey(similar, remember(key));
+      else remember(key);
+    } else {
+      key = remember(key);
+    }
+
+    const replySource =
+      item.replies ||
+      item.children ||
+      item.subComments ||
+      item.sub_comments ||
+      item.reply_comment?.comments ||
+      item.replyComment?.comments ||
+      item.reply_comment ||
+      item.replyComment ||
+      [];
+    const replyList = Array.isArray(replySource)
+      ? replySource
+      : replySource
+        ? [replySource]
+        : [];
+
+    const replyTotal = normalizeCommentCount(
+      item.replyTotal ??
+        item.reply_comment_total ??
+        item.replyCommentTotal ??
+        item.reply_total ??
+        item.replyTotal
+    );
+    const prev = bucket.get(key);
+    if (!prev) {
+      bucket.set(key, {
+        text,
+        likes: normalizeCommentCount(
+          item.likes ??
+            item.likeCount ??
+            item.like_count ??
+            item.digg_count ??
+            item.diggCount
+        ),
+        collects: normalizeCommentCount(
+          item.collects ??
+            item.collectCount ??
+            item.collect_count ??
+            item.collectedCount
+        ),
+        replyTotal,
+        replies: [],
+        _replyItems: [],
+      });
+    } else {
+      prev.text = pickBetterCommentText(prev.text, text);
+      prev.likes = Math.max(prev.likes || 0, normalizeCommentCount(item.digg_count ?? item.likes));
+      prev.collects = Math.max(
+        prev.collects || 0,
+        normalizeCommentCount(item.collects ?? item.collect_count)
+      );
+      prev.replyTotal = Math.max(prev.replyTotal || 0, replyTotal);
+    }
+    const slot = bucket.get(key);
+    slot._replyItems = slot._replyItems || [];
+    slot._replyItems.push(...replyList);
+  };
+
+  for (const source of sources || []) {
+    if (!Array.isArray(source)) continue;
+    for (const item of source) ingestNode(item, 0);
+  }
+
+  const merged = [];
+  for (const key of order) {
+    if (merged.length >= limit) break;
+    const node = bucket.get(key);
+    if (!node) continue;
+    const replies = mergeCommentTrees(
+      [node._replyItems || node.replies || []],
+      Math.max(limit, 20)
+    );
+    const { _replyItems, ...rest } = node;
+    merged.push({ ...rest, replies });
+  }
+  return normalizeCommentTree(merged, limit);
+}
+
 export function normalizeCommentTree(list, limit = 10) {
   const normalizeNodes = (nodes, depth = 0) => {
     if (!Array.isArray(nodes) || depth > 3) return [];
@@ -224,6 +422,12 @@ export function normalizeCommentTree(list, limit = 10) {
               item.collectCount ??
               item.collect_count ??
               item.collectedCount
+          ),
+          replyTotal: normalizeCommentCount(
+            item.replyTotal ??
+              item.reply_comment_total ??
+              item.replyCommentTotal ??
+              item.reply_total
           ),
           replies: normalizeNodes(replies, depth + 1),
         };

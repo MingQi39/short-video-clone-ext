@@ -8,7 +8,59 @@ import {
   countCommentTree,
   commentTreeToText,
   formatCommentTreeForPrompt,
+  mergeCommentTrees,
+  stripLeadingCommentEllipsis,
+  pickBetterCommentText,
 } from "../shared/comments.js";
+
+describe("stripLeadingCommentEllipsis", () => {
+  it("removes collapsed comment prefix", () => {
+    assert.equal(
+      stripLeadingCommentEllipsis("...应该做5件事：第一英语"),
+      "应该做5件事：第一英语"
+    );
+    assert.equal(
+      pickBetterCommentText("...应该做5件事", "应该做5件事：第一英语 第二AI"),
+      "应该做5件事：第一英语 第二AI"
+    );
+  });
+});
+
+describe("mergeCommentTrees", () => {
+  it("merges dom text nodes with api ids and keeps replies", () => {
+    const tree = mergeCommentTrees(
+      [
+        [{ text: "主评论正文", likes: 2, replies: [] }],
+        [
+          {
+            id: "99",
+            text: "主评论正文",
+            likes: 2,
+            replyTotal: 2,
+            replies: [{ text: "子回复一", likes: 1 }],
+          },
+        ],
+      ],
+      10
+    );
+    assert.equal(tree.length, 1);
+    assert.equal(tree[0].replies.length, 1);
+    assert.equal(tree[0].replies[0].text, "子回复一");
+  });
+
+  it("prefers full api text over truncated dom text", () => {
+    const tree = mergeCommentTrees(
+      [
+        [{ id: "1", text: "...应该做5件事", likes: 1 }],
+        [{ id: "1", text: "应该做5件事：第一英语 第二AI", likes: 1 }],
+      ],
+      10
+    );
+    assert.equal(tree.length, 1);
+    assert.match(tree[0].text, /第一英语/);
+    assert.ok(!tree[0].text.startsWith("..."));
+  });
+});
 
 describe("cleanCommentBody", () => {
   it("strips douyin comment chrome from one blob", () => {

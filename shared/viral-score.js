@@ -4,7 +4,7 @@ import { parseViralScoreOutput, mergeViralScores } from "./parse-score.js";
 import { parseGenerationOutput } from "./parse.js";
 
 const SCORE_SYSTEM =
-  "你是短视频爆款概率评审助手。严格按用户要求的 JSON 格式输出，不要输出推理过程或 markdown。";
+  "你是短视频爆款概率评审助手。严格按用户要求的 JSON 格式输出，不要输出推理过程或 markdown。不像人话、把镜头指令写进口播、或同批只换了一个物件的，不要给到 50 分。";
 
 export async function scoreScriptsWithModel({
   apiBaseUrl,
@@ -15,6 +15,8 @@ export async function scoreScriptsWithModel({
   durationSec,
   scripts,
   signal,
+  settings,
+  scoreCacheMeta,
 }) {
   const list = (scripts || []).filter((s) => s && s.index);
   if (!list.length) return [];
@@ -37,6 +39,7 @@ export async function scoreScriptsWithModel({
     signal,
     // 评分需要稳定可复现，避免同一文案每次分数大幅漂移
     temperature: 0.1,
+    cache: settings ? { settings, meta: scoreCacheMeta } : undefined,
   });
 
   const parsed = parseViralScoreOutput(raw);
@@ -53,6 +56,7 @@ export async function attachViralScores({
   niche,
   durationSec,
   scripts,
+  scoreCacheMeta,
 }) {
   const scores = await scoreScriptsWithModel({
     apiBaseUrl: apiBaseUrl || settings.apiBaseUrl,
@@ -62,6 +66,8 @@ export async function attachViralScores({
     niche,
     durationSec,
     scripts,
+    settings,
+    scoreCacheMeta,
   });
   return mergeViralScores(scripts, scores);
 }

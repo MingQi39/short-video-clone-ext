@@ -1,4 +1,4 @@
-/** 云同步：设置 + 经验库 + 侧栏会话；连接凭据仅留本地 */
+/** 云同步：设置 + 经验库 + 已发布实测 + 侧栏会话；连接凭据仅留本地 */
 
 export const SYNC_META_KEYS = [
   "syncEnabled",
@@ -46,8 +46,10 @@ export const SYNC_SETTING_KEYS = [
 ];
 
 const PLAYBOOK_KEY = "playbookEntries";
+const PUBLISHED_KEY = "publishedWorks";
 const SESSION_KEY = "panelWorkingSession";
 const ASR_KEY = "asrSuccessCache";
+const NICHE_RESEARCH_KEY = "nicheResearch";
 const REVISION_KEY = "syncRevision";
 
 export function normalizeSyncBaseUrl(url) {
@@ -99,20 +101,40 @@ export function mergeAsrMaps(localMap = {}, remoteMap = {}) {
   return out;
 }
 
-export function buildSyncPayload({ settings, playbookEntries, panelSession, asrSuccessCache }) {
+export function buildSyncPayload({
+  settings,
+  playbookEntries,
+  publishedWorks,
+  panelSession,
+  asrSuccessCache,
+  nicheResearch,
+}) {
   return {
     version: 1,
     settings: pickSyncedSettings(settings || {}),
     playbookEntries: Array.isArray(playbookEntries) ? playbookEntries : [],
+    publishedWorks: Array.isArray(publishedWorks) ? publishedWorks : [],
     panelSession: panelSession && typeof panelSession === "object" ? panelSession : null,
     asrSuccessCache:
       asrSuccessCache && typeof asrSuccessCache === "object" ? asrSuccessCache : {},
+    nicheResearch:
+      nicheResearch && typeof nicheResearch === "object" && !Array.isArray(nicheResearch)
+        ? nicheResearch
+        : {},
     clientUpdatedAt: new Date().toISOString(),
   };
 }
 
 export async function collectLocalPayload(storage = globalThis.chrome?.storage?.local) {
-  const keys = [...SYNC_SETTING_KEYS, PLAYBOOK_KEY, SESSION_KEY, ASR_KEY, REVISION_KEY];
+  const keys = [
+    ...SYNC_SETTING_KEYS,
+    PLAYBOOK_KEY,
+    PUBLISHED_KEY,
+    SESSION_KEY,
+    ASR_KEY,
+    NICHE_RESEARCH_KEY,
+    REVISION_KEY,
+  ];
   const data = await storage.get(keys);
   const settings = {};
   for (const k of SYNC_SETTING_KEYS) settings[k] = data[k];
@@ -121,8 +143,10 @@ export async function collectLocalPayload(storage = globalThis.chrome?.storage?.
     payload: buildSyncPayload({
       settings,
       playbookEntries: data[PLAYBOOK_KEY],
+      publishedWorks: data[PUBLISHED_KEY],
       panelSession: data[SESSION_KEY],
       asrSuccessCache: data[ASR_KEY],
+      nicheResearch: data[NICHE_RESEARCH_KEY],
     }),
   };
 }
@@ -138,8 +162,18 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
     [PLAYBOOK_KEY]: Array.isArray(payload.playbookEntries) ? payload.playbookEntries : [],
     [ASR_KEY]: mergedAsr,
   };
+  if (Array.isArray(payload.publishedWorks)) {
+    patch[PUBLISHED_KEY] = payload.publishedWorks;
+  }
   if (payload.panelSession && typeof payload.panelSession === "object") {
     patch[SESSION_KEY] = payload.panelSession;
+  }
+  if (
+    payload.nicheResearch &&
+    typeof payload.nicheResearch === "object" &&
+    !Array.isArray(payload.nicheResearch)
+  ) {
+    patch[NICHE_RESEARCH_KEY] = payload.nicheResearch;
   }
   if (meta.revision != null) patch[REVISION_KEY] = Number(meta.revision) || 0;
   if (meta.updatedAt) patch.syncUpdatedAt = meta.updatedAt;
@@ -327,5 +361,11 @@ function hasMeaningfulPayload(payload) {
   if (String(s.apiKey || "").trim() || String(s.asrApiKey || "").trim()) return true;
   if (String(s.defaultNiche || "").trim() || String(s.customPrompt || "").trim()) return true;
   if (Array.isArray(payload.playbookEntries) && payload.playbookEntries.length) return true;
+  if (Array.isArray(payload.publishedWorks) && payload.publishedWorks.length) return true;
+  if (payload.nicheResearch && typeof payload.nicheResearch === "object") {
+    if (Object.values(payload.nicheResearch).some((item) => String(item?.summary || "").trim())) {
+      return true;
+    }
+  }
   return false;
 }

@@ -18,7 +18,8 @@
   <header class="app-header">
     <h1>设置</h1>
     <nav>
-      <a href="index.html">返回</a>
+      <a href="index.html">创作</a>
+      <a href="data.html">数据</a>
       <a href="playbook.html">经验库</a>
     </nav>
   </header>
@@ -29,13 +30,14 @@
         <div class="settings-grid-2">
           <label>
             默认赛道
-            <input id="defaultNiche" type="text" placeholder="如：饮品制作" autocomplete="off" />
+            <input id="defaultNiche" type="text" placeholder="如：不露脸饮品制作" autocomplete="off" />
           </label>
           <label>
             默认时长（秒）
             <input id="defaultDurationSec" type="number" min="1" max="300" step="1" />
           </label>
         </div>
+        <p class="hint">保存新赛道后，会先看抖音和小红书里热门标题、字幕和结构，学完再用于生成。同一赛道会记下来，下次先拿这份经验对照，再搜一轮更新。12 小时内不重复搜索。</p>
         <label>
           默认爆款合格线（0–100）
           <input id="minViralScore" type="number" min="0" max="100" step="1" placeholder="60" />
@@ -59,7 +61,7 @@
               自定义默认 Prompt
               <textarea id="customPrompt" rows="5" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
             </label>
-            <p class="hint">变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}}</p>
+            <p class="hint">变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}} {{赛道热门做法}}</p>
             <button type="button" id="btn-restore-builtin" class="ghost">恢复内置 Prompt</button>
           </div>
         </details>
@@ -133,7 +135,7 @@
 
           <section class="settings-block" aria-labelledby="block-asr">
             <h3 class="settings-block-title" id="block-asr">口播 ASR</h3>
-            <p class="hint">视频音轨转文案。Key 来自豆包语音控制台，不是方舟 Chat Key。</p>
+            <p class="hint">视频音轨转文案。Key 来自豆包语音控制台，不是方舟 Chat Key。控制台勾「豆包录音文件识别模型2.0」的「标准版」即可。</p>
             <label>
               ASR API Key
               <input id="asrApiKey" type="password" placeholder="豆包语音 API Key" autocomplete="off" />

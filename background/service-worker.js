@@ -5,8 +5,11 @@ import {
   saveSettings,
   seedLocalDefaults,
   normalizeMinViralScore,
+  resolveApiBaseUrl,
 } from "../shared/settings.js";
-import { buildGenerationPrompt } from "../shared/prompt.js";
+import { buildFormatRepairPrompt, buildGenerationPrompt } from "../shared/prompt.js";
+import { formatNicheBriefForPrompt } from "../shared/niche-research.js";
+import { ensureNicheBrief, loadNicheBrief } from "./niche-learn.js";
 import {
   listEntries,
   buildPlaybookSummary,
@@ -15,11 +18,12 @@ import {
   confirmEntry,
 } from "../shared/playbook.js";
 import { chatCompletions } from "../shared/llm.js";
-import { parseGenerationOutput } from "../shared/parse.js";
+import { needsFormatRepair, parseGenerationOutput } from "../shared/parse.js";
 import { extractReusableKnowledge } from "../shared/analysis.js";
 import {
   buildRegenerateScriptPrompt,
   buildBatchOptimizeScriptsPrompt,
+  optimizeAngleLabel,
 } from "../shared/score-prompt.js";
 import {
   attachViralScores,
@@ -30,18 +34,41 @@ import { mergeViralScores } from "../shared/parse-score.js";
 import { pickBetterScript, fillMissingFields } from "../shared/optimize-best.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
-import { transcribeWithCandidates, guessAudioFormat } from "../shared/asr.js";
+import { guessAudioFormat, transcribeWithCandidates } from "../shared/asr.js";
+import { transcribeExtractedAacFromUrls } from "./asr-upload.js";
 import { asrCacheKey, resolveAsrCache, persistAsrCache } from "../shared/asr-cache.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
-import { normalizeCommentTree, countCommentTree } from "../shared/comments.js";
+import {
+  normalizeCommentTree,
+  countCommentTree,
+  mergeCommentTrees,
+  commentTreeHasReplies,
+} from "../shared/comments.js";
 import { parseAwemeIdFromUrl, parseSubtitleText } from "../shared/douyin-aweme.js";
 import { harvestDouyinCommentsInPage } from "./douyin-comment-harvest-page.js";
 import { extractXhsNoteInPage } from "./xhs-note-page.js";
+import { collectCreatorStatsInPage } from "./douyin-creator-page.js";
+import { readDouyinWorkListInPage } from "./douyin-creator-api.js";
+import { rowsFromCreatorWorks } from "../shared/creator-stats.js";
+import {
+  listPublished,
+  applyCreatorRead,
+  savePublished,
+  buildMeasuredSummary,
+  annotatePublished,
+} from "../shared/published.js";
+import {
+  applyAdviceTips,
+  buildAdvicePrompt,
+  buildAdviceSummary,
+  parseAdviceOutput,
+} from "../shared/performance-advice.js";
 
 chrome.runtime.onInstalled.addListener(() => {
   chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
   seedLocalDefaults().catch(() => {});
+  tryStartupSync();
 });
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true }).catch(() => {});
@@ -139,19 +166,150 @@ async function sendExtract(tabId) {
   return chrome.tabs.sendMessage(tabId, { type: MSG.EXTRACT_PAGE });
 }
 
+function creatorPlatformFromUrl(url) {
+  try {
+    const host = new URL(url).hostname;
+    if (host === "creator.douyin.com") return "douyin";
+    if (host === "creator.xiaohongshu.com" || host === "pro.xiaohongshu.com") return "xhs";
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+async function handleReadCreatorStats() {
+  const tab = await getActiveContentTab();
+  const platform = creatorPlatformFromUrl(tab.url || "");
+  if (!platform) {
+    throw new Error("请先打开抖音创作者中心，或小红书创作服务平台的笔记数据页，再读取");
+  }
+  let results = [];
+  let apiWorks = [];
+  let apiError = "";
+  try {
+    const jobs = [
+      chrome.scripting.executeScript({
+        target: { tabId: tab.id, allFrames: true },
+        func: collectCreatorStatsInPage,
+      }),
+    ];
+    if (platform === "douyin") {
+      jobs.push(
+        chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          world: "MAIN",
+          func: readDouyinWorkListInPage,
+        })
+      );
+    }
+    const settled = await Promise.allSettled(jobs);
+    if (settled[0]?.status === "fulfilled") results = settled[0].value || [];
+    if (platform === "douyin") {
+      if (settled[1]?.status === "fulfilled") {
+        const payload = settled[1].value?.[0]?.result || {};
+        apiWorks = Array.isArray(payload.works) ? payload.works : [];
+        apiError = String(payload.error || "");
+      } else {
+        apiError = String(settled[1]?.reason?.message || settled[1]?.reason || "");
+      }
+    }
+    if (!results.length && !apiWorks.length && settled[0]?.status === "rejected") {
+      throw new Error("无法读取创作者中心，请刷新作品数据页后重试");
+    }
+  } catch {
+    throw new Error("无法读取创作者中心，请刷新作品数据页后重试");
+  }
+  const blocks = [];
+  const metricTexts = [];
+  const otherTexts = [];
+  let titleHint = "";
+  const seen = new Set();
+  for (const item of results || []) {
+    const payload = item?.result || {};
+    for (const block of payload.blocks || []) {
+      const key = `${block.title || ""}\n${block.text || ""}`.slice(0, 300);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      blocks.push(block);
+    }
+    const text = String(payload.plainText || "");
+    if (/完播|涨粉|播放量/.test(text)) metricTexts.push(text);
+    else if (text) otherTexts.push(text);
+    if (!titleHint && payload.titleHint) titleHint = String(payload.titleHint);
+  }
+  const plainText = [...metricTexts, ...otherTexts].join("\n").slice(0, 20000);
+  const current = await listPublished();
+  const applied = applyCreatorRead(current, {
+    blocks,
+    plainText,
+    titleHint,
+    platform,
+    rows: platform === "douyin" ? rowsFromCreatorWorks(apiWorks) : [],
+  });
+  if (!applied.readCount) {
+    const loginFailed = /登录|status_code|不是 JSON/.test(apiError);
+    throw new Error(
+      applied.hasPageMetrics
+        ? "这一页有完播和涨粉，但没找到能对上的作品标题。请把标题滚出来再读一次"
+        : loginFailed
+          ? "创作者中心登录已失效，请刷新页面登录后再读"
+          : platform === "xhs"
+            ? "这一页没看到笔记数据。请打开带曝光、观看、收藏或涨粉的笔记列表，或往下滚一点再读"
+            : "这一页没读到完播和涨粉。请刷新创作者中心的作品详情后再读一次"
+    );
+  }
+  const works = await attachPerformanceAdvice(applied.works);
+  await savePublished(works);
+  maybePushCloudSync();
+  return {
+    matched: applied.matched,
+    readCount: applied.readCount,
+    view: annotatePublished(works),
+  };
+}
+
+async function attachPerformanceAdvice(works) {
+  const view = annotatePublished(works);
+  const weak = view.rows.filter((row) => row.hasWeakMetric).slice(0, 5);
+  if (!weak.length) return works;
+  const settings = await getSettings();
+  const apiBaseUrl = resolveApiBaseUrl(settings);
+  if (!String(settings.apiKey || "").trim() || !apiBaseUrl) return works;
+  try {
+    const raw = await chatCompletions({
+      apiBaseUrl,
+      apiKey: settings.apiKey,
+      model: settings.model,
+      temperature: 0.4,
+      messages: [
+        {
+          role: "system",
+          content: "你根据短视频的真实完播和涨粉，给下一条可以马上试的改法。只输出 JSON。",
+        },
+        { role: "user", content: buildAdvicePrompt(weak, view) },
+      ],
+      cache: { settings },
+    });
+    return applyAdviceTips(works, parseAdviceOutput(raw));
+  } catch {
+    return works;
+  }
+}
+
 async function harvestDouyinCommentsOnTab(tabId, pageUrl, existing = [], limit = 10) {
   if (!tabId) return existing;
   const current = normalizeCommentTree(existing, limit);
-  if (countCommentTree(current) >= 3) return current;
+  const needsReplies = !commentTreeHasReplies(current);
+  if (countCommentTree(current) >= 3 && !needsReplies) return current;
   const awemeId = parseAwemeIdFromUrl(pageUrl || "");
   try {
-    const [{ result: rawTexts }] = await chrome.scripting.executeScript({
+    const [{ result: harvested }] = await chrome.scripting.executeScript({
       target: { tabId },
       world: "MAIN",
       func: harvestDouyinCommentsInPage,
       args: [awemeId, limit],
     });
-    return normalizeCommentTree([...current, ...(Array.isArray(rawTexts) ? rawTexts : [])], limit);
+    return mergeCommentTrees([current, Array.isArray(harvested) ? harvested : []], limit);
   } catch {
     return current;
   }
@@ -291,6 +449,81 @@ async function extractActiveTab(payload = {}) {
   }
 }
 
+const REPAIR_SYSTEM =
+  "你是短视频文案格式整理助手。只按用户给出的字段名输出，不要输出推理过程，不要写成标题优化或一篇成稿。";
+
+async function repairUnstructuredOutput({
+  settings,
+  apiBaseUrl,
+  raw,
+  parsed,
+  platform,
+  niche,
+  durationSec,
+  promptOverride,
+}) {
+  if (!needsFormatRepair(parsed)) return parsed;
+  try {
+    const repairRaw = await chatCompletions({
+      apiBaseUrl,
+      apiKey: settings.apiKey,
+      model: settings.model,
+      messages: [
+        { role: "system", content: REPAIR_SYSTEM },
+        {
+          role: "user",
+          content: buildFormatRepairPrompt({
+            raw,
+            platform,
+            niche,
+            durationSec,
+            promptOverride,
+          }),
+        },
+      ],
+      temperature: 0.3,
+      cache: { settings },
+    });
+    const repaired = parseGenerationOutput(repairRaw);
+    if (!repaired.scripts?.length) {
+      return { ...parsed, formatRepairFailed: true };
+    }
+    const stillBroken = needsFormatRepair(repaired);
+    return {
+      ...repaired,
+      analysis: repaired.analysis || parsed.analysis,
+      formatRepaired: !stillBroken,
+      formatRepairFailed: stillBroken,
+    };
+  } catch (e) {
+    return {
+      ...parsed,
+      formatRepairFailed: true,
+      formatRepairError: String(e?.message || e),
+    };
+  }
+}
+
+function publishNicheStatus(text) {
+  if (!text) return;
+  chrome.runtime.sendMessage({ type: MSG.NICHE_RESEARCH_STATUS, text }).catch(() => {});
+}
+
+async function learnNicheForGenerate(settings, niche, apiBaseUrl) {
+  try {
+    return await ensureNicheBrief({
+      niche,
+      settings: { ...settings, apiBaseUrl: apiBaseUrl || settings.apiBaseUrl },
+      onStatus: publishNicheStatus,
+    });
+  } catch (e) {
+    return {
+      brief: null,
+      meta: { used: false, note: `赛道学习失败：${e?.message || e}` },
+    };
+  }
+}
+
 async function handleGenerate(payload) {
   const settings = await getSettings();
   const niche = (payload.niche || settings.defaultNiche || "").trim();
@@ -303,18 +536,38 @@ async function handleGenerate(payload) {
   if (payload.saveNiche) await saveSettings({ defaultNiche: niche });
   if (payload.saveDuration) await saveSettings({ defaultDurationSec: check.durationSec });
 
+  publishNicheStatus("正在对照抖音、小红书学习这个赛道…");
+  const learned = await learnNicheForGenerate(
+    settings,
+    niche,
+    check.apiBaseUrl || settings.apiBaseUrl
+  );
+  const nichePractice = formatNicheBriefForPrompt(learned.brief);
+  publishNicheStatus("正在按这个赛道的热门做法写文案、标题和字幕…");
+
   const page = emptyPageContent(payload.page || {});
   const entries = await listEntries();
   const playbookSummary = buildPlaybookSummary(entries, { niche });
+  const published = await listPublished();
+  const measuredSummary = buildMeasuredSummary(published, { niche });
+  const adviceSummary = buildAdviceSummary(published, {
+    niche,
+    platform: page.platform,
+  });
   const prompt = buildGenerationPrompt({
     settings,
     page,
     niche,
     durationSec: check.durationSec,
     playbookSummary,
+    measuredSummary,
+    adviceSummary,
+    nichePractice,
     promptOverride: payload.promptOverride,
   });
 
+  const generationCacheMeta = {};
+  const scoreCacheMeta = {};
   const raw = await chatCompletions({
     apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
     apiKey: settings.apiKey,
@@ -322,13 +575,24 @@ async function handleGenerate(payload) {
     messages: [
       {
         role: "system",
-        content: "你是短视频爆款分析与文案改写助手，严格按用户要求的中文结构输出。",
+        content:
+          "你是短视频爆款分析与文案改写助手，严格按用户要求的中文结构输出。口播要像人说话，不要把镜头指令写进字幕和钩子。五条不要同一个句式。",
       },
       { role: "user", content: prompt },
     ],
+    cache: { settings, meta: generationCacheMeta },
   });
 
-  const parsed = parseGenerationOutput(raw);
+  let parsed = await repairUnstructuredOutput({
+    settings,
+    apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
+    raw,
+    parsed: parseGenerationOutput(raw),
+    platform: page.platform,
+    niche,
+    durationSec: check.durationSec,
+    promptOverride: payload.promptOverride,
+  });
 
   if (parsed.scripts?.length) {
     try {
@@ -339,6 +603,7 @@ async function handleGenerate(payload) {
         niche,
         durationSec: check.durationSec,
         scripts: parsed.scripts,
+        scoreCacheMeta,
       });
       parsed.viralScoringOk = true;
     } catch (e) {
@@ -373,11 +638,16 @@ async function handleGenerate(payload) {
     durationSec: check.durationSec,
     niche,
     minViralScore: minLine.ok ? minLine.value : settings.minViralScore ?? 60,
+    generationCached: Boolean(generationCacheMeta.cached),
+    generationCacheSource: generationCacheMeta.cacheSource || "",
+    scoreCached: Boolean(scoreCacheMeta.cached),
+    scoreCacheSource: scoreCacheMeta.cacheSource || "",
+    nicheResearch: learned.meta || { used: false },
   };
 }
 
 const OPTIMIZE_SYSTEM =
-  "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。";
+  "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。把文案改成能念的人话，不要把评审词和镜头指令写进去。一次改多条时，不要收成同一个句式。";
 
 async function resolveGenerateContext(payload) {
   const settings = await getSettings();
@@ -393,7 +663,17 @@ async function resolveGenerateContext(payload) {
   );
   const minViralScore = minLine.ok ? minLine.value : 60;
   const page = emptyPageContent(payload.page || {});
-  return { settings, niche, check, minViralScore, page };
+  const nichePractice = formatNicheBriefForPrompt(await loadNicheBrief(niche));
+  return {
+    settings,
+    niche,
+    check,
+    minViralScore,
+    page,
+    promptOverride: payload.promptOverride,
+    optimizeNote: payload.optimizeNote,
+    nichePractice,
+  };
 }
 
 async function scoreOptimizedScripts(ctx, scripts) {
@@ -405,6 +685,7 @@ async function scoreOptimizedScripts(ctx, scripts) {
     niche: ctx.niche,
     durationSec: ctx.check.durationSec,
     scripts,
+    settings: ctx.settings,
   });
   return mergeViralScores(scripts, scores);
 }
@@ -425,9 +706,19 @@ async function handleRegenerateScript(payload) {
   };
 }
 
-const MAX_OPTIMIZE_ROUNDS = 2;
+const MAX_OPTIMIZE_ROUNDS = 3;
 
-async function generateOptimizedScripts(ctx, items, indices) {
+function optimizeTemperature(round) {
+  if (round <= 1) return 0.7;
+  if (round === 2) return 0.85;
+  return 0.95;
+}
+
+function publishOptimizeStatus(text) {
+  chrome.runtime.sendMessage({ type: MSG.OPTIMIZE_STATUS, text }).catch(() => {});
+}
+
+async function generateOptimizedScripts(ctx, items, indices, round) {
   let userPrompt;
   if (items.length === 1) {
     const one = items[0];
@@ -439,6 +730,10 @@ async function generateOptimizedScripts(ctx, items, indices) {
       previousScore: one.previousScore,
       previousReason: one.previousReason,
       minViralScore: ctx.minViralScore,
+      promptOverride: ctx.promptOverride,
+      optimizeNote: ctx.optimizeNote,
+      nichePractice: ctx.nichePractice,
+      angleRound: round,
     });
   } else {
     userPrompt = buildBatchOptimizeScriptsPrompt({
@@ -447,6 +742,10 @@ async function generateOptimizedScripts(ctx, items, indices) {
       durationSec: ctx.check.durationSec,
       items,
       minViralScore: ctx.minViralScore,
+      promptOverride: ctx.promptOverride,
+      optimizeNote: ctx.optimizeNote,
+      nichePractice: ctx.nichePractice,
+      angleRound: round,
     });
   }
 
@@ -458,7 +757,8 @@ async function generateOptimizedScripts(ctx, items, indices) {
       { role: "system", content: OPTIMIZE_SYSTEM },
       { role: "user", content: userPrompt },
     ],
-    temperature: 0.7,
+    temperature: optimizeTemperature(round),
+    cache: { settings: ctx.settings, force: true },
   });
 
   const parsed = parseGenerationOutput(raw);
@@ -469,7 +769,8 @@ async function generateOptimizedScripts(ctx, items, indices) {
       pickScriptFromModelOutput(raw, index);
     if (!next) throw new Error(`未能解析优化后的文案 ${index}，请重试`);
     const previous = items.find((x) => x.script.index === index)?.script;
-    out.push(previous ? fillMissingFields(previous, next) : next);
+    const keepGaps = !String(ctx.optimizeNote || "").trim();
+    out.push(previous && keepGaps ? fillMissingFields(previous, next) : next);
   }
   return out;
 }
@@ -491,9 +792,14 @@ async function handleRegenerateScripts(payload) {
     return { script };
   });
 
-  // 以原稿为基线，后续每轮只接受严格更高分的版本，避免越优化越低。
+  // 没写修改说明时，只接受分数严格更高的版本。
+  // 写了说明时，第一轮只要新稿有正文就换上，免得「不要有过节」被分数门退回原文。
+  // 之后每轮仍按分数留下更高的那版，并换一个讲法，直到过线或满 3 轮。
+  const followNote = Boolean(String(ctx.optimizeNote || "").trim());
   const bestById = new Map(items.map(({ script }) => [script.index, script]));
   const baselineById = new Map(bestById);
+  const candidateById = new Map();
+  const replacedIds = new Set();
   let pending = [...items];
   let attempts = 0;
   let scoringOk = false;
@@ -501,6 +807,9 @@ async function handleRegenerateScripts(payload) {
 
   while (pending.length && attempts < MAX_OPTIMIZE_ROUNDS) {
     attempts += 1;
+    publishOptimizeStatus(
+      `第 ${attempts}/${MAX_OPTIMIZE_ROUNDS} 轮：${optimizeAngleLabel(attempts)}…`
+    );
     const roundItems = pending.map(({ script }) => {
       const best = bestById.get(script.index) || script;
       return {
@@ -515,10 +824,11 @@ async function handleRegenerateScripts(payload) {
       nextScripts = await generateOptimizedScripts(
         ctx,
         roundItems,
-        roundItems.map((x) => x.script.index)
+        roundItems.map((x) => x.script.index),
+        attempts
       );
     } catch (e) {
-      // 第一轮就失败则报错；重试轮失败则保留上一轮较好的结果。
+      // 第一轮就失败则报错；后面换角度失败则保留目前分数最高的结果。
       if (attempts === 1) throw e;
       break;
     }
@@ -536,8 +846,17 @@ async function handleRegenerateScripts(payload) {
     for (const candidate of scored) {
       const previous = bestById.get(candidate.index);
       if (!previous) continue;
-      const picked = pickBetterScript(previous, candidate);
+      const picked = pickBetterScript(previous, candidate, {
+        requireHigherScore: !(followNote && attempts === 1),
+      });
       bestById.set(candidate.index, picked.script || previous);
+      if (!picked.keptPrevious) replacedIds.add(candidate.index);
+      if (picked.candidateScore != null) {
+        const prevCandidate = candidateById.get(candidate.index);
+        if (prevCandidate == null || picked.candidateScore > prevCandidate) {
+          candidateById.set(candidate.index, picked.candidateScore);
+        }
+      }
     }
 
     pending = pending.filter(({ script }) => {
@@ -571,10 +890,14 @@ async function handleRegenerateScripts(payload) {
       keptPrevious,
       results: items.map(({ script }) => {
         const best = bestById.get(script.index);
+        const before = Number.isInteger(script.viralScore) ? script.viralScore : null;
+        const after = Number.isInteger(best?.viralScore) ? best.viralScore : null;
         return {
           index: script.index,
-          before: Number.isInteger(script.viralScore) ? script.viralScore : null,
-          after: Number.isInteger(best?.viralScore) ? best.viralScore : null,
+          before,
+          after,
+          candidate: candidateById.has(script.index) ? candidateById.get(script.index) : null,
+          kept: !replacedIds.has(script.index),
         };
       }),
     },
@@ -631,11 +954,23 @@ async function handleRunAsr(payload = {}) {
     throw new Error("未找到可转写的音视频地址。请刷新抖音页后重试，或手动粘贴口播");
   }
 
-  const { text, requestId, mediaUrl: usedUrl } = await transcribeWithCandidates({
-    apiKey: check.apiKey,
-    candidates,
-    resourceId: check.resourceId,
-  });
+  let transcribed;
+  try {
+    transcribed = await transcribeWithCandidates({
+      apiKey: check.apiKey,
+      candidates,
+      resourceId: check.resourceId,
+    });
+  } catch (e) {
+    const msg = String(e?.message || e);
+    if (!/45000151|could not be decoded|declared format/i.test(msg)) throw e;
+    transcribed = await transcribeExtractedAacFromUrls({
+      apiKey: check.apiKey,
+      candidates,
+      resourceId: check.resourceId,
+    });
+  }
+  const { text, requestId, mediaUrl: usedUrl } = transcribed;
   const finalUrl = usedUrl || mediaUrl;
   if (cacheKey) {
     await persistAsrCache(cacheKey, { text, mediaUrl: finalUrl }, settings);
@@ -666,6 +1001,22 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       }
       return { ok: true, payload };
     }
+    if (msg?.type === MSG.LEARN_NICHE) {
+      const settings = await getSettings();
+      const niche = String(msg.payload?.niche || settings.defaultNiche || "").trim();
+      const check = validateSettingsForGenerate(settings, {
+        niche,
+        durationSec: settings.defaultDurationSec,
+      });
+      if (!check.ok) return { ok: false, error: check.errors.join("；") };
+      const learned = await ensureNicheBrief({
+        niche,
+        settings: { ...settings, apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl },
+        force: Boolean(msg.payload?.force),
+        onStatus: publishNicheStatus,
+      });
+      return { ok: true, result: learned };
+    }
     if (msg?.type === MSG.GENERATE) {
       const result = await handleGenerate(msg.payload || {});
       return { ok: true, result };
@@ -676,6 +1027,10 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === MSG.REGENERATE_SCRIPTS) {
       const result = await handleRegenerateScripts(msg.payload || {});
+      return { ok: true, result };
+    }
+    if (msg?.type === MSG.READ_CREATOR_STATS) {
+      const result = await handleReadCreatorStats();
       return { ok: true, result };
     }
     if (msg?.type === MSG.CONFIRM_PLAYBOOK) {
