@@ -275,9 +275,76 @@ export function parseRenderDataText(raw) {
   }
 }
 
+const DOUYIN_PLAY_ORIGINS = [
+  "https://www.douyin.com",
+  "https://aweme.snssdk.com",
+  "https://www.iesdouyin.com",
+];
+
+/** 抖音 play 跳转口；比 url_list 里靠前的 CDN 直链更稳。 */
+export function isDouyinPlayApiUrl(url) {
+  return /\/aweme\/v1\/play\/?/i.test(String(url || ""));
+}
+
+export function sanitizeDouyinPlayUrl(url) {
+  if (typeof url !== "string") return "";
+  let u = url.trim();
+  if (!u) return "";
+  if (u.startsWith("//")) u = `https:${u}`;
+  try {
+    const parsed = new URL(u);
+    if (parsed.pathname.includes("/playwm/")) {
+      parsed.pathname = parsed.pathname.replace("/playwm/", "/play/");
+    }
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (/logo/i.test(key)) parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return u
+      .replace(/\/playwm\//gi, "/play/")
+      .replace(/([?&])logo_name=[^&]*&?/gi, "$1")
+      .replace(/\?&/, "?")
+      .replace(/[?&]$/, "");
+  }
+}
+
+/** 带签名的接口/直链优先；无签名的 play 构造链常返回非 MP4。 */
+export function rankDouyinMediaUrl(url) {
+  const u = String(url || "");
+  const lower = u.toLowerCase();
+  const signed =
+    /[?&](signature|x-signature|sig|expire|rc|br|btag|dy_q|x-expires)/i.test(u) || u.length > 160;
+  if (/\/aweme\/v1\/play\/?/i.test(u)) return signed ? 0 : 4;
+  if (/douyinvod|zjcdn|bytecdn|byteimg|snssdk\.com/i.test(lower)) {
+    if (/playwm/i.test(lower)) return 6;
+    return signed ? 1 : 5;
+  }
+  if (/download/i.test(lower)) return signed ? 2 : 5;
+  return 7;
+}
+
+export function buildDouyinPlayUrlsFromUri(uri, { ratios = ["1080p", "720p", ""] } = {}) {
+  const id = String(uri || "").trim();
+  if (!id) return [];
+  const out = [];
+  const seen = new Set();
+  for (const origin of DOUYIN_PLAY_ORIGINS) {
+    for (const ratio of ratios) {
+      const params = new URLSearchParams({ video_id: id, line: "0" });
+      if (ratio) params.set("ratio", ratio);
+      const url = `${origin}/aweme/v1/play/?${params.toString()}`;
+      if (seen.has(url)) continue;
+      seen.add(url);
+      out.push(url);
+    }
+  }
+  return out;
+}
+
 function pushMediaUrl(out, seen, url, kind) {
   if (typeof url !== "string") return;
-  let u = url.trim();
+  let u = sanitizeDouyinPlayUrl(url.trim());
   if (u.startsWith("//")) u = `https:${u}`;
   if (!/^https?:\/\//i.test(u) || seen.has(u)) return;
   if (/\.m3u8(?:[?#]|$)/i.test(u)) return;
@@ -317,27 +384,46 @@ export function collectMediaCandidatesFromAweme(detail) {
   const seenV = new Set();
   const seenM = new Set();
   const video = detail.video || {};
+  const playAddr = video.play_addr || video.playAddr || {};
 
-  pushMediaList(videoOnes, seenV, video.play_addr?.url_list, "video");
-  pushMediaList(videoOnes, seenV, video.playAddr?.urlList || video.playAddr, "video");
-  pushMediaList(videoOnes, seenV, video.download_addr?.url_list, "video");
-  pushMediaList(videoOnes, seenV, video.downloadAddr?.urlList, "video");
-  pushMediaList(videoOnes, seenV, video.play_addr_lowbr?.url_list, "video");
-  pushMediaList(videoOnes, seenV, video.playAddrLowbr?.urlList, "video");
+  const pushVideo = (url) => pushMediaUrl(videoOnes, seenV, url, "video");
+
+  const urlLists = [
+    playAddr.url_list || playAddr.urlList,
+    video.download_addr?.url_list || video.downloadAddr?.urlList,
+    video.play_addr_lowbr?.url_list || video.playAddrLowbr?.urlList,
+  ];
+  for (const list of urlLists) {
+    if (!Array.isArray(list)) continue;
+    for (const item of list) {
+      const raw = typeof item === "string" ? item : item?.src || "";
+      pushVideo(sanitizeDouyinPlayUrl(raw));
+    }
+  }
 
   const bitRates = video.bit_rate || video.bitRate || [];
   if (Array.isArray(bitRates)) {
     for (const br of bitRates) {
-      pushMediaList(videoOnes, seenV, br?.play_addr?.url_list, "video");
-      pushMediaList(videoOnes, seenV, br?.playAddr?.urlList, "video");
+      const brAddr = br?.play_addr || br?.playAddr || {};
+      pushMediaList(videoOnes, seenV, brAddr.url_list || brAddr.urlList, "video");
     }
   }
-  if (typeof video.playApi === "string") {
-    pushMediaUrl(videoOnes, seenV, video.playApi, "video");
+
+  if (typeof video.playApi === "string") pushVideo(video.playApi);
+  for (const url of buildDouyinPlayUrlsFromUri(playAddr.uri || playAddr.Uri)) {
+    pushVideo(url);
+  }
+  for (const br of bitRates) {
+    const brAddr = br?.play_addr || br?.playAddr || {};
+    for (const url of buildDouyinPlayUrlsFromUri(brAddr.uri || brAddr.Uri)) {
+      pushVideo(url);
+    }
   }
 
   pushMediaList(musicOnes, seenM, detail.music?.play_url?.url_list, "music");
   pushMediaList(musicOnes, seenM, detail.music?.playUrl?.urlList, "music");
+
+  videoOnes.sort((a, b) => rankDouyinMediaUrl(a.url) - rankDouyinMediaUrl(b.url));
 
   const withFormat = (items) =>
     items.map((x) => ({ ...x, format: guessMediaFormat(x.url, x.kind) }));

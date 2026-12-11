@@ -9,7 +9,7 @@ import {
   sniffAudioContainer,
   transcribeAudioData,
 } from "../shared/asr.js";
-import { downloadMediaBytes } from "./media-fetch.js";
+import { downloadMediaBytesWithTabFallback } from "./media-fetch.js";
 import { explainAacExtract, extractAacTrack } from "../shared/mp4-aac.js";
 
 const OFFSCREEN_URL = "background/offscreen.html";
@@ -167,10 +167,10 @@ async function uploadBytes(apiKey, bytes, plan, resourceId) {
 /**
  * 只在本机下载后上传音频。不再把抖音直链交给豆包，否则标准版会返回 45000006。
  */
-export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resourceId }) {
+export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resourceId, tabId }) {
   const list = (candidates || [])
     .filter((c) => c?.url && !/^(blob:|data:)/i.test(c.url) && !/\.m3u8(?:[?#]|$)/i.test(c.url))
-    .slice(0, 4);
+    .slice(0, 16);
   if (!list.length) throw new Error("未找到可转写的音视频地址");
 
   const downloadErrors = [];
@@ -179,7 +179,7 @@ export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resou
   for (const c of list) {
     let bytes;
     try {
-      bytes = await downloadMediaBytes(c.url);
+      bytes = await downloadMediaBytesWithTabFallback(c.url, { tabId });
     } catch (e) {
       downloadErrors.push(e);
       continue;
@@ -209,17 +209,17 @@ export async function transcribeCandidatesLocalFirst({ apiKey, candidates, resou
  * 标准版把抖音视频标成音频仍 45000151 时：抽出 AAC，再用模型 2.0 的 audio.data 提交。
  * 不走浏览器解码，也不再申请已下线的极速版。
  */
-export async function transcribeExtractedAacFromUrls({ apiKey, candidates, resourceId }) {
+export async function transcribeExtractedAacFromUrls({ apiKey, candidates, resourceId, tabId }) {
   const list = (candidates || [])
     .filter((c) => c?.url && !/^(blob:|data:)/i.test(c.url) && !/\.m3u8(?:[?#]|$)/i.test(c.url))
-    .slice(0, 4);
+    .slice(0, 16);
   if (!list.length) throw new Error("未找到可转写的音视频地址");
 
   let lastError = null;
   for (const c of list) {
     let bytes;
     try {
-      bytes = await downloadMediaBytes(c.url);
+      bytes = await downloadMediaBytesWithTabFallback(c.url, { tabId });
     } catch (e) {
       lastError = e;
       continue;

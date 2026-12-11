@@ -49,6 +49,10 @@ let lastUrl = "";
 let lastMediaUrl = "";
 let lastMediaFormat = "";
 let lastMediaCandidates = [];
+/** 最近一次读取作品页的标签 id（侧边栏焦点时也能回退下载） */
+let lastContentTabId = null;
+/** 抖音推荐流等同 URL 下区分作品（aweme_id） */
+let lastContentId = "";
 let lastAnalysisText = "";
 let lastRawOutput = "";
 let lastGenerateResult = null;
@@ -77,6 +81,9 @@ let durationUserSet = false;
 let minViralScoreUserSet = false;
 /** 已点过「这条已发布」的抖音标题 */
 let publishedWorks = [];
+/** 生成/ASR 进行中时勿被 tab 同步误解开 disabled */
+let generateInFlight = false;
+let asrInFlight = false;
 
 const SCRIPT_FIELDS = [
   ["douyinTitle", "抖音标题"],
@@ -144,6 +151,7 @@ function collectSessionSnapshot() {
     promptOverride: currentPromptOverride(),
     platform: lastPlatform,
     url: lastUrl,
+    contentId: lastContentId,
     pageRead,
     mediaUrl: lastMediaUrl,
     mediaFormat: lastMediaFormat,
@@ -279,6 +287,8 @@ function resetPageWorkspace() {
   lastMediaUrl = "";
   lastMediaFormat = "";
   lastMediaCandidates = [];
+  lastContentTabId = null;
+  lastContentId = "";
   lastDraftId = null;
   lastDraftConfirmed = false;
   lastGenerateResult = null;
@@ -354,6 +364,7 @@ function applyPageWorkspace(workspace) {
   pageRead = Boolean(workspace.pageRead);
   lastPlatform = workspace.platform || "unknown";
   lastUrl = workspace.url || "";
+  lastContentId = String(workspace.contentId || "").trim();
   lastMediaUrl = workspace.mediaUrl || "";
   lastMediaFormat = workspace.mediaFormat || "";
   lastMediaCandidates = Array.isArray(workspace.mediaCandidates)
@@ -431,15 +442,44 @@ async function getActiveTabInfo() {
   return null;
 }
 
+function releaseToolbarLocks() {
+  const gen = $("btn-generate");
+  const asr = $("btn-asr");
+  if (gen && !generateInFlight) gen.disabled = false;
+  if (asr && !asrInFlight) asr.disabled = false;
+}
+
+function pageKeyFor(url, contentId = "") {
+  return normalizePageCacheKey(url, contentId) || normalizePageCacheKey(url) || "";
+}
+
+async function probeDouyinContentId(tabId) {
+  if (!tabId) return "";
+  try {
+    const res = await chrome.tabs.sendMessage(tabId, {
+      type: MSG.GET_DOUYIN_CONTENT_ID,
+    });
+    return res?.ok ? String(res.contentId || "").trim() : "";
+  } catch {
+    return "";
+  }
+}
+
 async function switchToActiveUrl(active) {
-  const nextKey = normalizePageCacheKey(active?.url);
+  const liveContentId =
+    active?.platform === "douyin" && active?.id
+      ? await probeDouyinContentId(active.id)
+      : "";
+  const nextKey = pageKeyFor(active?.url, liveContentId);
   if (!nextKey) return false;
   if (nextKey === currentPageKey) {
-    // 同一个作品换了跟踪参数：只更新当前 URL，不重载工作区
     lastUrl = active.url || lastUrl;
     lastPlatform = active.platform || lastPlatform;
+    if (liveContentId) lastContentId = liveContentId;
     return false;
   }
+
+  releaseToolbarLocks();
 
   if (lastUrl && (pageRead || hasPageContent())) {
     await persistNow();
@@ -447,20 +487,22 @@ async function switchToActiveUrl(active) {
     clearTimeout(persistTimer);
   }
 
-  const cached = await loadCachedPage(active.url);
+  const cached = await loadCachedPage(active.url, undefined, liveContentId);
   currentPageKey = nextKey;
+  lastContentId = liveContentId || "";
   if (cached?.workspace) {
     applyPageWorkspace(cached.workspace);
     lastUrl = active.url;
     lastPlatform = active.platform;
     pageRead = Boolean(cached.workspace.pageRead);
-    setStatus("已从本地缓存恢复该链接上次读取的数据", "ok");
+    setStatus("已从本地缓存恢复该作品上次读取的数据", "ok");
   } else {
     resetPageWorkspace();
     lastUrl = active.url;
     lastPlatform = active.platform;
+    lastContentId = liveContentId || "";
     pageRead = false;
-    setStatus("已切换链接，尚未读取。点「读取本页」开始。");
+    setStatus("已切换作品，请先点「读取本页」再分析或转写。", "ok");
   }
   await persistNow();
   return true;
@@ -485,8 +527,17 @@ function bindActiveTabWatcher() {
   chrome.tabs?.onActivated?.addListener(scheduleActiveTabSync);
   chrome.tabs?.onUpdated?.addListener((_tabId, changeInfo, tab) => {
     // 赛道学习会在后台打开搜索页。未激活的标签不能把当前作品工作区重置掉。
-    if (!changeInfo.url || tab?.active === false) return;
-    scheduleActiveTabSync();
+    if (tab?.active === false) return;
+    if (changeInfo.url) {
+      scheduleActiveTabSync();
+      return;
+    }
+    if (
+      changeInfo.status === "complete" &&
+      /douyin\.com/i.test(String(tab?.url || ""))
+    ) {
+      scheduleActiveTabSync();
+    }
   });
   chrome.windows?.onFocusChanged?.addListener((windowId) => {
     if (windowId !== chrome.windows.WINDOW_ID_NONE) scheduleActiveTabSync();
@@ -924,6 +975,7 @@ function fillPage(page, { skipStatus = false } = {}) {
   page = polishDouyinPage(page || {});
   lastPlatform = page.platform || "unknown";
   lastUrl = page.url || "";
+  lastContentId = String(page.contentId || "").trim();
   lastMediaUrl = page.mediaUrl || "";
   lastMediaFormat = page.mediaFormat || "";
   lastMediaCandidates = Array.isArray(page.mediaCandidates) ? page.mediaCandidates : [];
@@ -981,6 +1033,7 @@ function fillPage(page, { skipStatus = false } = {}) {
 async function runAsr({ mediaUrl, force = false } = {}) {
   if (!force && $("field-script").value.trim()) return false;
   setStatus(force ? "正在重新语音转口播（ASR）…" : "正在语音转口播（ASR）…");
+  asrInFlight = true;
   $("btn-asr").disabled = true;
   try {
     const res = await chrome.runtime.sendMessage({
@@ -990,6 +1043,7 @@ async function runAsr({ mediaUrl, force = false } = {}) {
         mediaUrl: mediaUrl || lastMediaUrl || "",
         mediaFormat: lastMediaFormat || "",
         mediaCandidates: lastMediaCandidates,
+        tabId: lastContentTabId,
         force: Boolean(force),
       },
     });
@@ -1007,6 +1061,7 @@ async function runAsr({ mediaUrl, force = false } = {}) {
     setStatus(String(e?.message || e), "error");
     return false;
   } finally {
+    asrInFlight = false;
     $("btn-asr").disabled = false;
   }
 }
@@ -1522,8 +1577,14 @@ async function loadDefaults() {
   setPromptOverride(storedPrompt?.[PROMPT_OVERRIDE_KEY]);
   const session = await loadPanelSession();
   const active = await getActiveTabInfo();
-  const activeKey = normalizePageCacheKey(active?.url);
-  const sessionKey = normalizePageCacheKey(session?.url);
+  releaseToolbarLocks();
+  const liveContentId =
+    active?.platform === "douyin" && active?.id
+      ? await probeDouyinContentId(active.id)
+      : "";
+  if (liveContentId) lastContentId = liveContentId;
+  const activeKey = pageKeyFor(active?.url, liveContentId);
+  const sessionKey = pageKeyFor(session?.url, session?.contentId || "");
 
   if (session) applyGlobalSession(session);
   syncMinViralScoreField(s.minViralScore ?? 60);
@@ -1549,7 +1610,7 @@ async function loadDefaults() {
       ) {
         await saveCachedPage(session.url, workspaceFromSession(session));
       }
-      const cached = await loadCachedPage(active.url);
+      const cached = await loadCachedPage(active.url, undefined, liveContentId);
       if (cached?.workspace) {
         applyPageWorkspace(cached.workspace);
         currentPageKey = activeKey;
@@ -1563,11 +1624,12 @@ async function loadDefaults() {
         currentPageKey = activeKey;
         lastUrl = active.url;
         lastPlatform = active.platform;
+        lastContentId = liveContentId || "";
         pageRead = false;
       }
     }
   } else if (activeKey) {
-    const cached = await loadCachedPage(active.url);
+    const cached = await loadCachedPage(active.url, undefined, liveContentId);
     currentPageKey = activeKey;
     if (cached?.workspace) {
       applyPageWorkspace(cached.workspace);
@@ -1689,21 +1751,31 @@ window.addEventListener("pagehide", () => {
 });
 
 async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {}) {
+  releaseToolbarLocks();
   let active = null;
+  let liveContentId = lastContentId;
   try {
     active = await getActiveTabInfo();
+    if (active?.id) lastContentTabId = active.id;
+    if (active?.platform === "douyin" && active?.id) {
+      liveContentId = (await probeDouyinContentId(active.id)) || liveContentId;
+    }
     if (forceRefresh && active?.url) {
-      await removeCachedPage(active.url);
+      await removeCachedPage(active.url, undefined, liveContentId);
       const keepUrl = active.url;
       const keepPlatform = active.platform || "unknown";
-      const keepKey = normalizePageCacheKey(active.url);
+      const keepKey = pageKeyFor(active.url, liveContentId);
       resetPageWorkspace();
       lastUrl = keepUrl;
       lastPlatform = keepPlatform;
+      lastContentId = liveContentId || "";
       if (keepKey) currentPageKey = keepKey;
       pageRead = false;
       setStatus("正在从当前页重新抓取（已忽略本地缓存）…");
-    } else if (active?.url && normalizePageCacheKey(active.url) !== currentPageKey) {
+    } else if (
+      active?.url &&
+      pageKeyFor(active.url, liveContentId) !== currentPageKey
+    ) {
       await switchToActiveUrl(active);
     }
   } catch {
@@ -1721,7 +1793,10 @@ async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {})
   if (!res?.ok) throw new Error(res?.error || "读取失败");
 
   const payload = res.payload || {};
-  const payloadKey = normalizePageCacheKey(payload.url || lastUrl);
+  const payloadKey = pageKeyFor(
+    payload.url || lastUrl,
+    payload.contentId || liveContentId
+  );
   if (payloadKey && payloadKey !== currentPageKey && lastUrl) {
     // 后台读到的是另一个页面：先保存当前工作区，再清空页面数据
     await persistNow();
@@ -1730,7 +1805,7 @@ async function extractCurrentPage({ autoAsr = true, forceRefresh = false } = {})
   }
   fillPage(payload);
   pageRead = true;
-  const nextKey = normalizePageCacheKey(payload.url || lastUrl);
+  const nextKey = pageKeyFor(payload.url || lastUrl, lastContentId);
   if (nextKey) currentPageKey = nextKey;
   await persistNow();
 
@@ -1808,6 +1883,7 @@ $("btn-generate").addEventListener("click", async () => {
   }
 
   setStatus("正在对照抖音、小红书学习这个赛道，学完再写文案…");
+  generateInFlight = true;
   $("btn-generate").disabled = true;
   try {
     const res = await chrome.runtime.sendMessage({
@@ -1876,6 +1952,7 @@ $("btn-generate").addEventListener("click", async () => {
   } catch (e) {
     setStatus(String(e?.message || e), "error");
   } finally {
+    generateInFlight = false;
     $("btn-generate").disabled = false;
     restorePromptOverride();
     syncPreview("prompt-override", keptPromptOverride, "未使用");

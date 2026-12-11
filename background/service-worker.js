@@ -34,8 +34,11 @@ import { mergeViralScores } from "../shared/parse-score.js";
 import { pickBetterScript, fillMissingFields } from "../shared/optimize-best.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
-import { guessAudioFormat, transcribeWithCandidates } from "../shared/asr.js";
-import { transcribeExtractedAacFromUrls } from "./asr-upload.js";
+import { guessAudioFormat, isAsrAuthError, transcribeWithCandidates } from "../shared/asr.js";
+import {
+  transcribeCandidatesLocalFirst,
+  transcribeExtractedAacFromUrls,
+} from "./asr-upload.js";
 import { asrCacheKey, resolveAsrCache, persistAsrCache } from "../shared/asr-cache.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
@@ -904,22 +907,40 @@ async function handleRegenerateScripts(payload) {
   };
 }
 
+async function resolveAsrTabId(payload = {}) {
+  if (payload.tabId) return payload.tabId;
+  try {
+    const tab = await getActiveContentTab();
+    if (tab?.id) return tab.id;
+  } catch {
+    /* fall through */
+  }
+  const tabs = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  const douyinTab = tabs.find((t) => /douyin\.com/i.test(String(t.url || "")));
+  return douyinTab?.id || tabs[0]?.id || null;
+}
+
 async function handleRunAsr(payload = {}) {
   const settings = await getSettings();
   const check = validateAsrSettings(settings);
   if (!check.ok) throw new Error(check.error);
+  const tabId = await resolveAsrTabId(payload);
 
   let candidates = Array.isArray(payload.mediaCandidates) ? payload.mediaCandidates : [];
   let mediaUrl = String(payload.mediaUrl || "").trim();
   let mediaFormat = String(payload.mediaFormat || "").trim();
   let pageUrl = String(payload.pageUrl || "").trim();
 
-  if (!candidates.length && !mediaUrl) {
-    const page = await extractActiveTab();
-    candidates = Array.isArray(page?.mediaCandidates) ? page.mediaCandidates : [];
-    mediaUrl = String(page?.mediaUrl || "").trim();
-    mediaFormat = String(page?.mediaFormat || "").trim();
-    pageUrl = pageUrl || String(page?.url || "").trim();
+  try {
+    const page = await extractActiveTab({ tabId });
+    if (page) {
+      if (page.mediaCandidates?.length) candidates = page.mediaCandidates;
+      mediaUrl = String(page.mediaUrl || mediaUrl).trim();
+      mediaFormat = String(page.mediaFormat || mediaFormat).trim();
+      pageUrl = String(page.url || pageUrl).trim();
+    }
+  } catch {
+    /* 保留侧边栏传入的候选 */
   }
 
   const cacheKey = asrCacheKey({
@@ -954,21 +975,49 @@ async function handleRunAsr(payload = {}) {
     throw new Error("未找到可转写的音视频地址。请刷新抖音页后重试，或手动粘贴口播");
   }
 
+  const isDouyinPage = /douyin\.com/i.test(pageUrl);
   let transcribed;
-  try {
-    transcribed = await transcribeWithCandidates({
-      apiKey: check.apiKey,
-      candidates,
-      resourceId: check.resourceId,
-    });
-  } catch (e) {
-    const msg = String(e?.message || e);
-    if (!/45000151|could not be decoded|declared format/i.test(msg)) throw e;
-    transcribed = await transcribeExtractedAacFromUrls({
-      apiKey: check.apiKey,
-      candidates,
-      resourceId: check.resourceId,
-    });
+  if (isDouyinPage) {
+    try {
+      transcribed = await transcribeCandidatesLocalFirst({
+        apiKey: check.apiKey,
+        candidates,
+        resourceId: check.resourceId,
+        tabId,
+      });
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (isAsrAuthError(msg) || /手动粘贴|超过 20 分钟|超过 20MB|超过 30MB/.test(msg)) throw e;
+      try {
+        transcribed = await transcribeExtractedAacFromUrls({
+          apiKey: check.apiKey,
+          candidates,
+          resourceId: check.resourceId,
+          tabId,
+        });
+      } catch (e2) {
+        const msg2 = String(e2?.message || e2);
+        if (isAsrAuthError(msg2) || /手动粘贴|超过/.test(msg2)) throw e2;
+        throw e2;
+      }
+    }
+  } else {
+    try {
+      transcribed = await transcribeWithCandidates({
+        apiKey: check.apiKey,
+        candidates,
+        resourceId: check.resourceId,
+      });
+    } catch (e) {
+      const msg = String(e?.message || e);
+      if (!/45000151|could not be decoded|declared format/i.test(msg)) throw e;
+      transcribed = await transcribeExtractedAacFromUrls({
+        apiKey: check.apiKey,
+        candidates,
+        resourceId: check.resourceId,
+        tabId,
+      });
+    }
   }
   const { text, requestId, mediaUrl: usedUrl } = transcribed;
   const finalUrl = usedUrl || mediaUrl;

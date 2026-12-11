@@ -42,6 +42,13 @@ describe("normalizePageCacheKey", () => {
     );
   });
 
+  it("maps feed-like douyin urls to aweme cache keys", () => {
+    assert.equal(
+      normalizePageCacheKey("https://www.douyin.com/?recommend=1", "7350000000000000001"),
+      "douyin.com/video/7350000000000000001"
+    );
+  });
+
   it("keeps content id query params such as modal_id", () => {
     assert.equal(
       normalizePageCacheKey(

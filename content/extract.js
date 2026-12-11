@@ -1056,6 +1056,7 @@ function buildPageContent(partial) {
       Array.isArray(partial.hotComments) ? partial.hotComments : [],
       10
     ),
+    contentId: String(partial.contentId || "").trim(),
     capturedAt: new Date().toISOString(),
   };
 }

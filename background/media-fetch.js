@@ -1,16 +1,142 @@
-import { refererForMediaUrl } from "../shared/asr.js";
+import { bytesFromBase64, refererForMediaUrl, sniffAudioContainer } from "../shared/asr.js";
+import {
+  mp4HasFtyp,
+  mp4HasMoov,
+  mp4MediaLooksUsable,
+  trimToMp4Start,
+} from "../shared/mp4-aac.js";
 
 const REFERER_RULE_ID = 87021;
 const MAX_MEDIA_BYTES = 30 * 1024 * 1024;
+const MAX_DOWNLOAD_PARTS = 40;
+const RANGE_CHUNK_BYTES = 1024 * 1024;
+const TAIL_PROBE_BYTES = 8 * 1024 * 1024;
 
-function mediaBytesLookWrong(bytes) {
-  if (!bytes?.length || bytes.length < 256) return "下载到的音视频为空或过短";
-  if (bytes[0] === 0x3c) return "音视频地址返回了网页而不是媒体文件";
-  if (bytes[0] === 0x7b) {
+function isDouyinLikeMediaUrl(url) {
+  return /douyin|douyinvod|bytecdn|snssdk|zjcdn|ixigua/i.test(String(url || ""));
+}
+
+function parseDouyinApiError(bytes) {
+  if (!bytes?.length || bytes[0] !== 0x7b) return "";
+  try {
+    const text = new TextDecoder().decode(bytes.subarray(0, Math.min(bytes.length, 8192)));
+    const body = JSON.parse(text);
+    if (body?.status_code != null && body.status_code !== 0) {
+      const tip = String(body.status_msg || body.message || "").trim();
+      return `音视频接口返回错误 ${body.status_code}${tip ? `：${tip}` : ""}`;
+    }
+  } catch {
     const head = new TextDecoder().decode(bytes.subarray(0, 180));
     if (/error|status_code|status_msg/i.test(head)) return "音视频地址返回了错误信息而不是媒体文件";
   }
   return "";
+}
+
+function mediaBytesLookWrong(bytes, url = "") {
+  const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (!raw?.length || raw.length < 256) return "下载到的音视频为空或过短";
+  if (raw[0] === 0x3c) return "音视频地址返回了网页而不是媒体文件";
+  const apiErr = parseDouyinApiError(raw);
+  if (apiErr) return apiErr;
+
+  let body = trimToMp4Start(raw);
+  if (body[0] === 0x46 && body[1] === 0x4c && body[2] === 0x56) {
+    return "下载到的是 FLV 流，当前仅支持 MP3/M4A/WAV/MP4，请刷新后重试或手动粘贴口播";
+  }
+
+  const sniff = sniffAudioContainer(body);
+  if (sniff === "mp3" || sniff === "wav" || sniff === "ogg") return "";
+
+  const expectMp4 = sniff === "mp4" || sniff === "m4a" || isDouyinLikeMediaUrl(url);
+  if (expectMp4) {
+    const issue = mp4MediaLooksUsable(body);
+    if (issue) return issue;
+    return "";
+  }
+
+  if (isDouyinLikeMediaUrl(url)) {
+    const magic = body.length >= 8 ? String.fromCharCode(body[4], body[5], body[6], body[7]) : "????";
+    return `下到的不是 MP4 音轨（魔数 ${magic}），可能是播放器缓存分片`;
+  }
+  return "";
+}
+
+function humanFetchError(error) {
+  const msg = String(error?.message || error || "");
+  if (/failed to fetch|networkerror|network error|load failed/i.test(msg)) {
+    return new Error(
+      "网络请求失败（Failed to fetch）。请保持抖音作品页已打开并登录，刷新后重试；仍失败可手动粘贴口播。"
+    );
+  }
+  return error instanceof Error ? error : new Error(msg);
+}
+
+/** 只有抖音主站 play 接口能在作品页同源 fetch；CDN 跨域会 Failed to fetch。 */
+function shouldUseTabFallback(url) {
+  try {
+    const u = new URL(String(url || ""));
+    return /(^|\.)douyin\.com$/i.test(u.hostname) && /\/aweme\/v1\/play\/?/i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function shouldRetryInPage(message) {
+  return /缺少 ftyp|不是 MP4|魔数|播放器|不是媒体|接口返回错误|HTTP 403|HTTP 40|failed to fetch|networkerror/i.test(
+    String(message || "")
+  );
+}
+
+async function cookieHeaderForUrl(url) {
+  const cookies = globalThis.chrome?.cookies;
+  if (!cookies?.getAll) return "";
+  try {
+    if (!/douyin|snssdk|iesdouyin|xiaohongshu|xhscdn/i.test(String(url || ""))) return "";
+    const { protocol, host } = new URL(url);
+    const list = await cookies.getAll({ url: `${protocol}//${host}/` });
+    if (!list?.length) return "";
+    return list.map((c) => `${c.name}=${c.value}`).join("; ");
+  } catch {
+    return "";
+  }
+}
+
+async function enrichInit(url, init = {}) {
+  const headers = { ...(init.headers || {}) };
+  const cookie = await cookieHeaderForUrl(url);
+  if (cookie) headers.Cookie = cookie;
+  headers.Referer = refererForMediaUrl(url);
+  return { ...init, headers };
+}
+
+async function mediaFetch(url, init = {}) {
+  try {
+    return await fetch(url, await enrichInit(url, init));
+  } catch (e) {
+    throw humanFetchError(e);
+  }
+}
+
+function parseContentRangeTotal(header) {
+  const m = String(header || "").match(/\/(\d+)\s*$/);
+  return m ? Number(m[1]) : 0;
+}
+
+function parseContentRangeStart(header) {
+  const m = String(header || "").match(/^bytes=(\d+)-/);
+  return m ? Number(m[1]) : 0;
+}
+
+function makeMediaFetchInit() {
+  const baseInit = {
+    credentials: "include",
+    redirect: "follow",
+    cache: "no-store",
+  };
+  if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
+    baseInit.signal = AbortSignal.timeout(90000);
+  }
+  return baseInit;
 }
 
 async function withMediaReferer(url, run) {
@@ -33,7 +159,7 @@ async function withMediaReferer(url, run) {
             },
             condition: {
               initiatorDomains: [extensionId],
-              resourceTypes: ["xmlhttprequest"],
+              resourceTypes: ["xmlhttprequest", "other", "media"],
             },
           },
         ],
@@ -52,42 +178,250 @@ async function withMediaReferer(url, run) {
   }
 }
 
+async function fetchRange(target, baseInit, rangeHeader) {
+  return mediaFetch(target, {
+    ...baseInit,
+    headers: { ...(baseInit.headers || {}), Range: rangeHeader },
+  });
+}
+
+async function probeTotalSize(target, baseInit) {
+  try {
+    const headRes = await mediaFetch(target, { ...baseInit, method: "HEAD" });
+    if (headRes.ok) {
+      const len = Number(headRes.headers.get("content-length") || 0);
+      if (len > 0) return len;
+    }
+  } catch {
+    /* 部分 CDN 不支持 HEAD */
+  }
+  try {
+    const res = await fetchRange(target, baseInit, "bytes=0-0");
+    const total = parseContentRangeTotal(res.headers.get("content-range"));
+    if (total > 0) return total;
+  } catch {
+    /* ignore */
+  }
+  return 0;
+}
+
+async function downloadByRanges(target, baseInit, total, maxBytes) {
+  if (total > maxBytes) {
+    throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
+  }
+  const out = new Uint8Array(total);
+  let written = 0;
+  while (written < total) {
+    const end = Math.min(total - 1, written + RANGE_CHUNK_BYTES - 1);
+    const res = await fetchRange(target, baseInit, `bytes=${written}-${end}`);
+    if (!(res.ok || res.status === 206)) {
+      throw new Error(`分段下载音视频失败 HTTP ${res.status}`);
+    }
+    const chunk = new Uint8Array(await res.arrayBuffer());
+    if (!chunk.length) break;
+    const at = written;
+    out.set(chunk, at);
+    written += chunk.length;
+    const want = end - at + 1;
+    if (chunk.length < want) break;
+  }
+  return out.subarray(0, written);
+}
+
+/** ftyp 在头、moov 常在尾的抖音 MP4：先探总长再分段拉全文件。 */
+async function ensureCompleteMp4(target, baseInit, bytes, maxBytes) {
+  if (mp4HasMoov(bytes)) return bytes;
+  if (!mp4HasFtyp(bytes)) return bytes;
+
+  let total = await probeTotalSize(target, baseInit);
+  if (total > bytes.length && total <= maxBytes) {
+    try {
+      return await downloadByRanges(target, baseInit, total, maxBytes);
+    } catch {
+      /* 继续尝试尾段探测 */
+    }
+  }
+
+  const tailRes = await fetchRange(target, baseInit, `bytes=-${TAIL_PROBE_BYTES}`);
+  if (!(tailRes.ok || tailRes.status === 206)) return bytes;
+  const tailBytes = new Uint8Array(await tailRes.arrayBuffer());
+  const tailTotal =
+    parseContentRangeTotal(tailRes.headers.get("content-range")) || total;
+  const tailStart =
+    parseContentRangeStart(tailRes.headers.get("content-range")) ||
+    Math.max(0, tailTotal - tailBytes.length);
+
+  if (mp4HasMoov(tailBytes) && tailTotal > bytes.length && tailTotal <= maxBytes) {
+    try {
+      return await downloadByRanges(target, baseInit, tailTotal, maxBytes);
+    } catch {
+      /* 尽量用头+尾拼出可解析文件 */
+    }
+  }
+
+  if (tailTotal > 0 && tailStart >= bytes.length) {
+    const merged = new Uint8Array(tailTotal);
+    merged.set(bytes, 0);
+    merged.set(tailBytes, tailStart);
+    if (mp4HasMoov(merged)) return merged;
+  }
+
+  if (tailTotal > bytes.length && tailTotal <= maxBytes) {
+    try {
+      return await downloadByRanges(target, baseInit, tailTotal, maxBytes);
+    } catch {
+      return bytes;
+    }
+  }
+
+  return bytes;
+}
+
 /** 用扩展自己的网络权限把直链下到本地。豆包服务器拉抖音 CDN 会 45000006。 */
 export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES } = {}) {
   const target = String(url || "").trim();
   if (!/^https?:\/\//i.test(target)) throw new Error("音视频地址不是 http(s) 链接");
 
   return withMediaReferer(target, async () => {
-    const init = {
-      credentials: "include",
-      redirect: "follow",
-      cache: "no-store",
-    };
-    if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
-      init.signal = AbortSignal.timeout(45000);
-    }
+    const baseInit = makeMediaFetchInit();
+
     let res;
-    try {
-      res = await fetch(target, init);
-    } catch (e) {
-      const msg = String(e?.message || e);
-      if (/aborted|timeout|timed out/i.test(msg)) throw new Error("下载音视频超时，请刷新作品页后重试");
-      throw new Error(`下载音视频失败：${msg}`);
+    let offset = 0;
+    let expectedTotal = 0;
+    const parts = [];
+
+    for (let part = 0; part < MAX_DOWNLOAD_PARTS; part++) {
+      const init = { ...baseInit, headers: {} };
+      if (offset > 0) init.headers.Range = `bytes=${offset}-`;
+
+      try {
+        res = await mediaFetch(target, init);
+      } catch (e) {
+        const msg = String(e?.message || e);
+        if (/aborted|timeout|timed out/i.test(msg)) throw new Error("下载音视频超时，请刷新作品页后重试");
+        throw humanFetchError(e);
+      }
+
+      if (offset === 0 && !res.ok) throw new Error(`本机下载音视频失败 HTTP ${res.status}`);
+      if (offset > 0 && res.status !== 206 && res.status !== 200) {
+        throw new Error(`本机续传音视频失败 HTTP ${res.status}`);
+      }
+
+      if (offset === 0) {
+        const type = String(res.headers.get("content-type") || "").toLowerCase();
+        if (type.includes("text/html") || type.includes("application/json")) {
+          throw new Error(`音视频地址返回的不是媒体（${type.split(";")[0]}）`);
+        }
+      }
+
+      const rangeTotal = parseContentRangeTotal(res.headers.get("content-range"));
+      const declared = Number(res.headers.get("content-length") || 0);
+      if (rangeTotal > 0) expectedTotal = rangeTotal;
+      else if (offset === 0 && declared > 0 && res.status === 200) expectedTotal = declared;
+      else if (offset > 0 && declared > 0) {
+        expectedTotal = Math.max(expectedTotal, offset + declared);
+      }
+
+      if (expectedTotal > maxBytes) {
+        throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
+      }
+
+      const buf = await res.arrayBuffer();
+      if (!buf.byteLength && offset === 0) throw new Error("下载到的音视频为空");
+      if (buf.byteLength) parts.push(new Uint8Array(buf));
+      offset += buf.byteLength;
+
+      if (expectedTotal > 0 && offset >= expectedTotal) break;
+      if (!expectedTotal && res.status === 200) break;
+      if (!buf.byteLength) break;
+      if (expectedTotal > 0 && offset < expectedTotal) continue;
+      break;
     }
-    if (!res.ok) throw new Error(`本机下载音视频失败 HTTP ${res.status}`);
-    const type = String(res.headers.get("content-type") || "").toLowerCase();
-    if (type.includes("text/html") || type.includes("application/json")) {
-      throw new Error(`音视频地址返回的不是媒体（${type.split(";")[0]}）`);
+
+    let bytes;
+    if (parts.length === 1) bytes = parts[0];
+    else {
+      const totalLen = parts.reduce((n, p) => n + p.length, 0);
+      bytes = new Uint8Array(totalLen);
+      let o = 0;
+      for (const p of parts) {
+        bytes.set(p, o);
+        o += p.length;
+      }
     }
-    const declared = Number(res.headers.get("content-length") || 0);
-    if (declared > maxBytes) throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
-    const buf = await res.arrayBuffer();
-    if (buf.byteLength > maxBytes) {
+
+    if (bytes.byteLength > maxBytes) {
       throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
     }
-    const bytes = new Uint8Array(buf);
-    const wrong = mediaBytesLookWrong(bytes);
+
+    bytes = trimToMp4Start(bytes);
+    bytes = await ensureCompleteMp4(target, baseInit, bytes, maxBytes);
+
+    const wrong = mediaBytesLookWrong(bytes, target);
     if (wrong) throw new Error(wrong);
     return bytes;
   });
+}
+
+async function fetchMediaBytesFromTab(tabId, url, maxBytes) {
+  if (!chrome.scripting?.executeScript) {
+    throw new Error("当前环境不支持页面内下载，请重新加载扩展后重试");
+  }
+  let rows;
+  try {
+    rows = await chrome.scripting.executeScript({
+      target: { tabId },
+      world: "MAIN",
+      func: async (mediaUrl, limit) => {
+        const res = await fetch(mediaUrl, {
+          credentials: "include",
+          redirect: "follow",
+          cache: "no-store",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const buf = await res.arrayBuffer();
+        if (!buf.byteLength) throw new Error("下载到的音视频为空");
+        if (buf.byteLength > limit) throw new Error("TOO_LARGE");
+        const bytes = new Uint8Array(buf);
+        let binary = "";
+        const step = 0x8000;
+        for (let i = 0; i < bytes.length; i += step) {
+          binary += String.fromCharCode(...bytes.subarray(i, i + step));
+        }
+        return btoa(binary);
+      },
+      args: [url, maxBytes],
+    });
+  } catch (e) {
+    throw humanFetchError(e);
+  }
+  const row = rows?.[0];
+  if (row?.error) throw humanFetchError(new Error(row.error.message || "作品页内下载失败"));
+  if (!row?.result) throw new Error("作品页内下载未返回数据");
+
+  return withMediaReferer(url, async () => {
+    const baseInit = makeMediaFetchInit();
+    let bytes = bytesFromBase64(row.result);
+    if (bytes.byteLength > maxBytes) {
+      throw new Error("音视频超过 30MB，无法直传识别。请换较短的视频，或手动粘贴口播");
+    }
+    bytes = trimToMp4Start(bytes);
+    bytes = await ensureCompleteMp4(url, baseInit, bytes, maxBytes);
+    const wrong = mediaBytesLookWrong(bytes, url);
+    if (wrong) throw new Error(wrong);
+    return bytes;
+  });
+}
+
+/** 扩展后台拉取失败时，改由作品页同源 fetch（带登录 Cookie）。 */
+export async function downloadMediaBytesWithTabFallback(url, { maxBytes = MAX_MEDIA_BYTES, tabId } = {}) {
+  try {
+    return await downloadMediaBytes(url, { maxBytes });
+  } catch (e) {
+    const msg = String(e?.message || e);
+    if (!tabId || !shouldUseTabFallback(url) || !shouldRetryInPage(msg)) {
+      throw humanFetchError(e);
+    }
+    return fetchMediaBytesFromTab(tabId, url, maxBytes);
+  }
 }

@@ -9,7 +9,7 @@ function storageApi(storage) {
   return storage || globalThis.chrome?.storage?.local;
 }
 
-export function normalizePageCacheKey(rawUrl) {
+export function normalizePageCacheKey(rawUrl, contentId = "") {
   let url;
   try {
     url = new URL(String(rawUrl || ""));
@@ -22,15 +22,17 @@ export function normalizePageCacheKey(rawUrl) {
   let path = url.pathname || "/";
   path = path.replace(/\/+$/, "") || "/";
 
+  const extraId = String(contentId || "").trim();
   // 抖音作品弹层可能出现在用户页/搜索页，URL 不同但 modal_id 是同一个作品。
   const douyinContentId =
-    url.searchParams.get("modal_id") || url.searchParams.get("aweme_id");
+    extraId || url.searchParams.get("modal_id") || url.searchParams.get("aweme_id");
   if (
     host === "douyin.com" &&
     douyinContentId &&
     !/^\/(?:video|note)\/[^/]+$/.test(path)
   ) {
-    return `douyin.com/video/${douyinContentId}`;
+    const base = `douyin.com/video/${douyinContentId}`;
+    return extraId && extraId !== douyinContentId ? `${base}#aweme:${extraId}` : base;
   }
 
   const kept = [];
@@ -38,11 +40,19 @@ export function normalizePageCacheKey(rawUrl) {
     const value = url.searchParams.get(key);
     if (value) kept.push(`${key}=${value}`);
   }
-  return `${host}${path}${kept.length ? `?${kept.join("&")}` : ""}`;
+  let base = `${host}${path}${kept.length ? `?${kept.join("&")}` : ""}`;
+  if (
+    extraId &&
+    host.includes("douyin") &&
+    !/^\/(?:video|note)\/\d+/.test(path)
+  ) {
+    base += `#aweme:${extraId}`;
+  }
+  return base;
 }
 
-export async function loadCachedPage(url, storage = storageApi()) {
-  const key = normalizePageCacheKey(url);
+export async function loadCachedPage(url, storage = storageApi(), contentId = "") {
+  const key = normalizePageCacheKey(url, contentId);
   if (!key || !storage?.get) return null;
   const data = await storage.get(PREFIX + key);
   const entry = data?.[PREFIX + key];
@@ -51,7 +61,7 @@ export async function loadCachedPage(url, storage = storageApi()) {
 }
 
 export async function saveCachedPage(url, workspace, storage = storageApi()) {
-  const key = normalizePageCacheKey(url);
+  const key = normalizePageCacheKey(url, workspace?.contentId || "");
   if (!key || !workspace || !storage?.set) return null;
 
   const entry = {
@@ -78,8 +88,8 @@ export async function saveCachedPage(url, workspace, storage = storageApi()) {
   return entry;
 }
 
-export async function removeCachedPage(url, storage = storageApi()) {
-  const key = normalizePageCacheKey(url);
+export async function removeCachedPage(url, storage = storageApi(), contentId = "") {
+  const key = normalizePageCacheKey(url, contentId);
   if (!key || !storage?.remove) return false;
   await storage.remove(PREFIX + key);
   const indexData = await storage.get(INDEX_KEY);

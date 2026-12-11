@@ -10,6 +10,9 @@ import {
   extractStickerTexts,
   extractMediaUrlFromAweme,
   collectMediaCandidatesFromAweme,
+  buildDouyinPlayUrlsFromUri,
+  rankDouyinMediaUrl,
+  sanitizeDouyinPlayUrl,
   guessMediaFormat,
   parseSubtitleText,
   stripHashtags,
@@ -149,6 +152,40 @@ describe("collectMediaCandidatesFromAweme", () => {
     assert.equal(list[0].kind, "video");
     assert.equal(list[0].format, "mp4");
     assert.equal(list.at(-1).kind, "music");
+  });
+
+  it("prefers signed play url over unsigned uri link", () => {
+    const list = collectMediaCandidatesFromAweme({
+      video: {
+        play_addr: {
+          uri: "v0300fg10000test",
+          url_list: [
+            "https://aweme.snssdk.com/aweme/v1/play/?video_id=v0300test&ratio=720p&signature=abc",
+            "https://v3-web.douyinvod.com/abc",
+          ],
+        },
+      },
+    });
+    assert.match(list[0].url, /signature=abc/);
+    assert.ok(rankDouyinMediaUrl(list[0].url) < rankDouyinMediaUrl(list.at(-1).url));
+  });
+});
+
+describe("sanitizeDouyinPlayUrl", () => {
+  it("strips watermark and logo params", () => {
+    const cleaned = sanitizeDouyinPlayUrl(
+      "https://aweme.snssdk.com/aweme/v1/playwm/?video_id=abc&logo_name=aweme_diversion_search"
+    );
+    assert.match(cleaned, /\/play\/?/);
+    assert.ok(!cleaned.includes("logo_name"));
+  });
+});
+
+describe("buildDouyinPlayUrlsFromUri", () => {
+  it("builds douyin and snssdk play links", () => {
+    const urls = buildDouyinPlayUrlsFromUri("vid123");
+    assert.ok(urls.some((u) => u.includes("www.douyin.com")));
+    assert.ok(urls.some((u) => u.includes("aweme.snssdk.com")));
   });
 });
 

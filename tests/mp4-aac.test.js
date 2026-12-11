@@ -1,6 +1,11 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { explainAacExtract, extractAacTrack } from "../shared/mp4-aac.js";
+import {
+  explainAacExtract,
+  extractAacTrack,
+  mp4MediaLooksUsable,
+  trimToMp4Start,
+} from "../shared/mp4-aac.js";
 import { sniffAudioContainer } from "../shared/asr.js";
 
 function u32(n) {
@@ -85,6 +90,9 @@ describe("extractAacTrack", () => {
     const noMoov = new Uint8Array(64);
     noMoov.set([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70], 0);
     assert.match(explainAacExtract(noMoov), /没有 moov/);
+    const junk = new Uint8Array(512);
+    junk.set([0, 0, 0, 8, 0x32, 0x34, 0x69, 0x77], 0);
+    assert.match(explainAacExtract(junk), /不是 MP4/);
   });
 
   it("finds esds nested in wave and accepts HE-AAC", () => {
@@ -96,6 +104,20 @@ describe("extractAacTrack", () => {
     assert.equal(track.adts[0], 0xff);
     assert.equal(track.adts[2], 0x50);
     assert.deepEqual([...track.adts.subarray(7)], [...frame]);
+  });
+
+  it("reports missing moov for truncated mp4", () => {
+    const noMoov = new Uint8Array(512);
+    noMoov.set([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70], 0);
+    assert.match(mp4MediaLooksUsable(noMoov), /没有 moov/);
+  });
+
+  it("skips junk before ftyp", () => {
+    const frame = Uint8Array.of(1, 2, 3, 4, 5, 6, 7, 8, 9);
+    const junk = new Uint8Array(120);
+    junk.fill(0xab);
+    const trimmed = trimToMp4Start(concat([junk, sampleMp4(frame)]));
+    assert.ok(extractAacTrack(trimmed));
   });
 
   it("finds moov after a junk prefix", () => {

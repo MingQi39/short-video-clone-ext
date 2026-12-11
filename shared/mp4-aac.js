@@ -424,20 +424,59 @@ function buildM4a(frames, info) {
  */
 const DEFAULT_ASC = Uint8Array.of(0x12, 0x10);
 
+/** 部分 CDN 响应前会带几十字节噪声，再往后排才是 ftyp。 */
+export function trimToMp4Start(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  if (u8.length >= 12 && fourcc(u8, 4) === "ftyp") return u8;
+  const view = viewOf(u8);
+  const limit = Math.min(u8.length, 256 * 1024);
+  for (let i = 4; i + 8 <= limit; i++) {
+    if (fourcc(u8, i) !== "ftyp") continue;
+    const size = view.getUint32(i - 4);
+    if (size >= 8 && size <= limit - (i - 4)) return u8.subarray(i - 4);
+  }
+  return u8;
+}
+
+export function mp4HasFtyp(bytes) {
+  const u8 = trimToMp4Start(bytes);
+  return u8.length >= 12 && fourcc(u8, 4) === "ftyp";
+}
+
+export function mp4HasMoov(bytes) {
+  const u8 = trimToMp4Start(bytes);
+  return Boolean(findMoov(u8));
+}
+
+/** 有效 MP4 至少应有 ftyp；抽音轨还需要 moov。 */
+export function mp4MediaLooksUsable(bytes) {
+  const u8 = trimToMp4Start(bytes);
+  if (u8.length < 256) return "下载到的音视频为空或过短";
+  if (fourcc(u8, 4) !== "ftyp") return "下载结果不是 MP4（缺少 ftyp）";
+  if (!findMoov(u8)) {
+    const kb = Math.max(1, Math.round(u8.length / 1024));
+    return `下到 ${kb}KB 的 MP4 里没有 moov，像是未下完或拿错了地址`;
+  }
+  return "";
+}
+
 export function explainAacExtract(bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
   const kb = Math.max(1, Math.round(u8.length / 1024));
   if (u8.length < 32) return `下到的文件只有 ${u8.length} 字节，不是完整视频`;
   const head = fourcc(u8, 4);
   const moov = findMoov(u8);
-  if (!moov) return `下到了 ${kb}KB（开头 ${head}），文件里没有 moov，抽不出音轨`;
+  if (head !== "ftyp") {
+    return `下到了 ${kb}KB（魔数 ${head}），不是 MP4，像是播放器分片或无效地址`;
+  }
+  if (!moov) return `下到了 ${kb}KB 的 MP4 里没有 moov，可能未下完（抖音常见 moov 在文件尾）`;
   const mp4a = findFourccBox(u8, moov.start, moov.end, "mp4a");
   if (!mp4a) return `下到了 ${kb}KB 的 MP4，但里面没有 AAC（mp4a）音轨`;
   return `下到了 ${kb}KB，找到了 mp4a，但采样表读不出来`;
 }
 
 export function extractAacTrack(bytes) {
-  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  const u8 = trimToMp4Start(bytes);
   if (u8.length < 32) return null;
   const moov = findMoov(u8);
   if (!moov) return null;
