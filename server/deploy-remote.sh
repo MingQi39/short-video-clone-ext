@@ -22,14 +22,42 @@ echo "==> 准备远端目录 $REMOTE_DIR"
 "${SSH[@]}" "mkdir -p '$REMOTE_DIR'"
 
 echo "==> 上传 server 代码"
-tar -C "$ROOT/server" -czf - \
-  Dockerfile docker-compose.yml package.json src .env.example README.md \
-  | "${SSH[@]}" "tar -C '$REMOTE_DIR' -xzf -"
-
-# 本地生成密钥文件（不覆盖远端已有 .env）
+STAGE="$(mktemp -d)"
 ENV_LOCAL="$(mktemp)"
-cleanup() { rm -f "$ENV_LOCAL"; }
+cleanup() { rm -rf "$STAGE"; rm -f "$ENV_LOCAL"; }
 trap cleanup EXIT
+
+mkdir -p "$STAGE/server" "$STAGE/shared"
+cp "$ROOT/server/Dockerfile" "$ROOT/server/package.json" "$ROOT/server/.env.example" "$ROOT/server/README.md" "$STAGE/server/"
+cp -R "$ROOT/server/src" "$ROOT/server/web" "$STAGE/server/"
+for f in favorites.js published.js creator-stats.js performance-advice.js script-text.js markdown-lite.js providers.js; do
+  cp "$ROOT/shared/$f" "$STAGE/shared/$f"
+done
+cat >"$STAGE/docker-compose.yml" <<'YAML'
+services:
+  sync:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    container_name: short-video-clone-sync
+    ports:
+      - "${SYNC_PORT:-8787}:8787"
+    environment:
+      PORT: "8787"
+      DATA_DIR: /data
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY}
+      JWT_SECRET: ${JWT_SECRET:-}
+      DEFAULT_USERNAME: ${DEFAULT_USERNAME:-hmq}
+      DEFAULT_PASSWORD: ${DEFAULT_PASSWORD:-qwer.123}
+      SYNC_TOKEN: ${SYNC_TOKEN:-}
+    volumes:
+      - sync-data:/data
+    restart: unless-stopped
+
+volumes:
+  sync-data:
+YAML
+COPYFILE_DISABLE=1 tar -C "$STAGE" -czf - . | "${SSH[@]}" "tar -C '$REMOTE_DIR' -xzf -"
 
 if "${SSH[@]}" "test -f '$REMOTE_DIR/.env'"; then
   echo "==> 远端已有 .env，保留不覆盖"
@@ -78,5 +106,6 @@ EOF
 echo
 echo "部署完成。扩展里："
 echo "  同步服务地址: https://ops.houmq.cn/sv-sync"
+echo "  手机网页: https://ops.houmq.cn/sv-sync/app"
 echo "  直连 IP: http://43.143.251.51:${SYNC_PORT}"
 echo "  账号登录: hmq / qwer.123"

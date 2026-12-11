@@ -9,6 +9,7 @@ import { createNicheStore } from "./niche-store.js";
 import { createUserStore } from "./users.js";
 import { createSessionStore } from "./sessions.js";
 import { signAccessToken, verifyAccessToken } from "./jwt.js";
+import { tryServeWebApp } from "./web-app.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
@@ -143,8 +144,18 @@ const server = http.createServer(async (req, res) => {
     const pathName = url.pathname.replace(/\/+$/, "") || "/";
 
     if (req.method === "GET" && (pathName === "/health" || pathName === "/")) {
-      sendJson(res, 200, { ok: true, service: "short-video-clone-sync", ts: Date.now() });
+      sendJson(res, 200, {
+        ok: true,
+        service: "short-video-clone-sync",
+        app: "/app",
+        ts: Date.now(),
+      });
       return;
+    }
+
+    if (req.method === "GET" || req.method === "HEAD") {
+      const served = await tryServeWebApp(req, res, url.pathname, url.search);
+      if (served) return;
     }
 
     if (req.method === "POST" && pathName === "/v1/auth/login") {
@@ -421,5 +432,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`[sync-server] listening on :${PORT} data=${DATA_DIR} auth=user-login`);
+  console.log(`[sync-server] listening on :${PORT} data=${DATA_DIR} auth=user-login web=/app`);
 });

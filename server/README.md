@@ -17,6 +17,28 @@ docker compose up -d --build
 curl http://127.0.0.1:8787/health
 ```
 
+## 手机网页
+
+收藏、数据、经验库、设置可以在手机浏览器里看。页面由同步服务一起提供，读的是已登录账号的云端快照。
+
+部署后打开：
+
+- `https://ops.houmq.cn/sv-sync/app`
+- 或本机 `http://127.0.0.1:8787/app`
+
+用扩展里同一个用户名和密码登录。生成文案、读取创作者中心仍在电脑扩展里做；扩展同步成功后，手机点刷新即可看到。
+
+密钥默认打码。网页只读，不在手机上改设置。
+
+本地不用 Docker 时，在 `server/` 里 `node src/index.js` 即可，静态页会去读上一级 `shared/`。
+
+Docker 从**仓库根目录**作为构建上下文（`server/docker-compose.yml` 已配置），直接：
+
+```bash
+cd server
+docker compose up -d --build
+```
+
 ## 环境变量
 
 | 变量 | 说明 |

@@ -1,6 +1,8 @@
 services:
   sync:
-    build: .
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
     container_name: short-video-clone-sync
     ports:
       - "${SYNC_PORT:-8787}:8787"
