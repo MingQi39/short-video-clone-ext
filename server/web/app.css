@@ -531,6 +531,72 @@ pre.prompt {
 
 .pick-score span { color: var(--muted); font-size: 14px; }
 
+
+/* —— 选品打分标准：默认收起 —— */
+.pick-criteria-fold {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.pick-criteria-fold > summary {
+  padding: 12px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+  min-height: 44px;
+}
+
+.pick-criteria-fold > summary::-webkit-details-marker { display: none; }
+
+.pick-criteria-fold-title { flex: 0 0 auto; }
+
+.pick-criteria-fold-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pick-criteria-fold > summary::after {
+  content: "展开";
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pick-criteria-fold[open] > summary::after { content: "收起"; }
+
+.pick-criteria-fold-body {
+  padding: 0 14px 14px;
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.pick-criteria-fold .pick-criteria-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+}
+
+.pick-criteria-fold .pick-criteria {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
 .pick-criteria {
   margin: 0;
   padding: 10px 12px 12px;

@@ -63,6 +63,20 @@ export function renderCriteriaFields(selected) {
   return html;
 }
 
+/** 收起时摘要：已选几条打分标准。 */
+export function criteriaSelectionLabel(selected) {
+  const total = PICK_CRITERIA.length;
+  const known = new Set(PICK_CRITERIA.map((item) => item.id));
+  const ids = Array.isArray(selected)
+    ? selected.map((id) => String(id || "").trim()).filter((id) => known.has(id))
+    : PICK_CRITERIA.map((item) => item.id);
+  const unique = [...new Set(ids)];
+  const n = unique.length;
+  if (n === total) return `已全选 ${total} 项`;
+  if (n === 0) return "未选任何项";
+  return `已选 ${n}/${total}`;
+}
+
 
 export function normalizePickImages(images) {
   const list = (Array.isArray(images) ? images : []).map((item) => String(item || "").trim()).filter(Boolean);

@@ -17,7 +17,7 @@ import { scriptDetailMarkdown, scriptPlainText } from "./vendor/script-text.js";
 import { escapeHtml, renderMarkdownLite } from "./vendor/markdown-lite.js";
 import { getProvider, resolveApiBaseUrl } from "./vendor/providers.js";
 import { compressPickImage } from "./vendor/pick-image.js";
-import { PICK_CRITERIA, renderCriteriaFields, renderPickHtml } from "./vendor/pick-product.js";
+import { PICK_CRITERIA, criteriaSelectionLabel, renderCriteriaFields, renderPickHtml } from "./vendor/pick-product.js";
 
 const SESSION_KEY = "sv-web-auth";
 const USER_KEY = "sv-web-username";
@@ -475,7 +475,7 @@ function renderPick() {
     .join("");
   $("panel").innerHTML = `
     <div class="page-head"><h2>选品</h2><span>${pickShots.length ? `${pickShots.length} 张` : ""}</span></div>
-    <p class="hint">一次评一个品。勾选要算的打分标准，只按勾上的打分；没勾的不计分，也不会因此否决。默认全选。</p>
+    <p class="hint">一次评一个品。点开「打分标准」勾选要算的项；只按勾上的打分，没勾的不计分，也不会因此否决。默认全选。</p>
     <p class="hint">找的时候可以先看这三眼，不过就划走，过了再截图：</p>
     <ol class="pick-glance">
       <li>热度：曲线末尾还在往上；转化率下限不低于 5%；带货人数没过 5000</li>
@@ -485,14 +485,21 @@ function renderPick() {
     <label class="pick-label">你的赛道
       <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
     </label>
-    <fieldset class="pick-criteria">
-      <legend>打分标准</legend>
-      <div class="pick-criteria-actions">
-        <button type="button" id="pick-criteria-all">全选</button>
-        <button type="button" id="pick-criteria-none">清空</button>
+    <details class="pick-criteria-fold" id="pick-criteria-fold">
+      <summary>
+        <span class="pick-criteria-fold-title">打分标准</span>
+        <span id="pick-criteria-summary" class="pick-criteria-fold-meta">${criteriaSelectionLabel(currentPickCriteria())}</span>
+      </summary>
+      <div class="pick-criteria-fold-body">
+        <p class="hint">勾选会自动记住；点「保存设置」也会收起面板。</p>
+        <div class="pick-criteria-actions">
+          <button type="button" id="pick-criteria-all">全选</button>
+          <button type="button" id="pick-criteria-none">清空</button>
+          <button type="button" id="pick-criteria-save" class="primary">保存设置</button>
+        </div>
+        <div id="pick-criteria" class="pick-criteria">${renderCriteriaFields(currentPickCriteria())}</div>
       </div>
-      <div id="pick-criteria">${renderCriteriaFields(currentPickCriteria())}</div>
-    </fieldset>
+    </details>
     <div class="pick-upload">
       <label class="pick-file">添加截图
         <input id="pick-files" type="file" accept="image/*" multiple />
@@ -513,15 +520,34 @@ function renderPick() {
   $("panel").querySelector("#pick-criteria").addEventListener("change", () => {
     pickCriteria = readPickCriteria($("panel"));
     localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
+    const meta = $("panel").querySelector("#pick-criteria-summary");
+    if (meta) meta.textContent = criteriaSelectionLabel(pickCriteria);
   });
   $("panel").querySelector("#pick-criteria-all").addEventListener("click", () => {
     pickCriteria = PICK_CRITERIA.map((item) => item.id);
     localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
     renderPick();
+    const fold = $("panel").querySelector("#pick-criteria-fold");
+    if (fold) fold.open = true;
   });
   $("panel").querySelector("#pick-criteria-none").addEventListener("click", () => {
     pickCriteria = [];
     localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
+    renderPick();
+    const fold = $("panel").querySelector("#pick-criteria-fold");
+    if (fold) fold.open = true;
+  });
+  $("panel").querySelector("#pick-criteria-save").addEventListener("click", () => {
+    pickCriteria = readPickCriteria($("panel"));
+    localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
+    if (!pickCriteria.length) {
+      pickNote = "至少选一条打分标准。";
+      renderPick();
+      const fold = $("panel").querySelector("#pick-criteria-fold");
+      if (fold) fold.open = true;
+      return;
+    }
+    pickNote = "打分标准已保存。";
     renderPick();
   });
   $("panel").querySelector("#pick-files").addEventListener("change", async (ev) => {
@@ -577,6 +603,8 @@ async function submitPick() {
   if (!criteria.length) {
     pickNote = "至少选一条打分标准。";
     renderPick();
+    const fold = $("panel").querySelector("#pick-criteria-fold");
+    if (fold) fold.open = true;
     return;
   }
   pickBusy = true;

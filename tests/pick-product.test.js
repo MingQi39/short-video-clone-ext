@@ -5,6 +5,8 @@ import {
   listMissing,
   normalizePickCriteria,
   parseExtractedFacts,
+  PICK_CRITERIA,
+  criteriaSelectionLabel,
   renderCriteriaFields,
   renderPickHtml,
   scorePick,
@@ -516,3 +518,15 @@ describe("选品打分", () => {
     );
   });
 });
+
+describe("criteriaSelectionLabel", () => {
+  it("默认全选、部分选、空选文案正确", () => {
+    assert.equal(criteriaSelectionLabel(undefined), "已全选 " + PICK_CRITERIA.length + " 项");
+    assert.equal(criteriaSelectionLabel(PICK_CRITERIA.map((item) => item.id)), "已全选 " + PICK_CRITERIA.length + " 项");
+    assert.equal(criteriaSelectionLabel(["conversion"]), "已选 1/" + PICK_CRITERIA.length);
+    assert.equal(criteriaSelectionLabel(["conversion", "positive"]), "已选 2/" + PICK_CRITERIA.length);
+    assert.equal(criteriaSelectionLabel([]), "未选任何项");
+    assert.equal(criteriaSelectionLabel(["conversion", "conversion", "不存在"]), "已选 1/" + PICK_CRITERIA.length);
+  });
+});
+

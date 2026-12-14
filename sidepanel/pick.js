@@ -1,7 +1,12 @@
 import { MSG } from "../shared/messages.js";
 import { getSettings } from "../shared/settings.js";
 import { compressPickImage } from "../shared/pick-image.js";
-import { PICK_CRITERIA, renderCriteriaFields, renderPickHtml } from "../shared/pick-product.js";
+import {
+  PICK_CRITERIA,
+  criteriaSelectionLabel,
+  renderCriteriaFields,
+  renderPickHtml,
+} from "../shared/pick-product.js";
 
 const $ = (id) => document.getElementById(id);
 const shots = [];
@@ -83,6 +88,7 @@ $("pick-form").addEventListener("submit", async (ev) => {
   const criteria = selectedCriteria();
   if (!criteria.length) {
     setStatus("至少选一条打分标准。");
+    $("pick-criteria-fold").open = true;
     return;
   }
   const button = $("pick-submit");
@@ -114,12 +120,22 @@ function selectedCriteria() {
   return [...document.querySelectorAll("#pick-criteria input:checked")].map((input) => input.value);
 }
 
+function syncCriteriaSummary(selected = selectedCriteria()) {
+  $("pick-criteria-summary").textContent = criteriaSelectionLabel(selected);
+}
+
 function rememberCriteria() {
-  chrome.storage.local.set({ pickCriteria: selectedCriteria() });
+  const selected = selectedCriteria();
+  chrome.storage.local.set({ pickCriteria: selected });
+  syncCriteriaSummary(selected);
+  return selected;
 }
 
 function paintCriteria(selected) {
   $("pick-criteria").innerHTML = renderCriteriaFields(selected);
+  syncCriteriaSummary(
+    Array.isArray(selected) ? selected : PICK_CRITERIA.map((item) => item.id)
+  );
 }
 
 $("pick-criteria").addEventListener("change", rememberCriteria);
@@ -130,6 +146,16 @@ $("pick-criteria-all").addEventListener("click", () => {
 $("pick-criteria-none").addEventListener("click", () => {
   paintCriteria([]);
   rememberCriteria();
+});
+$("pick-criteria-save").addEventListener("click", () => {
+  const selected = rememberCriteria();
+  if (!selected.length) {
+    setStatus("至少选一条打分标准。");
+    $("pick-criteria-fold").open = true;
+    return;
+  }
+  $("pick-criteria-fold").open = false;
+  setStatus("打分标准已保存。");
 });
 
 const settings = await getSettings();
