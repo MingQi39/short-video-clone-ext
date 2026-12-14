@@ -36,6 +36,7 @@ let pickCriteria = null;
 let pickResultHtml = "";
 let pickBusy = false;
 let pickNote = "";
+let pickIntroOpen = false;
 const PICK_CRITERIA_KEY = "sv-web-pick-criteria";
 
 function loadSession() {
@@ -475,13 +476,21 @@ function renderPick() {
     .join("");
   $("panel").innerHTML = `
     <div class="page-head"><h2>选品</h2><span>${pickShots.length ? `${pickShots.length} 张` : ""}</span></div>
-    <p class="hint">一次评一个品。点开「打分标准」勾选要算的项；只按勾上的打分，没勾的不计分，也不会因此否决。默认全选。</p>
-    <p class="hint">找的时候可以先看这三眼，不过就划走，过了再截图：</p>
-    <ol class="pick-glance">
-      <li>热度：曲线末尾还在往上；转化率下限不低于 5%；带货人数没过 5000</li>
-      <li>商品：已售还没到 10 万；好评率不低于 90%</li>
-      <li>达人：最上面不是旗舰店、专营店、直属号；第一名是视频不是直播；有 LV1 或 LV2 在出单</li>
-    </ol>
+    <details class="pick-intro-fold" id="pick-intro-fold"${pickIntroOpen ? " open" : ""}>
+      <summary>
+        <span class="pick-intro-fold-title">使用说明</span>
+        <span class="pick-intro-fold-meta">怎么打分、先看哪三眼</span>
+      </summary>
+      <div class="pick-intro-fold-body">
+        <p class="hint">一次评一个品。点开「打分标准」勾选要算的项；只按勾上的打分，没勾的不计分，也不会因此否决。默认全选。</p>
+        <p class="hint">找的时候可以先看这三眼，不过就划走，过了再截图：</p>
+        <ol class="pick-glance">
+          <li>热度：曲线末尾还在往上；转化率下限不低于 5%；带货人数没过 5000</li>
+          <li>商品：已售还没到 10 万；好评率不低于 90%</li>
+          <li>达人：最上面不是旗舰店、专营店、直属号；第一名是视频不是直播；有 LV1 或 LV2 在出单</li>
+        </ol>
+      </div>
+    </details>
     <label class="pick-label">你的赛道
       <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
     </label>
@@ -514,6 +523,9 @@ function renderPick() {
     <p id="pick-note" class="hint">${escapeHtml(pickNote)}</p>
     <div id="pick-result">${pickResultHtml}</div>
   `;
+  $("panel").querySelector("#pick-intro-fold").addEventListener("toggle", (ev) => {
+    pickIntroOpen = ev.target.open;
+  });
   $("panel").querySelector("#pick-niche").addEventListener("input", (ev) => {
     pickNiche = ev.target.value;
   });

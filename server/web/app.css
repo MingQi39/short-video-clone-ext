@@ -532,6 +532,59 @@ pre.prompt {
 .pick-score span { color: var(--muted); font-size: 14px; }
 
 
+/* —— 选品使用说明：默认收起 —— */
+.pick-intro-fold {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.pick-intro-fold > summary {
+  padding: 12px 14px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+  min-height: 44px;
+}
+
+.pick-intro-fold > summary::-webkit-details-marker { display: none; }
+
+.pick-intro-fold-title { flex: 0 0 auto; }
+
+.pick-intro-fold-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pick-intro-fold > summary::after {
+  content: "展开";
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.pick-intro-fold[open] > summary::after { content: "收起"; }
+
+.pick-intro-fold-body {
+  padding: 10px 14px 14px;
+  display: grid;
+  gap: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.pick-intro-fold-body .hint { margin: 0; }
+
 /* —— 选品打分标准：默认收起 —— */
 .pick-criteria-fold {
   margin: 0;
