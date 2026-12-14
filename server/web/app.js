@@ -16,10 +16,12 @@ import { tipsForWork } from "./vendor/performance-advice.js";
 import { scriptDetailMarkdown, scriptPlainText } from "./vendor/script-text.js";
 import { escapeHtml, renderMarkdownLite } from "./vendor/markdown-lite.js";
 import { getProvider, resolveApiBaseUrl } from "./vendor/providers.js";
+import { compressPickImage } from "./vendor/pick-image.js";
+import { renderPickHtml } from "./vendor/pick-product.js";
 
 const SESSION_KEY = "sv-web-auth";
 const USER_KEY = "sv-web-username";
-const TABS = ["favorites", "data", "playbook", "settings"];
+const TABS = ["favorites", "data", "playbook", "pick", "settings"];
 
 const $ = (id) => document.getElementById(id);
 
@@ -28,6 +30,11 @@ let snapshot = null;
 let tab = initialTab();
 let showSecrets = false;
 let toastTimer = 0;
+let pickShots = [];
+let pickNiche = null;
+let pickResultHtml = "";
+let pickBusy = false;
+let pickNote = "";
 
 function loadSession() {
   try {
@@ -218,6 +225,7 @@ function renderTab() {
   if (tab === "favorites") renderFavorites();
   else if (tab === "data") renderData();
   else if (tab === "playbook") renderPlaybook();
+  else if (tab === "pick") renderPick();
   else renderSettings();
 }
 
@@ -451,11 +459,115 @@ function paintPlaybook(query) {
     block("我的", own, "还没有自己的经验") + block("正式库", confirmed, "暂无正式条目");
 }
 
+function renderPick() {
+  const settings = payload().settings || {};
+  if (pickNiche == null) pickNiche = String(settings.defaultNiche || "");
+  const thumbs = pickShots
+    .map(
+      (shot, index) => `
+        <figure class="pick-thumb">
+          <img src="${shot.url}" alt="截图 ${index + 1}" />
+          <button type="button" data-remove="${index}">去掉</button>
+        </figure>`
+    )
+    .join("");
+  $("panel").innerHTML = `
+    <div class="page-head"><h2>选品</h2><span>${pickShots.length ? `${pickShots.length} 张` : ""}</span></div>
+    <p class="hint">一次评一个品。数据、渠道、达人、高销量视频可以分多张截图一起传。缺了任何一条要用的信息，就只提示缺什么，不会打分。</p>
+    <label class="pick-label">你的赛道
+      <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
+    </label>
+    <div class="pick-upload">
+      <label class="pick-file">添加截图
+        <input id="pick-files" type="file" accept="image/*" multiple />
+      </label>
+      <span class="hint">一次最多 6 张。用的是已同步的对话模型，模型要能看图。</span>
+    </div>
+    <div id="pick-thumbs" class="pick-thumbs">${thumbs}</div>
+    <button type="button" class="primary" id="pick-submit" ${pickBusy ? "disabled" : ""}>${pickBusy ? "正在识图…" : "识别并打分"}</button>
+    <p id="pick-note" class="hint">${escapeHtml(pickNote)}</p>
+    <div id="pick-result">${pickResultHtml}</div>
+  `;
+  $("panel").querySelector("#pick-niche").addEventListener("input", (ev) => {
+    pickNiche = ev.target.value;
+  });
+  $("panel").querySelector("#pick-files").addEventListener("change", async (ev) => {
+    const files = [...(ev.target.files || [])];
+    ev.target.value = "";
+    const room = 6 - pickShots.length;
+    if (room <= 0) {
+      pickNote = "一次最多 6 张，先去掉几张再加。";
+      renderPick();
+      return;
+    }
+    pickNote = "正在压缩截图…";
+    renderPick();
+    let failed = "";
+    for (const file of files.slice(0, room)) {
+      try {
+        const url = await compressPickImage(file);
+        pickShots.push({ url });
+      } catch (error) {
+        failed = error.message || "这张图读不了";
+      }
+    }
+    if (files.length > room) pickNote = "多出来的图没加上，一次最多 6 张。";
+    else if (failed) pickNote = failed;
+    else pickNote = pickShots.length ? `已选 ${pickShots.length} 张。` : "";
+    renderPick();
+  });
+  $("panel").querySelector("#pick-thumbs").addEventListener("click", (ev) => {
+    const button = ev.target.closest("[data-remove]");
+    if (!button) return;
+    pickShots.splice(Number(button.dataset.remove), 1);
+    pickNote = pickShots.length ? `已选 ${pickShots.length} 张。` : "";
+    renderPick();
+  });
+  $("panel").querySelector("#pick-submit").addEventListener("click", submitPick);
+}
+
+async function submitPick() {
+  if (pickBusy) return;
+  if (!pickShots.length) {
+    pickNote = "先添加这个品的截图。";
+    renderPick();
+    return;
+  }
+  pickBusy = true;
+  pickNote = "正在识图。数据缺了会停下来，不会硬打分。";
+  pickResultHtml = "";
+  renderPick();
+  try {
+    const data = await api("/v1/pick", {
+      method: "POST",
+      token: session.accessToken,
+      body: {
+        images: pickShots.map((shot) => shot.url),
+        niche: String(pickNiche || "").trim(),
+      },
+    });
+    pickResultHtml = renderPickHtml(data.result);
+    pickNote = data.result?.status === "incomplete" ? "信息不够，先别打分。" : "打分完成。每一条都在下面。";
+  } catch (error) {
+    pickNote = error.message || "选品失败";
+  } finally {
+    pickBusy = false;
+    renderPick();
+  }
+}
+
 function maskSecret(value) {
   const text = String(value || "").trim();
   if (!text) return "未填写";
   if (text.length <= 8) return "已填写";
   return `${text.slice(0, 3)}••••${text.slice(-4)}`;
+}
+
+function promptUsageLabel(settings) {
+  const own = settings.promptMode === "replace" || settings.useBuiltinPrompt === false;
+  if (own) return "完全使用自己的 Prompt";
+  if (String(settings.customPrompt || "").trim()) return "内置 Prompt + 补充";
+  return "使用内置 Prompt";
 }
 
 function renderSettings() {
@@ -473,7 +585,7 @@ function renderSettings() {
       ${row("默认赛道", settings.defaultNiche || "未填写")}
       ${row("默认时长", settings.defaultDurationSec ? `${settings.defaultDurationSec} 秒` : "未填写")}
       ${row("爆款合格线", settings.minViralScore == null || settings.minViralScore === "" ? "60" : String(settings.minViralScore))}
-      ${row("默认 Prompt", settings.useBuiltinPrompt === false ? "使用自定义" : "使用内置")}
+      ${row("默认 Prompt", promptUsageLabel(settings))}
     </section>
     <section class="card kv">
       <h3>模型与 API</h3>
@@ -488,8 +600,8 @@ function renderSettings() {
         <button type="button" id="btn-secrets">${showSecrets ? "隐藏密钥" : "显示密钥"}</button>
       </div>
       ${
-        prompt && settings.useBuiltinPrompt === false
-          ? `<div><dt>自定义 Prompt</dt><dd><pre class="prompt">${escapeHtml(prompt)}</pre></dd></div>`
+        prompt
+          ? `<div><dt>${settings.promptMode === "replace" || settings.useBuiltinPrompt === false ? "自己的 Prompt" : "补充要求"}</dt><dd><pre class="prompt">${escapeHtml(prompt)}</pre></dd></div>`
           : ""
       }
     </section>

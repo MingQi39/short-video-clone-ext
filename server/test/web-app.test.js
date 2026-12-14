@@ -38,6 +38,7 @@ describe("web app paths", () => {
     assert.equal(await tryServeWebApp({ method: "GET" }, page, "/app/", ""), true);
     assert.equal(page.status, 200);
     assert.match(page.body.toString("utf8"), /短视频爆款工坊/);
+    assert.match(page.body.toString("utf8"), /data-tab="pick"/);
 
     const script = mockRes();
     assert.equal(await tryServeWebApp({ method: "GET" }, script, "/app/vendor/favorites.js", ""), true);

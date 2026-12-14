@@ -42,6 +42,7 @@ import {
   scriptPlainText,
   scriptSummaryLine,
 } from "../shared/script-text.js";
+import { formatSpokenLengthHint } from "../shared/spoken-length.js";
 import {
   describeOptimizeResult,
   summarizeOptimizeRun,
@@ -80,7 +81,7 @@ let optimizeRun = null;
 /** index -> { tone, text }，标在对应卡片上 */
 let optimizeMarks = new Map();
 let optimizeBusy = false;
-/** 「优化所选未达标」旁的这次修改说明，和扣分原因一起送给模型。 */
+/** 「重新生成所选」旁的这次修改说明，和扣分原因一起送给模型。 */
 let optimizeNote = "";
 /** 本次 Prompt 微调的正文。页面工作区重置不能把它清掉。 */
 let keptPromptOverride = "";
@@ -1211,18 +1212,18 @@ function collectPickedScriptIndices() {
     .filter((i) => i >= 1 && i <= 5);
 }
 
-function syncPickAllFailCheckbox(minScore) {
+function syncPickAllFailCheckbox() {
   const master = $("chk-pick-all-fail");
   if (!master) return;
-  const picks = [...($("scripts")?.querySelectorAll(".script-row-pick") || [])];
-  if (!picks.length) {
+  const fails = [...($("scripts")?.querySelectorAll('.script-row-pick[data-fail="1"]') || [])];
+  if (!fails.length) {
     master.checked = false;
     master.indeterminate = false;
     return;
   }
-  const checked = picks.filter((el) => el.checked).length;
-  master.checked = checked === picks.length;
-  master.indeterminate = checked > 0 && checked < picks.length;
+  const checked = fails.filter((el) => el.checked).length;
+  master.checked = checked === fails.length;
+  master.indeterminate = checked > 0 && checked < fails.length;
 }
 
 function scriptCardHtml(s, minScore, displayRank) {
@@ -1233,13 +1234,14 @@ function scriptCardHtml(s, minScore, displayRank) {
   const reasonRaw = String(s.viralReason || "").trim();
   const reason = reasonRaw ? summarizeText(`评分：${reasonRaw}`, "").text : "";
   const coverLine = scriptCoverLine(s);
+  const length = formatSpokenLengthHint(s?.subtitleScript, currentScriptDurationSec());
   const marked = isTitleMarked(publishedWorks, s.douyinTitle);
   const favored = isScriptFavorited(favoriteScripts, s);
   const optimizing = optimizeRun?.phase === "running" && optimizeRun.indices?.includes(s.index);
   const mark = optimizeMarks.get(s.index);
 
-  const pickCell = fail
-    ? `<div class="script-card-pick"><input type="checkbox" class="script-row-pick" data-index="${s.index}" checked aria-label="选中优化文案 ${s.index}" /></div>`
+  const pickCell = hasScore
+    ? `<div class="script-card-pick"><input type="checkbox" class="script-row-pick" data-index="${s.index}" data-fail="${fail ? "1" : "0"}" ${fail ? "checked" : ""} aria-label="选中重新生成文案 ${s.index}" /></div>`
     : `<div class="script-card-pick"><span class="script-card-pick-gap" aria-hidden="true"></span></div>`;
 
   const scoreClass = !hasScore && s.viralScorePending
@@ -1256,6 +1258,11 @@ function scriptCardHtml(s, minScore, displayRank) {
           <div class="script-card-head">
             <span class="script-card-rank" title="推荐排序">#${displayRank}</span>
             <span class="script-card-label">文案 ${s.index}</span>
+            ${
+              length
+                ? `<span class="script-card-length is-${length.fit}" title="${escapeHtml(length.detail)}">约${escapeHtml(length.clock)}</span>`
+                : ""
+            }
             ${scoreText ? `<span class="script-card-score ${scoreClass}">${escapeHtml(scoreText)}</span>` : ""}
           </div>
           <p class="script-card-hook ${summary.empty ? "is-empty" : ""}">${escapeHtml(summary.text)}</p>
@@ -1271,8 +1278,12 @@ function scriptCardHtml(s, minScore, displayRank) {
         </div>
         <aside class="script-card-aside">
           ${
-            fail
-              ? `<button type="button" class="script-card-regen script-row-regen ${optimizing ? "is-busy" : ""}" data-index="${s.index}" title="未达 ${minScore} 分。先重写一次，不过线就换角度再试，最多 3 轮，留下分数最高的" aria-label="重新生成文案 ${s.index}" ${optimizing ? "disabled" : ""}>↻</button>`
+            hasScore
+              ? `<button type="button" class="script-card-regen script-row-regen ${optimizing ? "is-busy" : ""}" data-index="${s.index}" title="${escapeHtml(
+                  fail
+                    ? `未达 ${minScore} 分。先重写一次，不过线就换角度再试，最多 3 轮，留下分数最高的`
+                    : `已达 ${minScore} 分。再写一版，分数更高才换上`
+                )}" aria-label="重新生成文案 ${s.index}" ${optimizing ? "disabled" : ""}>↻</button>`
               : ""
           }
           ${
@@ -1300,10 +1311,20 @@ function scriptCardHtml(s, minScore, displayRank) {
   `;
 }
 
+function currentScriptDurationSec() {
+  const fromResult = lastGenerateResult?.durationSec;
+  if (fromResult != null && String(fromResult) !== "") return fromResult;
+  return $("field-duration")?.value;
+}
+
 function openScriptDetail(s) {
+  const length = formatSpokenLengthHint(s?.subtitleScript, currentScriptDurationSec());
+  const value = length
+    ? `**口播时长**\n${length.detail}\n\n${scriptDetailMarkdown(s)}`
+    : scriptDetailMarkdown(s);
   openEditor({
     title: `文案 ${s.index}`,
-    value: scriptDetailMarkdown(s),
+    value,
     readonly: true,
     markdown: true,
   });
@@ -1370,17 +1391,22 @@ function renderResult(result, { skipPersist = false } = {}) {
     const minScore = getMinViralScore();
     const displayScripts = sortScriptsByViralScore(scripts);
     const failCount = scripts.filter((s) => isScriptBelowMin(s, minScore)).length;
+    const scoredCount = scripts.filter((s) => Number.isInteger(s.viralScore)).length;
     const running = optimizeRun?.phase === "running";
     const batchBar =
-      failCount > 0
+      scoredCount > 0
         ? `<div class="script-batch-bar">
         <label class="script-opt-note">
           <span>这次怎么改（可选）</span>
-          <textarea id="field-optimize-note" rows="2" placeholder="写这次要改的方向，会和未达标原因一起改。例如：开头改成第11天，别提价格" ${running ? "disabled" : ""}>${escapeHtml(optimizeNote)}</textarea>
+          <textarea id="field-optimize-note" rows="2" placeholder="写这次要改的方向，会和评分原因一起改。例如：开头改成第11天，别提价格" ${running ? "disabled" : ""}>${escapeHtml(optimizeNote)}</textarea>
         </label>
         <div class="script-batch-row">
-          <label class="check script-batch-check"><input type="checkbox" id="chk-pick-all-fail" checked /> 全选未达标（${failCount}）</label>
-          <button type="button" class="primary" id="btn-optimize-picked" ${running ? "disabled" : ""}>${running ? "正在重试…" : "重试所选未达标"}</button>
+          ${
+            failCount > 0
+              ? `<label class="check script-batch-check"><input type="checkbox" id="chk-pick-all-fail" checked /> 全选未达标（${failCount}）</label>`
+              : ""
+          }
+          <button type="button" class="primary" id="btn-optimize-picked" ${running ? "disabled" : ""}>${running ? "正在重试…" : "重新生成所选"}</button>
         </div>
       </div>`
         : "";
@@ -1472,16 +1498,16 @@ function renderResult(result, { skipPersist = false } = {}) {
     $("chk-pick-all-fail")?.addEventListener("change", (ev) => {
       const on = ev.target.checked;
       $("scripts")
-        .querySelectorAll(".script-row-pick")
+        .querySelectorAll('.script-row-pick[data-fail="1"]')
         .forEach((el) => {
           el.checked = on;
         });
     });
     $("scripts").querySelectorAll(".script-row-pick").forEach((el) => {
       el.addEventListener("click", (ev) => ev.stopPropagation());
-      el.addEventListener("change", () => syncPickAllFailCheckbox(minScore));
+      el.addEventListener("change", () => syncPickAllFailCheckbox());
     });
-    syncPickAllFailCheckbox(minScore);
+    syncPickAllFailCheckbox();
 
     const noteEl = $("field-optimize-note");
     noteEl?.addEventListener("click", (ev) => ev.stopPropagation());
@@ -1529,7 +1555,7 @@ async function optimizeScripts(indices) {
     .filter((i) => Number.isInteger(i) && i >= 1 && i <= 5)
     .sort((a, b) => a - b);
   if (!unique.length) {
-    setStatus("请先勾选未达标的文案", "error");
+    setStatus("请先勾选要重新生成的文案", "error");
     return;
   }
 

@@ -22,6 +22,7 @@
       <a href="favorites.html">收藏</a>
       <a href="data.html">数据</a>
       <a href="playbook.html">经验库</a>
+      <a href="pick.html">选品</a>
     </nav>
   </header>
   <main class="settings-main">
@@ -54,15 +55,22 @@
         <details class="settings-fold">
           <summary>默认 Prompt（高级）</summary>
           <div class="settings-fold-body">
-            <label class="row">
-              <input id="useBuiltinPrompt" type="checkbox" />
-              使用内置 Prompt（勾选后忽略下方自定义）
-            </label>
+            <div class="prompt-mode">
+              <label class="row">
+                <input type="radio" name="promptMode" value="append" id="promptModeAppend" checked />
+                内置 Prompt + 下方补充
+              </label>
+              <label class="row">
+                <input type="radio" name="promptMode" value="replace" id="promptModeReplace" />
+                完全使用自己的 Prompt
+              </label>
+            </div>
             <label>
-              自定义默认 Prompt
-              <textarea id="customPrompt" rows="5" placeholder="留空则用内置；取消上方勾选后生效"></textarea>
+              <span id="customPromptLabel">补充要求</span>
+              <textarea id="customPrompt" rows="5" placeholder="例如：我希望能吸引女性粉丝，做女性成长博主。留空则只用内置 Prompt"></textarea>
             </label>
-            <p class="hint">变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}} {{赛道热门做法}}</p>
+            <p class="hint" id="customPromptHint">这段会加在内置 Prompt 上一起生效，不用写变量。</p>
+            <p class="hint" id="prompt-vars">变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}} {{赛道热门做法}}</p>
             <button type="button" id="btn-restore-builtin" class="ghost">恢复内置 Prompt</button>
           </div>
         </details>

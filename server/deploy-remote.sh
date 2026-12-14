@@ -30,8 +30,13 @@ trap cleanup EXIT
 mkdir -p "$STAGE/server" "$STAGE/shared"
 cp "$ROOT/server/Dockerfile" "$ROOT/server/package.json" "$ROOT/server/.env.example" "$ROOT/server/README.md" "$STAGE/server/"
 cp -R "$ROOT/server/src" "$ROOT/server/web" "$STAGE/server/"
-for f in favorites.js published.js creator-stats.js performance-advice.js script-text.js markdown-lite.js providers.js; do
-  cp "$ROOT/shared/$f" "$STAGE/shared/$f"
+# 服务端会按需加载 shared。不要把本机 local-defaults.js 打进镜像。
+for f in "$ROOT"/shared/*.js; do
+  base="$(basename "$f")"
+  if [ "$base" = "local-defaults.js" ]; then
+    continue
+  fi
+  cp "$f" "$STAGE/shared/$base"
 done
 cat >"$STAGE/docker-compose.yml" <<'YAML'
 services:

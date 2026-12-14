@@ -31,6 +31,8 @@ describe("buildViralScorePrompt", () => {
       scripts: [script],
     });
     assert.match(p, /不要超过 45/);
+    assert.match(p, /60到75个汉字/);
+    assert.match(p, /不到下限的八成/);
     assert.match(p, /先问能不能念/);
     assert.match(p, /视觉钩子/);
     assert.doesNotMatch(p, /不要因措辞风格偏好/);
@@ -73,6 +75,9 @@ describe("buildRegenerateScriptPrompt", () => {
     assert.match(p, /能直接念的人话/);
     assert.match(p, /同一个句式/);
     assert.match(p, /45 秒/);
+    assert.match(p, /180到225个汉字/);
+    assert.match(p, /短于下限时/);
+    assert.doesNotMatch(p, /不要靠注水拉长/);
     assert.match(p, /生图提示词/);
     assert.match(p, /横版生图提示词都用「我」写/);
     assert.match(p, /16:9/);
@@ -98,6 +103,24 @@ describe("buildRegenerateScriptPrompt", () => {
     assert.ok(shootAt !== -1 && formatAt !== -1 && shootAt < formatAt);
     assert.match(p, /不算换题/);
     assert.match(p, /前 3 秒不够具体/);
+  });
+
+  it("keeps the long-term creator note while rewriting", () => {
+    const note = "我希望能吸引女性粉丝，做女性成长博主";
+    const p = buildRegenerateScriptPrompt({
+      platform: "douyin",
+      niche: "女性成长",
+      durationSec: 45,
+      script,
+      previousScore: 52,
+      previousReason: "前 3 秒不够具体",
+      minViralScore: 60,
+      settings: { promptMode: "append", customPrompt: note },
+    });
+    const noteAt = p.indexOf(note);
+    const formatAt = p.indexOf("## 输出格式");
+    assert.ok(noteAt !== -1 && formatAt !== -1 && noteAt < formatAt);
+    assert.match(p, /创作者补充要求/);
   });
 
   it("combines the optimize note with the score reason", () => {
@@ -153,6 +176,23 @@ describe("buildRegenerateScriptPrompt", () => {
     assert.doesNotMatch(p, /都用「我」写/);
     assert.doesNotMatch(p, /保持我的脸/);
     assert.doesNotMatch(p, /我怎么出镜/);
+  });
+
+  it("asks a passing script to beat its current score", () => {
+    const p = buildRegenerateScriptPrompt({
+      platform: "douyin",
+      niche: "饮品制作",
+      durationSec: 45,
+      script,
+      previousScore: 80,
+      previousReason: "结尾问题还可以更具体",
+      minViralScore: 76,
+    });
+    assert.match(p, /已经达到合格线/);
+    assert.match(p, /已达合格线 76，请超过当前分数/);
+    assert.match(p, /不要原样交回/);
+    assert.doesNotMatch(p, /爆款评审\*\*未达标\*\*/);
+    assert.doesNotMatch(p, /未达 76/);
   });
 
   it("keeps the first retry on the original deduction", () => {
@@ -293,5 +333,27 @@ describe("buildBatchOptimizeScriptsPrompt", () => {
     assert.ok(angleAt !== -1 && listAt !== -1 && angleAt < listAt);
     assert.match(p, /不要沿用开头：「原字幕」/);
     assert.match(p, /不要沿用开头：「另一条开头」/);
+  });
+
+  it("tells a passing script in the batch to beat its score", () => {
+    const p = buildBatchOptimizeScriptsPrompt({
+      platform: "douyin",
+      niche: "饮品制作",
+      durationSec: 30,
+      items: [
+        { script, previousScore: 80, previousReason: "结尾还可以更具体" },
+        {
+          script: { ...script, index: 3 },
+          previousScore: 70,
+          previousReason: "前 3 秒弱",
+        },
+      ],
+      minViralScore: 76,
+    });
+    assert.match(p, /已达标的保留选题/);
+    assert.match(p, /已达合格线 76，请超过当前分数/);
+    assert.match(p, /合格线 76/);
+    assert.match(p, /前 3 秒弱/);
+    assert.doesNotMatch(p, /爆款评审\*\*未达合格线\*\*/);
   });
 });

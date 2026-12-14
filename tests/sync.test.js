@@ -138,6 +138,59 @@ describe("favorite scripts sync", () => {
   });
 });
 
+describe("login does not wipe a local prompt", () => {
+  it("keeps the custom prompt when the cloud snapshot left it blank", async () => {
+    const storage = memStorage({
+      customPrompt: "我希望能吸引女性粉丝，做女性成长博主",
+      promptMode: "append",
+      useBuiltinPrompt: true,
+      playbookEntries: [{ id: "local-entry" }],
+      favoriteScripts: [{ id: "fav-1" }],
+    });
+    const applied = await applyRemotePayload(
+      {
+        settings: { customPrompt: "", useBuiltinPrompt: true, defaultNiche: "云端赛道" },
+        playbookEntries: [],
+        favoriteScripts: [],
+        panelSession: { niche: "云端赛道" },
+      },
+      storage
+    );
+    assert.equal(applied.preserved, true);
+    assert.equal(storage._data.customPrompt, "我希望能吸引女性粉丝，做女性成长博主");
+    assert.equal(storage._data.promptMode, "append");
+    assert.equal(storage._data.defaultNiche, "云端赛道");
+    assert.equal(storage._data.playbookEntries[0].id, "local-entry");
+    assert.equal(storage._data.favoriteScripts[0].id, "fav-1");
+  });
+
+  it("still takes a non-empty cloud prompt", async () => {
+    const storage = memStorage({ customPrompt: "本地旧的" });
+    await applyRemotePayload(
+      {
+        settings: { customPrompt: "云端新的", promptMode: "replace" },
+        playbookEntries: [],
+      },
+      storage
+    );
+    assert.equal(storage._data.customPrompt, "云端新的");
+    assert.equal(storage._data.promptMode, "replace");
+  });
+
+  it("keeps local-only list rows that the cloud snapshot does not have", async () => {
+    const storage = memStorage({
+      publishedWorks: [{ id: "local" }, { id: "shared" }],
+    });
+    await applyRemotePayload(
+      { publishedWorks: [{ id: "shared", title: "云端" }] },
+      storage
+    );
+    const ids = storage._data.publishedWorks.map((item) => item.id);
+    assert.deepEqual(ids, ["shared", "local"]);
+    assert.equal(storage._data.publishedWorks[0].title, "云端");
+  });
+});
+
 describe("pickSyncedSettings", () => {
   it("does not include sync credentials", () => {
     const picked = pickSyncedSettings({

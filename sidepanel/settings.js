@@ -6,6 +6,7 @@ import {
   normalizeMinViralScore,
 } from "../shared/settings.js";
 import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
+import { resolvePromptMode } from "../shared/prompt.js";
 import { MSG } from "../shared/messages.js";
 import {
   listProviders,
@@ -68,6 +69,21 @@ async function saveSyncBaseUrlOnly() {
   });
 }
 
+/** 登录或拉取云端前先落盘，避免云端旧快照把框里还没保存的 Prompt 盖掉。 */
+async function persistCreatorFields() {
+  const partial = {
+    customPrompt: $("customPrompt").value,
+    promptMode: currentPromptMode(),
+    useBuiltinPrompt: currentPromptMode() !== "replace",
+    defaultNiche: $("defaultNiche").value.trim(),
+  };
+  const dur = normalizeDurationSec($("defaultDurationSec").value);
+  if (dur.ok) partial.defaultDurationSec = dur.value;
+  const minV = normalizeMinViralScore($("minViralScore").value);
+  if (minV.ok) partial.minViralScore = minV.value;
+  return saveSettings(partial);
+}
+
 function setAccountBusy(busy) {
   ["btn-login", "btn-sync-now", "btn-logout"].forEach((id) => {
     const btn = $(id);
@@ -127,8 +143,13 @@ function fillForm(settings) {
   $("defaultNiche").value = settings.defaultNiche || "";
   $("defaultDurationSec").value = settings.defaultDurationSec ?? DEFAULT_SETTINGS.defaultDurationSec;
   $("minViralScore").value = settings.minViralScore ?? DEFAULT_SETTINGS.minViralScore;
-  $("customPrompt").value = settings.customPrompt || "";
-  $("useBuiltinPrompt").checked = settings.useBuiltinPrompt !== false;
+  const promptMode = resolvePromptMode(settings);
+  $("promptModeAppend").checked = promptMode !== "replace";
+  $("promptModeReplace").checked = promptMode === "replace";
+  const storedPrompt = settings.customPrompt || "";
+  $("customPrompt").value =
+    promptMode !== "replace" && storedPrompt.trim() === BUILTIN_PROMPT.trim() ? "" : storedPrompt;
+  syncPromptModeUi();
   $("syncBaseUrl").value = settings.syncBaseUrl || DEFAULT_SYNC_BASE_URL;
   $("authUsername").value = settings.authUsernameRemember || "hmq";
   $("authPassword").value = "";
@@ -170,7 +191,8 @@ function readForm() {
     defaultDurationSec: $("defaultDurationSec").value,
     minViralScore: $("minViralScore").value,
     customPrompt: $("customPrompt").value,
-    useBuiltinPrompt: $("useBuiltinPrompt").checked,
+    promptMode: currentPromptMode(),
+    useBuiltinPrompt: currentPromptMode() !== "replace",
     syncBaseUrl: $("syncBaseUrl").value.trim() || DEFAULT_SYNC_BASE_URL,
   };
 }
@@ -232,12 +254,32 @@ $("btn-clear-asr-key").addEventListener("click", async () => {
   }
 });
 
+function currentPromptMode() {
+  return $("promptModeReplace").checked ? "replace" : "append";
+}
+
+function syncPromptModeUi() {
+  const replace = currentPromptMode() === "replace";
+  $("customPromptLabel").textContent = replace ? "自己的 Prompt" : "补充要求";
+  $("customPrompt").placeholder = replace
+    ? "按下方变量写完整条 Prompt，例如：为{{赛道}}写{{时长}}秒口播，原文标题是{{原文标题}}"
+    : "例如：我希望能吸引女性粉丝，做女性成长博主。留空则只用内置 Prompt";
+  $("customPromptHint").textContent = replace
+    ? "自己的 Prompt 要按下面的变量写完整。生成时会把占位符换成这条视频的真实内容；漏写的变量也会按同样格式拼到文末。"
+    : "这段会加在内置 Prompt 上一起生效，不用写变量。";
+  $("prompt-vars").classList.toggle("is-needed", replace);
+}
+
+document.querySelector(".prompt-mode").addEventListener("change", syncPromptModeUi);
+
 $("btn-restore-builtin").addEventListener("click", async () => {
-  $("customPrompt").value = BUILTIN_PROMPT;
-  $("useBuiltinPrompt").checked = true;
+  $("promptModeAppend").checked = true;
+  $("promptModeReplace").checked = false;
+  $("customPrompt").value = "";
+  syncPromptModeUi();
   try {
-    await saveSettings({ customPrompt: BUILTIN_PROMPT, useBuiltinPrompt: true });
-    setMsg("已恢复内置默认 Prompt", "ok");
+    await saveSettings({ customPrompt: "", promptMode: "append", useBuiltinPrompt: true });
+    setMsg("已恢复为内置 Prompt", "ok");
   } catch (e) {
     setMsg(String(e?.message || e), "error");
   }
@@ -309,6 +351,7 @@ $("btn-login").addEventListener("click", async () => {
   setAccountBusy(true);
   try {
     await saveSyncBaseUrlOnly();
+    await persistCreatorFields();
     const r = await loginWithPassword({
       username: $("authUsername").value.trim(),
       password: $("authPassword").value,
@@ -334,6 +377,7 @@ $("btn-sync-now").addEventListener("click", async () => {
   setAccountBusy(true);
   try {
     await saveSyncBaseUrlOnly();
+    await persistCreatorFields();
     const r = await autoSyncIfLoggedIn();
     const s = await refreshFormFromStorage();
     if (!r.ok) {

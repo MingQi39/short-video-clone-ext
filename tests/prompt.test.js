@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   fillPrompt,
   resolvePromptTemplate,
+  resolvePromptMode,
   buildGenerationPrompt,
   buildFormatRepairPrompt,
 } from "../shared/prompt.js";
@@ -28,6 +29,104 @@ describe("resolvePromptTemplate", () => {
       "自定义{{时长}}"
     );
   });
+  it("keeps an old full-custom setting on replace", () => {
+    assert.equal(resolvePromptMode({ useBuiltinPrompt: false, customPrompt: "自己的" }), "replace");
+    assert.equal(resolvePromptMode({ promptMode: "append", customPrompt: "补充" }), "append");
+  });
+});
+
+describe("prompt modes", () => {
+  const page = {
+    title: "早起做一杯",
+    description: "橙子气泡",
+    scriptText: "先苦后回甘",
+    hotComments: ["想学"],
+    platform: "douyin",
+  };
+
+  it("adds the typed note on top of the builtin prompt", () => {
+    const note = "我希望能吸引女性粉丝，做女性成长博主";
+    const p = buildGenerationPrompt({
+      settings: { promptMode: "append", useBuiltinPrompt: true, customPrompt: note },
+      page,
+      niche: "女性成长",
+      durationSec: 60,
+      playbookSummary: "",
+    });
+    assert.match(p, /创作者补充要求/);
+    assert.match(p, new RegExp(note));
+    assert.match(p, /生图提示词/);
+    assert.match(p, /女性成长/);
+    assert.doesNotMatch(p, /## 按变量拼入/);
+  });
+
+  it("keeps the per-shoot note after the long-term supplement", () => {
+    const note = "吸引女性粉丝";
+    const shoot = "这次讲的是第3天早起";
+    const p = buildGenerationPrompt({
+      settings: { promptMode: "append", customPrompt: note },
+      page,
+      niche: "成长",
+      durationSec: 30,
+      playbookSummary: "",
+      promptOverride: shoot,
+    });
+    const noteAt = p.indexOf(note);
+    const shootAt = p.indexOf(shoot);
+    const formatAt = p.indexOf("## 输出格式");
+    assert.ok(noteAt !== -1 && shootAt > noteAt && formatAt > shootAt);
+  });
+
+  it("uses the own prompt and splices variables that were left out", () => {
+    const p = buildGenerationPrompt({
+      settings: {
+        promptMode: "replace",
+        useBuiltinPrompt: false,
+        customPrompt: "只按{{赛道}}来写，时长{{时长}}秒",
+      },
+      page,
+      niche: "女性成长",
+      durationSec: 45,
+      playbookSummary: "钩子要具体",
+    });
+    assert.match(p, /只按女性成长来写，时长45秒/);
+    assert.match(p, /## 按变量拼入/);
+    assert.match(p, /原文标题：早起做一杯/);
+    assert.match(p, /原文简介：橙子气泡/);
+    assert.match(p, /字幕文案：先苦后回甘/);
+    assert.match(p, /平台：douyin/);
+    assert.match(p, /经验库摘要：钩子要具体/);
+    assert.doesNotMatch(p, /创作者补充要求/);
+    assert.doesNotMatch(p, /赛道：女性成长/);
+    assert.doesNotMatch(p, /时长：45/);
+  });
+
+  it("does not splice variables the own prompt already contains", () => {
+    const p = buildGenerationPrompt({
+      settings: {
+        promptMode: "replace",
+        customPrompt:
+          "{{赛道}}{{时长}}{{原文标题}}{{原文简介}}{{字幕文案}}{{热评}}{{平台}}{{经验库摘要}}{{赛道热门做法}}",
+      },
+      page,
+      niche: "成长",
+      durationSec: 30,
+      playbookSummary: "暂无沉淀经验",
+    });
+    assert.match(p, /早起做一杯/);
+    assert.doesNotMatch(p, /## 按变量拼入/);
+  });
+
+  it("does not treat a restored builtin dump as a supplement", () => {
+    const p = buildGenerationPrompt({
+      settings: { promptMode: "append", customPrompt: BUILTIN_PROMPT },
+      page,
+      niche: "成长",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.doesNotMatch(p, /创作者补充要求/);
+  });
 });
 
 describe("buildGenerationPrompt", () => {
@@ -41,6 +140,22 @@ describe("buildGenerationPrompt", () => {
     });
     assert.match(p, /饮品制作/);
     assert.match(p, /45/);
+  });
+
+  it("turns 3 minutes into a spoken character budget", () => {
+    const p = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "取关", platform: "douyin", scriptText: "原口播" },
+      niche: "女性成长",
+      durationSec: 180,
+      playbookSummary: "",
+    });
+    const lengthAt = p.indexOf("## 字幕字数（硬约束）");
+    const formatAt = p.indexOf("## 爆款拆解");
+    assert.ok(lengthAt !== -1 && formatAt !== -1 && lengthAt < formatAt);
+    assert.match(p, /720到900个汉字/);
+    assert.match(p, /每条「字幕文案」单独写到/);
+    assert.doesNotMatch(p, /___SPOKEN_LENGTH_BLOCK___/);
   });
 });
 
@@ -209,6 +324,7 @@ describe("prompt tweak and format repair", () => {
     assert.match(p, /3:4/);
     assert.match(p, /标题优化/);
     assert.match(p, /能直接念的人话/);
+    assert.match(p, /240到300个汉字/);
     assert.match(p, /使用我的照片，保持我的脸/);
     assert.doesNotMatch(p, /___USER_SHOOT_BLOCK___/);
     assert.doesNotMatch(p, /本次实际拍摄/);

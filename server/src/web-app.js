@@ -14,6 +14,8 @@ export const VENDOR_FILES = new Set([
   "script-text.js",
   "markdown-lite.js",
   "providers.js",
+  "pick-product.js",
+  "pick-image.js",
 ]);
 
 const WEB_FILES = new Map([

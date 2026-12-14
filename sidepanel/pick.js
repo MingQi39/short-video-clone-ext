@@ -1,0 +1,90 @@
+import { MSG } from "../shared/messages.js";
+import { getSettings } from "../shared/settings.js";
+import { compressPickImage } from "../shared/pick-image.js";
+import { renderPickHtml } from "../shared/pick-product.js";
+
+const $ = (id) => document.getElementById(id);
+const shots = [];
+
+function setStatus(text) {
+  $("pick-status").textContent = text;
+}
+
+function renderThumbs() {
+  $("pick-thumbs").innerHTML = shots
+    .map(
+      (shot, index) => `
+        <figure class="pick-thumb">
+          <img src="${shot.url}" alt="截图 ${index + 1}" />
+          <button type="button" data-remove="${index}">去掉</button>
+        </figure>`
+    )
+    .join("");
+}
+
+async function addFiles(fileList) {
+  const files = [...fileList];
+  if (!files.length) return;
+  const room = 6 - shots.length;
+  if (room <= 0) {
+    setStatus("一次最多 6 张，先去掉几张再加。");
+    return;
+  }
+  const batch = files.slice(0, room);
+  setStatus("正在压缩截图…");
+  for (const file of batch) {
+    try {
+      const url = await compressPickImage(file);
+      shots.push({ url });
+    } catch (error) {
+      setStatus(error.message || "这张图读不了");
+    }
+  }
+  if (files.length > room) setStatus("多出来的图没加上，一次最多 6 张。");
+  else if (shots.length) setStatus(`已选 ${shots.length} 张。`);
+  renderThumbs();
+}
+
+$("pick-files").addEventListener("change", async (ev) => {
+  await addFiles(ev.target.files || []);
+  ev.target.value = "";
+});
+
+$("pick-thumbs").addEventListener("click", (ev) => {
+  const button = ev.target.closest("[data-remove]");
+  if (!button) return;
+  shots.splice(Number(button.dataset.remove), 1);
+  renderThumbs();
+  setStatus(shots.length ? `已选 ${shots.length} 张。` : "用的是设置里的对话模型，这个模型要能看图。");
+});
+
+$("pick-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  if (!shots.length) {
+    setStatus("先添加这个品的截图。");
+    return;
+  }
+  const button = $("pick-submit");
+  button.disabled = true;
+  $("pick-result").innerHTML = "";
+  setStatus("正在识图。数据缺了会停下来，不会硬打分。");
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: MSG.PICK_PRODUCT,
+      payload: {
+        images: shots.map((shot) => shot.url),
+        niche: $("pick-niche").value.trim(),
+      },
+    });
+    if (!res?.ok) throw new Error(res?.error || "选品失败");
+    $("pick-result").innerHTML = renderPickHtml(res.result);
+    setStatus(res.result?.status === "incomplete" ? "信息不够，先别打分。" : "打分完成。每一条都在下面。");
+  } catch (error) {
+    setStatus(error.message || "选品失败");
+  } finally {
+    button.disabled = false;
+  }
+});
+
+const settings = await getSettings();
+$("pick-niche").value = settings.defaultNiche || "";

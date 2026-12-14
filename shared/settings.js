@@ -33,6 +33,8 @@ export const DEFAULT_SETTINGS = {
   /** 爆款概率合格线，低于此分侧栏标红并可单条重写 */
   minViralScore: 60,
   customPrompt: "",
+  /** append：内置 Prompt + customPrompt 补充；replace：完全使用 customPrompt，并按变量拼入素材 */
+  promptMode: "append",
   useBuiltinPrompt: true,
   // —— 云同步（登录态仅本地；业务字段与 Key 进快照）——
   syncEnabled: false,
@@ -138,6 +140,9 @@ export async function getSettings(storage = globalThis.chrome?.storage?.local) {
     merged.apiBaseUrl = provider.apiBaseUrl;
   }
   if (!merged.asrResourceId) merged.asrResourceId = DEFAULT_ASR_RESOURCE_ID;
+  if (isBlank(data.promptMode)) {
+    merged.promptMode = merged.useBuiltinPrompt === false ? "replace" : "append";
+  }
   if (String(merged.authRefreshToken || "").trim()) {
     const synced = await readPersistedAuth();
     if (!synced) await mirrorAuthToSync(merged);

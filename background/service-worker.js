@@ -8,6 +8,7 @@ import {
   resolveApiBaseUrl,
 } from "../shared/settings.js";
 import { buildFormatRepairPrompt, buildGenerationPrompt } from "../shared/prompt.js";
+import { spokenLengthPhrase } from "../shared/spoken-length.js";
 import { formatNicheBriefForPrompt } from "../shared/niche-research.js";
 import { ensureNicheBrief, loadNicheBrief } from "./niche-learn.js";
 import {
@@ -19,6 +20,7 @@ import {
   summarizeOwnNoteWithModel,
 } from "../shared/playbook.js";
 import { chatCompletions } from "../shared/llm.js";
+import { evaluateProductPick } from "../shared/pick-product.js";
 import { needsFormatRepair, parseGenerationOutput } from "../shared/parse.js";
 import { extractReusableKnowledge } from "../shared/analysis.js";
 import {
@@ -483,6 +485,7 @@ async function repairUnstructuredOutput({
             niche,
             durationSec,
             promptOverride,
+            settings,
           }),
         },
       ],
@@ -602,7 +605,7 @@ async function handleGenerate(payload) {
       {
         role: "system",
         content:
-          "你是短视频爆款分析与文案改写助手，严格按用户要求的中文结构输出。口播要像人说话，不要把镜头指令写进字幕和钩子。五条不要同一个句式。",
+          `你是短视频爆款分析与文案改写助手，严格按用户要求的中文结构输出。口播要像人说话，不要把镜头指令写进字幕和钩子。五条不要同一个句式。每条字幕文案要写到${spokenLengthPhrase(check.durationSec)}（只数汉字和数字），短了不算写完。`,
       },
       { role: "user", content: prompt },
     ],
@@ -762,6 +765,7 @@ async function generateOptimizedScripts(ctx, items, indices, round) {
       optimizeNote: ctx.optimizeNote,
       nichePractice: ctx.nichePractice,
       angleRound: round,
+      settings: ctx.settings,
     });
   } else {
     userPrompt = buildBatchOptimizeScriptsPrompt({
@@ -774,6 +778,7 @@ async function generateOptimizedScripts(ctx, items, indices, round) {
       optimizeNote: ctx.optimizeNote,
       nichePractice: ctx.nichePractice,
       angleRound: round,
+      settings: ctx.settings,
     });
   }
 
@@ -1141,6 +1146,27 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               },
               { role: "user", content: prompt },
             ],
+          }),
+      });
+      return { ok: true, result };
+    }
+    if (msg?.type === MSG.PICK_PRODUCT) {
+      const settings = await getSettings();
+      const apiBaseUrl = resolveApiBaseUrl(settings);
+      if (!apiBaseUrl || !String(settings.apiKey || "").trim() || !String(settings.model || "").trim()) {
+        return { ok: false, error: "请先在设置里填好对话模型和 API Key" };
+      }
+      const result = await evaluateProductPick({
+        images: msg.payload?.images,
+        niche: String(msg.payload?.niche || settings.defaultNiche || "").trim(),
+        today: new Date().toISOString().slice(0, 10),
+        complete: (messages) =>
+          chatCompletions({
+            apiBaseUrl,
+            apiKey: settings.apiKey,
+            model: settings.model,
+            temperature: 0.1,
+            messages,
           }),
       });
       return { ok: true, result };

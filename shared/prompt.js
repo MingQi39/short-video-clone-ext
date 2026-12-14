@@ -1,11 +1,80 @@
 import { BUILTIN_PROMPT } from "./builtin-prompt.js";
 import { formatCommentTreeForPrompt } from "./comments.js";
 import { EMPTY_NICHE_PRACTICE } from "./niche-research.js";
+import { spokenLengthBlock } from "./spoken-length.js";
 
-export function resolvePromptTemplate(settings) {
-  if (settings.useBuiltinPrompt !== false) return BUILTIN_PROMPT;
-  const custom = String(settings.customPrompt || "").trim();
-  return custom || BUILTIN_PROMPT;
+export const PROMPT_MODE_APPEND = "append";
+export const PROMPT_MODE_REPLACE = "replace";
+
+/** 完全使用自己的 Prompt 时，要按这些占位符写完，生成时换成真实内容。 */
+export const CUSTOM_PROMPT_VARIABLES = [
+  "赛道",
+  "时长",
+  "原文标题",
+  "原文简介",
+  "字幕文案",
+  "热评",
+  "平台",
+  "经验库摘要",
+  "赛道热门做法",
+];
+
+export function resolvePromptMode(settings = {}) {
+  const mode = settings?.promptMode;
+  if (mode === PROMPT_MODE_REPLACE) return PROMPT_MODE_REPLACE;
+  if (mode === PROMPT_MODE_APPEND) return PROMPT_MODE_APPEND;
+  if (settings?.useBuiltinPrompt === false) return PROMPT_MODE_REPLACE;
+  return PROMPT_MODE_APPEND;
+}
+
+export function resolvePromptTemplate(settings = {}) {
+  const custom = String(settings?.customPrompt || "").trim();
+  if (resolvePromptMode(settings) === PROMPT_MODE_REPLACE) return custom || BUILTIN_PROMPT;
+  return BUILTIN_PROMPT;
+}
+
+const SKIP_SPLICED_VALUES = new Set(["", "暂无沉淀经验", "暂无实测", "暂无改进建议", EMPTY_NICHE_PRACTICE]);
+
+function templateHasVariable(template, key) {
+  return new RegExp(`\\{\\{\\s*${key}\\s*\\}\\}`).test(String(template || ""));
+}
+
+/**
+ * 自己的 Prompt 里没写到的变量，按设置页那份名字补到文末。
+ * 赛道热门做法、我的实测、改进建议另有专门段落，这里不重复拼。
+ */
+export function spliceMissingPromptVariables(template, filled, vars) {
+  const skip = new Set(["赛道热门做法", "我的实测", "改进建议"]);
+  const lines = [];
+  for (const key of CUSTOM_PROMPT_VARIABLES) {
+    if (skip.has(key) || templateHasVariable(template, key)) continue;
+    const value = String(vars?.[key] ?? "").trim();
+    if (SKIP_SPLICED_VALUES.has(value)) continue;
+    lines.push(`${key}：${value}`);
+  }
+  if (!lines.length) return filled;
+  return `${filled}\n\n## 按变量拼入\n${lines.join("\n")}`;
+}
+
+export function formatCreatorSupplement(text) {
+  const tweak = String(text || "").trim();
+  if (!tweak || tweak === String(BUILTIN_PROMPT || "").trim()) return "";
+  return `## 创作者补充要求（和内置规则一起生效）
+下面是创作者长期要遵守的要求。标题、字幕文案、描述、钩子和封面都要体现。输出格式、字段名、五条文案和封面提示词照旧保留。
+${tweak}`;
+}
+
+export function injectCreatorSupplement(template, settings) {
+  if (resolvePromptMode(settings) !== PROMPT_MODE_APPEND) return String(template || "");
+  const block = formatCreatorSupplement(settings?.customPrompt);
+  if (!block) return String(template || "");
+  const text = String(template || "");
+  const markers = ["## 本次实际拍摄", "## 输出格式", "## 爆款拆解", "## 待优化"];
+  for (const marker of markers) {
+    const idx = text.indexOf(marker);
+    if (idx !== -1) return `${text.slice(0, idx)}${block}\n\n${text.slice(idx)}`;
+  }
+  return `${text}\n\n${block}`;
 }
 
 export function fillPrompt(template, vars) {
@@ -117,6 +186,21 @@ ${tweak}`;
 }
 
 const USER_SHOOT_ANCHOR = "___USER_SHOOT_BLOCK___";
+const SPOKEN_LENGTH_ANCHOR = "___SPOKEN_LENGTH_BLOCK___";
+
+/** 把目标秒数换成口播字数，放在输出格式前面。自定义 Prompt 没写锚点时也补上。 */
+export function injectSpokenLengthBlock(template, durationSec) {
+  const block = spokenLengthBlock(durationSec);
+  let text = String(template || "");
+  if (text.includes(SPOKEN_LENGTH_ANCHOR)) {
+    const replacement = block ? `${block}\n\n` : "";
+    return text.replaceAll(SPOKEN_LENGTH_ANCHOR, replacement);
+  }
+  if (!block || text.includes("## 字幕字数（硬约束）")) return text;
+  const formatAt = text.lastIndexOf("## 输出格式");
+  if (formatAt !== -1) return `${text.slice(0, formatAt)}${block}\n\n${text.slice(formatAt)}`;
+  return `${text}\n\n${block}`;
+}
 
 /** 插在输出模板前面。放在模板后面时，模型会按模板开写，不再读这段。 */
 export function injectUserShootBlock(template, promptOverride) {
@@ -170,7 +254,7 @@ export function buildGenerationPrompt({
   const measured = measuredSummary || "暂无实测";
   const advice = adviceSummary || "暂无改进建议";
   const practice = String(nichePractice || "").trim() || EMPTY_NICHE_PRACTICE;
-  const filled = fillPrompt(template, {
+  const vars = {
     赛道: niche,
     时长: String(durationSec),
     原文标题: page.title || "",
@@ -182,19 +266,23 @@ export function buildGenerationPrompt({
     我的实测: measured,
     改进建议: advice,
     赛道热门做法: practice,
-  });
+  };
+  const filled = spliceMissingPromptVariables(template, fillPrompt(template, vars), vars);
   const extras = [];
-  if (!template.includes("{{赛道热门做法}}") && practice !== EMPTY_NICHE_PRACTICE) {
+  if (!templateHasVariable(template, "赛道热门做法") && practice !== EMPTY_NICHE_PRACTICE) {
     extras.push(`## 赛道热门做法（写标题、字幕和口播时优先对齐）\n${practice}`);
   }
-  if (!template.includes("{{我的实测}}") && measured !== "暂无实测") {
+  if (!templateHasVariable(template, "我的实测") && measured !== "暂无实测") {
     extras.push(`## 我的实测（优先参考，来自已发布作品的真实数据）\n${measured}`);
   }
-  if (!template.includes("{{改进建议}}") && advice !== "暂无改进建议") {
+  if (!templateHasVariable(template, "改进建议") && advice !== "暂无改进建议") {
     extras.push(`## 改进建议（数据偏低的作品，下次避开并试一条）\n${advice}`);
   }
   const withExtras = extras.length ? `${filled}\n\n${extras.join("\n\n")}` : filled;
-  return injectUserShootBlock(withExtras, promptOverride);
+  return injectSpokenLengthBlock(
+    injectUserShootBlock(injectCreatorSupplement(withExtras, settings), promptOverride),
+    durationSec
+  );
 }
 
 function coverAspect(platform) {
@@ -204,7 +292,7 @@ function coverAspect(platform) {
 }
 
 /** 模型跑成「标题优化」这类成稿时，逼它改回可评分、可复制封面的字段 */
-export function buildFormatRepairPrompt({ raw, platform, niche, durationSec, promptOverride }) {
+export function buildFormatRepairPrompt({ raw, platform, niche, durationSec, promptOverride, settings }) {
   const aspect = coverAspect(platform);
   const prompt = `下面这份输出没有按插件的字段写，评分和封面提示词都接不上。请只根据材料整理，不要再写成一篇成稿。
 
@@ -221,12 +309,14 @@ ${String(raw || "").trim()}
 - 只允许「## 爆款拆解」和「## 文案 1」到「## 文案 5」
 - 禁止「标题优化」「3选1」「正文改写」
 - 材料若不是五条，就拆成五条同赛道、约 ${durationSec ?? ""} 秒的可拍口播
+- 每条字幕文案按口播写够字数，短了不算整理完成
 - 每条字段名必须一字不差，且都要有竖版生图提示词和横版生图提示词
 - 字幕文案和反差钩子必须是能直接念的人话，不要写先给、特写、前3秒、视觉钩子。五条不要同一个句式只换一个物件
 - 封面主文案 4 到 8 个字。生图提示词用「我」写：画幅、表情和手势、引号里的原文字、不要的东西。不要写背景，不要编年龄、性别、发型和衣服
 - 字段名不要加粗、不要改字
 
 ___USER_SHOOT_BLOCK___
+___SPOKEN_LENGTH_BLOCK___
 ## 爆款拆解
 ### 案例事实
 - 开头钩子：
@@ -275,5 +365,11 @@ ___USER_SHOOT_BLOCK___
 不要水印，不要别的文字。
 
 按同样字段继续写完 ## 文案 2、## 文案 3、## 文案 4、## 文案 5。`;
-  return injectUserShootBlock(applyFacelessNiche(prompt, niche), promptOverride);
+  return injectSpokenLengthBlock(
+    injectUserShootBlock(
+      injectCreatorSupplement(applyFacelessNiche(prompt, niche), settings),
+      promptOverride
+    ),
+    durationSec
+  );
 }

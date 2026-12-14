@@ -25,7 +25,7 @@ docker compose up -d --build
 
 然后在扩展「设置 → 云同步」填写服务地址与 Token。详见 [server/README.md](server/README.md)。
 
-手机浏览器打开 `https://ops.houmq.cn/sv-sync/app`，用同一个账号登录，可以查看已同步的收藏、数据、经验库和设置。
+手机浏览器打开 `https://ops.houmq.cn/sv-sync/app`，用同一个账号登录，可以查看已同步的收藏、数据、经验库和设置，也可以上传商品截图做选品打分。
 
 ## 打包与自托管更新
 

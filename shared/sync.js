@@ -42,6 +42,7 @@ export const SYNC_SETTING_KEYS = [
   "defaultDurationSec",
   "minViralScore",
   "customPrompt",
+  "promptMode",
   "useBuiltinPrompt",
 ];
 
@@ -84,6 +85,104 @@ export function pickSyncedSettings(settings) {
     if (settings && k in settings) out[k] = settings[k];
   }
   return out;
+}
+
+function blankText(value) {
+  return value == null || (typeof value === "string" && !String(value).trim());
+}
+
+/** 云端这些字段是空的时候，不能把本机已经写上的内容清掉。 */
+const KEEP_LOCAL_TEXT_KEYS = [
+  "customPrompt",
+  "defaultNiche",
+  "apiKey",
+  "model",
+  "asrApiKey",
+  "apiBaseUrl",
+  "providerId",
+  "asrResourceId",
+];
+
+export function mergeSyncedSettings(localSettings, remoteSettings) {
+  const local = pickSyncedSettings(localSettings || {});
+  const remote = pickSyncedSettings(remoteSettings || {});
+  const settings = { ...local, ...remote };
+  let preserved = false;
+  for (const key of KEEP_LOCAL_TEXT_KEYS) {
+    if (blankText(remote[key]) && !blankText(local[key])) {
+      settings[key] = local[key];
+      preserved = true;
+    }
+  }
+  if (blankText(remote.customPrompt) && !blankText(local.customPrompt)) {
+    if (local.promptMode) settings.promptMode = local.promptMode;
+    if (typeof local.useBuiltinPrompt === "boolean") {
+      settings.useBuiltinPrompt = local.useBuiltinPrompt;
+    }
+  }
+  return { settings, preserved };
+}
+
+function mergeList(localList, remoteList, remoteHasField) {
+  const local = Array.isArray(localList) ? localList : [];
+  if (!remoteHasField) return { list: local, preserved: local.length > 0 };
+  const remote = Array.isArray(remoteList) ? remoteList : [];
+  if (!remote.length) return { list: local, preserved: local.length > 0 };
+  const seen = new Set();
+  for (const item of remote) {
+    if (item && item.id != null) seen.add(String(item.id));
+  }
+  const extras = local.filter((item) => item && item.id != null && !seen.has(String(item.id)));
+  if (!extras.length) return { list: remote, preserved: false };
+  return { list: [...remote, ...extras], preserved: true };
+}
+
+function mergeNicheResearch(localResearch, remoteResearch, remoteHasField) {
+  const local =
+    localResearch && typeof localResearch === "object" && !Array.isArray(localResearch)
+      ? localResearch
+      : {};
+  if (!remoteHasField) return { research: local, preserved: Object.keys(local).length > 0 };
+  const remote =
+    remoteResearch && typeof remoteResearch === "object" && !Array.isArray(remoteResearch)
+      ? remoteResearch
+      : {};
+  if (!Object.keys(remote).length && Object.keys(local).length) {
+    return { research: local, preserved: true };
+  }
+  const keptLocalKey = Object.keys(local).some((key) => !(key in remote));
+  return { research: { ...local, ...remote }, preserved: keptLocalKey };
+}
+
+function sessionHasWork(session) {
+  if (!session || typeof session !== "object") return false;
+  const scripts = session.generateResult?.scripts;
+  if (Array.isArray(scripts) && scripts.length) return true;
+  return Boolean(
+    String(session.title || "").trim() ||
+      String(session.scriptText || "").trim() ||
+      String(session.analysisText || "").trim() ||
+      String(session.rawOutput || "").trim() ||
+      String(session.promptOverride || "").trim()
+  );
+}
+
+function mergePanelSession(localSession, remoteSession, remoteHasField) {
+  const local = localSession && typeof localSession === "object" ? localSession : null;
+  if (!remoteHasField) return { session: local, preserved: sessionHasWork(local) };
+  const remote = remoteSession && typeof remoteSession === "object" ? remoteSession : null;
+  if (!remote) return { session: local, preserved: sessionHasWork(local) };
+  if (!sessionHasWork(remote) && sessionHasWork(local)) {
+    return { session: local, preserved: true };
+  }
+  const promptOverride = blankText(remote.promptOverride)
+    ? local?.promptOverride || ""
+    : remote.promptOverride;
+  const preserved = blankText(remote.promptOverride) && !blankText(local?.promptOverride);
+  return {
+    session: preserved ? { ...remote, promptOverride } : remote,
+    preserved,
+  };
 }
 
 export function mergeAsrMaps(localMap = {}, remoteMap = {}) {
@@ -160,34 +259,72 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
   if (!payload || typeof payload !== "object") {
     throw new Error("远端快照为空");
   }
-  const local = await storage.get([ASR_KEY]);
+  const local = await storage.get([
+    ASR_KEY,
+    PLAYBOOK_KEY,
+    PUBLISHED_KEY,
+    FAVORITES_KEY,
+    SESSION_KEY,
+    NICHE_RESEARCH_KEY,
+    ...SYNC_SETTING_KEYS,
+  ]);
+  const localSettings = {};
+  for (const key of SYNC_SETTING_KEYS) {
+    if (local && key in local) localSettings[key] = local[key];
+  }
+  const mergedSettings = mergeSyncedSettings(localSettings, payload.settings || {});
+  const playbook = mergeList(
+    local?.[PLAYBOOK_KEY],
+    payload.playbookEntries,
+    Array.isArray(payload.playbookEntries)
+  );
+  const published = mergeList(
+    local?.[PUBLISHED_KEY],
+    payload.publishedWorks,
+    Array.isArray(payload.publishedWorks)
+  );
+  const favorites = mergeList(
+    local?.[FAVORITES_KEY],
+    payload.favoriteScripts,
+    Array.isArray(payload.favoriteScripts)
+  );
+  const niche = mergeNicheResearch(
+    local?.[NICHE_RESEARCH_KEY],
+    payload.nicheResearch,
+    payload.nicheResearch &&
+      typeof payload.nicheResearch === "object" &&
+      !Array.isArray(payload.nicheResearch)
+  );
+  const session = mergePanelSession(
+    local?.[SESSION_KEY],
+    payload.panelSession,
+    payload.panelSession && typeof payload.panelSession === "object"
+  );
   const mergedAsr = mergeAsrMaps(local?.[ASR_KEY], payload.asrSuccessCache);
   const patch = {
-    ...pickSyncedSettings(payload.settings || {}),
-    [PLAYBOOK_KEY]: Array.isArray(payload.playbookEntries) ? payload.playbookEntries : [],
+    ...mergedSettings.settings,
+    [PLAYBOOK_KEY]: playbook.list,
+    [PUBLISHED_KEY]: published.list,
+    [FAVORITES_KEY]: favorites.list,
     [ASR_KEY]: mergedAsr,
   };
-  if (Array.isArray(payload.publishedWorks)) {
-    patch[PUBLISHED_KEY] = payload.publishedWorks;
-  }
-  if (Array.isArray(payload.favoriteScripts)) {
-    patch[FAVORITES_KEY] = payload.favoriteScripts;
-  }
-  if (payload.panelSession && typeof payload.panelSession === "object") {
-    patch[SESSION_KEY] = payload.panelSession;
-  }
-  if (
-    payload.nicheResearch &&
-    typeof payload.nicheResearch === "object" &&
-    !Array.isArray(payload.nicheResearch)
-  ) {
-    patch[NICHE_RESEARCH_KEY] = payload.nicheResearch;
+  if (session.session) patch[SESSION_KEY] = session.session;
+  if (niche.research && Object.keys(niche.research).length) {
+    patch[NICHE_RESEARCH_KEY] = niche.research;
   }
   if (meta.revision != null) patch[REVISION_KEY] = Number(meta.revision) || 0;
   if (meta.updatedAt) patch.syncUpdatedAt = meta.updatedAt;
   if (meta.pulledAt) patch.syncLastPulledAt = meta.pulledAt;
   await storage.set(patch);
-  return patch;
+  const preserved = Boolean(
+    mergedSettings.preserved ||
+      playbook.preserved ||
+      published.preserved ||
+      favorites.preserved ||
+      niche.preserved ||
+      session.preserved
+  );
+  return { patch, preserved };
 }
 
 async function apiFetch(baseUrl, token, path, { method = "GET", body } = {}) {
@@ -252,11 +389,31 @@ export async function pullFromCloud(settings, storage = globalThis.chrome?.stora
     return { ok: true, empty: true, revision: Number(json.revision) || 0 };
   }
 
-  await applyRemotePayload(json.payload, storage, {
+  const applied = await applyRemotePayload(json.payload, storage, {
     revision: json.revision,
     updatedAt: json.updatedAt,
     pulledAt: Date.now(),
   });
+  if (applied.preserved) {
+    const pushed = await pushToCloud(settings, storage, { force: true });
+    if (!pushed.ok) {
+      return {
+        ok: true,
+        empty: false,
+        preserved: true,
+        pushFailed: true,
+        error: pushed.error,
+        revision: Number(json.revision) || 0,
+      };
+    }
+    return {
+      ok: true,
+      empty: false,
+      preserved: true,
+      revision: pushed.revision,
+      updatedAt: pushed.updatedAt,
+    };
+  }
   return {
     ok: true,
     empty: false,
@@ -326,41 +483,35 @@ export async function syncOnStartup(settings, storage = globalThis.chrome?.stora
   const local = await collectLocalPayload(storage);
   const localRev = local.revision;
 
-  if (!json.payload && remoteRev === 0) {
+  if (!json.payload) {
     if (!hasMeaningfulPayload(local.payload)) {
-      return { ok: true, action: "noop" };
+      return { ok: true, action: "noop", revision: remoteRev };
     }
-    return pushToCloud(settings, storage);
+    return pushToCloud(settings, storage, { force: remoteRev > 0 });
   }
 
-  if (remoteRev > localRev) {
-    await applyRemotePayload(json.payload, storage, {
-      revision: remoteRev,
-      updatedAt: json.updatedAt,
-      pulledAt: Date.now(),
-    });
-    return { ok: true, action: "pulled", revision: remoteRev };
+  const applied = await applyRemotePayload(json.payload, storage, {
+    revision: remoteRev,
+    updatedAt: json.updatedAt,
+    pulledAt: Date.now(),
+  });
+  if (applied.preserved) {
+    const pushed = await pushToCloud(settings, storage, { force: true });
+    if (!pushed.ok) {
+      return {
+        ok: true,
+        action: "kept-local",
+        revision: remoteRev,
+        error: pushed.error,
+      };
+    }
+    return { ok: true, action: "kept-local", revision: pushed.revision };
   }
 
-  if (remoteRev < localRev) {
-    // 本地声明更高 revision 异常：以云端为准拉回，避免覆盖
-    await applyRemotePayload(json.payload, storage, {
-      revision: remoteRev,
-      updatedAt: json.updatedAt,
-      pulledAt: Date.now(),
-    });
-    return { ok: true, action: "repaired", revision: remoteRev };
-  }
-
-  // revision 相同：仍用云端覆盖，保证多设备一致（后写入已体现在 revision）
-  if (json.payload) {
-    await applyRemotePayload(json.payload, storage, {
-      revision: remoteRev,
-      updatedAt: json.updatedAt,
-      pulledAt: Date.now(),
-    });
-  }
-  return { ok: true, action: "aligned", revision: remoteRev };
+  let action = "aligned";
+  if (remoteRev > localRev) action = "pulled";
+  else if (remoteRev < localRev) action = "repaired";
+  return { ok: true, action, revision: remoteRev };
 }
 
 function hasMeaningfulPayload(payload) {

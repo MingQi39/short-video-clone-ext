@@ -1,0 +1,332 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  evaluateProductPick,
+  listMissing,
+  parseExtractedFacts,
+  renderPickHtml,
+  scorePick,
+} from "../shared/pick-product.js";
+
+const JPEG = "data:image/jpeg;base64,/9j/4AAQSkZJRg==";
+
+function facts(over = {}) {
+  return {
+    productCount: 1,
+    productName: "电热杯",
+    price: 39.9,
+    priceText: "39.9",
+    positiveRate: 98,
+    totalSales: 8000,
+    promoterCount: 10,
+    promoterCountOpen: false,
+    conversionRate: 12,
+    todaySales: 1000,
+    sales7d: 2000,
+    sales30d: 6000,
+    listingAgeDays: 20,
+    listingAgeText: "上架20天",
+    trend: "up",
+    videoShare: 80,
+    liveShare: 10,
+    merchantShare: 10,
+    creatorShare: 85,
+    topLinksAreMerchant: false,
+    newbieCanSell: true,
+    bigCreatorCarrying: true,
+    topVideoSummary: "倒进冷水，几秒冒热气",
+    productVisual: "杯子，桌面上能看到热气",
+    categoryGuess: "杯具",
+    ...over,
+  };
+}
+
+function judge(over = {}) {
+  return {
+    nicheFit: "match",
+    nicheReason: "你拍居家好物，杯子就在这个赛道里。",
+    hook3s: true,
+    hookText: "冷水倒进去马上冒热气。",
+    angles: ["加班没热水", "宿舍限电", "夜里冲奶"],
+    fit: "natural",
+    fitReason: "生活场景里出现杯子不别扭。",
+    weirdVideo: false,
+    weirdReason: "高销量视频都在演示加热。",
+    seasonal: "in",
+    seasonalReason: "现在是冬天，保暖用得上。",
+    uncommonUseful: true,
+    uncommonReason: "加热速度有画面。",
+    ...over,
+  };
+}
+
+describe("选品打分", () => {
+  it("信息齐、规则都过时是 100 分，并且每一条都在", () => {
+    const scored = scorePick({ facts: facts(), judge: judge() });
+    assert.equal(scored.score, 100);
+    assert.equal(scored.verdict, "可以带");
+    const ids = scored.rules.map((item) => item.id);
+    assert.deepEqual(ids, [
+      "niche",
+      "hook",
+      "angles",
+      "fit",
+      "trend",
+      "positive",
+      "sales",
+      "promoters",
+      "conversion",
+      "channel",
+      "per-capita",
+      "newbie",
+      "big-creator",
+      "seasonal",
+      "stale",
+      "weird",
+      "quantity",
+      "demand",
+      "cross-platform",
+      "uncommon",
+      "other-shops",
+      "merchant-new",
+      "tools",
+    ]);
+    assert.equal(scored.rules.find((item) => item.id === "quantity").status, "提醒");
+    assert.equal(scored.rules.find((item) => item.id === "uncommon").status, "提醒");
+    assert.equal(scored.rules.find((item) => item.id === "tools").status, "提醒");
+    assert.equal(
+      scored.rules.filter((item) => item.max > 0).reduce((sum, item) => sum + item.max, 0),
+      100
+    );
+  });
+
+  it("笔记里写了放弃的项会把结论打成不建议带", () => {
+    const cases = [
+      [facts({ promoterCount: 5001 }), "promoters"],
+      [facts({ promoterCount: 5000, promoterCountOpen: true }), "promoters"],
+      [facts({ conversionRate: 4.9 }), "conversion"],
+      [facts({ videoShare: 20, liveShare: 70, merchantShare: 10 }), "channel"],
+      [facts({ topLinksAreMerchant: true }), "channel"],
+      [facts({ videoShare: 20, liveShare: 20, merchantShare: 60, topLinksAreMerchant: false }), "channel"],
+      [facts({ trend: "down" }), "trend"],
+      [facts({ listingAgeDays: 120, sales7d: 10, sales30d: 40 }), "stale"],
+      [facts({ todaySales: 20, promoterCount: 10 }), "per-capita"],
+    ];
+    for (const [row, id] of cases) {
+      const scored = scorePick({ facts: row, judge: judge() });
+      const item = scored.rules.find((rule) => rule.id === id);
+      assert.equal(item.status, "不通过", id);
+      assert.equal(item.hardFail, true, id);
+      assert.equal(item.score, 0, id);
+      assert.equal(scored.verdict, "不建议带", id);
+    }
+    const unfit = scorePick({ facts: facts(), judge: judge({ fit: "unnatural", fitReason: "你的内容里出现它很怪。" }) });
+    assert.equal(unfit.rules.find((item) => item.id === "fit").hardFail, true);
+    assert.equal(unfit.verdict, "不建议带");
+    const weird = scorePick({
+      facts: facts(),
+      judge: judge({ weirdVideo: true, weirdReason: "高播放的几条都在整蛊，不是在用。" }),
+    });
+    assert.equal(weird.rules.find((item) => item.id === "weird").hardFail, true);
+    assert.equal(weird.verdict, "不建议带");
+  });
+
+  it("没写放弃、但没满分的，停在先别急着拍", () => {
+    const lowRating = scorePick({ facts: facts({ positiveRate: 89 }), judge: judge() });
+    assert.equal(lowRating.verdict, "先别急着拍");
+    assert.equal(lowRating.rules.find((item) => item.id === "positive").hardFail, false);
+
+    const flat = scorePick({ facts: facts({ trend: "flat" }), judge: judge() });
+    assert.equal(flat.rules.find((item) => item.id === "trend").score, 4);
+    assert.equal(flat.verdict, "先别急着拍");
+
+    const tied = scorePick({
+      facts: facts({ videoShare: 40, liveShare: 40, merchantShare: 40 }),
+      judge: judge(),
+    });
+    const tiedChannel = tied.rules.find((item) => item.id === "channel");
+    assert.equal(tiedChannel.hardFail, true);
+    assert.doesNotMatch(tiedChannel.detail, /商家自营是主渠道/);
+
+    const creators = scorePick({ facts: facts({ creatorShare: 60 }), judge: judge() });
+    assert.equal(creators.rules.find((item) => item.id === "channel").score, 5);
+    assert.equal(creators.rules.find((item) => item.id === "channel").hardFail, false);
+
+    const newbie = scorePick({ facts: facts({ newbieCanSell: false }), judge: judge() });
+    assert.equal(newbie.verdict, "先别急着拍");
+    assert.equal(newbie.rules.find((item) => item.id === "newbie").hardFail, false);
+
+    const noBig = scorePick({ facts: facts({ bigCreatorCarrying: false }), judge: judge() });
+    assert.equal(noBig.verdict, "可以带");
+    assert.equal(noBig.score, 100);
+    assert.match(noBig.rules.find((item) => item.id === "big-creator").detail, /不放弃/);
+
+    const blown = scorePick({ facts: facts({ totalSales: 180000 }), judge: judge() });
+    assert.equal(blown.rules.find((item) => item.id === "sales").score, 0);
+    assert.equal(blown.verdict, "先别急着拍");
+  });
+
+  it("人均单量按笔记里的两极例子打分", () => {
+    const strong = scorePick({ facts: facts({ todaySales: 1000, promoterCount: 10 }), judge: judge() });
+    assert.equal(strong.rules.find((item) => item.id === "per-capita").score, 8);
+    const weak = scorePick({ facts: facts({ todaySales: 1000, promoterCount: 500 }), judge: judge() });
+    const item = weak.rules.find((rule) => rule.id === "per-capita");
+    assert.equal(item.score, 0);
+    assert.equal(item.hardFail, true);
+    assert.match(item.detail, /人均 2 单/);
+    const decent = scorePick({ facts: facts({ todaySales: 200, promoterCount: 10 }), judge: judge() });
+    assert.equal(decent.rules.find((rule) => rule.id === "per-capita").status, "通过");
+    assert.equal(decent.verdict, "可以带");
+    assert.ok(decent.score < 100);
+  });
+
+  it("上架不久、近期单少，不按老品卖不动否决", () => {
+    const fresh = scorePick({
+      facts: facts({ listingAgeDays: 12, sales7d: 8, sales30d: 20 }),
+      judge: judge(),
+    });
+    assert.equal(fresh.rules.find((item) => item.id === "stale").status, "通过");
+  });
+
+  it("缺字段就停，不再打分", async () => {
+    let calls = 0;
+    const result = await evaluateProductPick({
+      images: [JPEG],
+      niche: "居家好物",
+      today: "2026-12-14",
+      complete: async () => {
+        calls += 1;
+        return JSON.stringify(facts({ positiveRate: null, conversionRate: null }));
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.score, undefined);
+    assert.ok(result.missing.includes("好评率"));
+    assert.ok(result.missing.includes("转化率"));
+    assert.equal(result.seen.find((row) => row.label === "商品").value, "电热杯");
+    const html = renderPickHtml(result);
+    assert.match(html, /信息不够，先不打分/);
+    assert.match(html, /好评率/);
+    assert.doesNotMatch(html, /第一关/);
+  });
+
+  it("没写赛道、或一张图里有两个品，也不往下打分", async () => {
+    const noNiche = listMissing(facts(), "");
+    assert.match(noNiche.join(" "), /赛道/);
+
+    let calls = 0;
+    const mixed = await evaluateProductPick({
+      images: [JPEG, JPEG],
+      niche: "居家好物",
+      today: "2026-12-14",
+      complete: async () => {
+        calls += 1;
+        return JSON.stringify(facts({ productCount: 2 }));
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(mixed.status, "incomplete");
+    assert.match(mixed.missing[0], /同一个品/);
+  });
+
+  it("数据齐了才进入第二条内容判断", async () => {
+    const prompts = [];
+    const result = await evaluateProductPick({
+      images: [JPEG],
+      niche: "居家好物",
+      today: "2026-12-14",
+      complete: async (messages) => {
+        prompts.push(messages[1].content[0].text);
+        if (prompts.length === 1) return JSON.stringify(facts());
+        return JSON.stringify(judge());
+      },
+    });
+    assert.equal(prompts.length, 2);
+    assert.match(prompts[0], /看不清/);
+    assert.match(prompts[1], /居家好物/);
+    assert.match(prompts[1], /2026-12-14/);
+    assert.equal(result.status, "scored");
+    assert.equal(result.verdict, "可以带");
+    const html = renderPickHtml(result);
+    assert.match(html, /100/);
+    assert.match(html, /可以带/);
+    assert.match(html, /别贪多/);
+    assert.match(html, /少见但意外好用/);
+    assert.match(html, /蝉妈妈/);
+  });
+
+  it("认图时接受万、百分号、上架时长，5000+ 按超过 5000", () => {
+    const parsed = parseExtractedFacts(`\`\`\`json
+      {
+        "productName": "电热杯",
+        "priceText": "39.9",
+        "positiveRate": "96%",
+        "totalSales": "1.2万",
+        "promoterCount": "5000+",
+        "conversionRate": 8,
+        "todaySales": 100,
+        "sales7d": 400,
+        "sales30d": 2000,
+        "listingAgeText": "上架3个月",
+        "trend": "上升",
+        "videoShare": 70,
+        "liveShare": 20,
+        "merchantShare": 10,
+        "creatorShare": 80,
+        "topLinksAreMerchant": "达人",
+        "newbieCanSell": "有",
+        "bigCreatorCarrying": "没有",
+        "topVideoSummary": "演示烧水",
+        "productVisual": "金属杯"
+      }
+    \`\`\``);
+    assert.equal(parsed.positiveRate, 96);
+    assert.equal(parsed.totalSales, 12000);
+    assert.equal(parsed.promoterCount, 5000);
+    assert.equal(parsed.promoterCountOpen, true);
+    assert.equal(parsed.listingAgeDays, 90);
+    assert.equal(parsed.trend, "up");
+    assert.equal(parsed.topLinksAreMerchant, false);
+    assert.equal(
+      parseExtractedFacts(JSON.stringify({ topLinksAreMerchant: "不是商家" })).topLinksAreMerchant,
+      false
+    );
+    assert.equal(parsed.newbieCanSell, true);
+    assert.equal(parsed.bigCreatorCarrying, false);
+    assert.deepEqual(listMissing(parsed, "居家"), []);
+    const scored = scorePick({ facts: parsed, judge: judge() });
+    assert.equal(scored.rules.find((item) => item.id === "promoters").hardFail, true);
+  });
+
+  it("结果页不把模型原文当成 HTML", () => {
+    const html = renderPickHtml({
+      status: "scored",
+      productName: "<script>alert(1)</script>",
+      score: 10,
+      verdict: "先别急着拍",
+      verdictDetail: "a<b",
+      rules: [],
+      seen: [{ label: "商品", value: "<b>杯</b>" }],
+    });
+    assert.match(html, /&lt;script&gt;/);
+    assert.doesNotMatch(html, /<script>/);
+    assert.match(html, /&lt;b&gt;杯/);
+  });
+
+  it("没有图或图太多会停在输入", async () => {
+    await assert.rejects(
+      () => evaluateProductPick({ images: [], niche: "居家", complete: async () => "{}" }),
+      /至少一张/
+    );
+    await assert.rejects(
+      () =>
+        evaluateProductPick({
+          images: Array.from({ length: 7 }, () => JPEG),
+          niche: "居家",
+          complete: async () => "{}",
+        }),
+      /最多 6/
+    );
+  });
+});
