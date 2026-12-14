@@ -6,28 +6,6 @@
 const IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i;
 const MAX_IMAGES = 6;
 
-const REQUIRED_FACTS = [
-  ["productName", "商品名称"],
-  ["price", "价格"],
-  ["positiveRate", "好评率"],
-  ["totalSales", "总销量"],
-  ["promoterCount", "带货人数"],
-  ["conversionRate", "转化率"],
-  ["todaySales", "当天销量"],
-  ["sales7d", "近7天销量"],
-  ["sales30d", "近30天销量"],
-  ["listingAgeDays", "商品已存在多久（要能看出上架天数）"],
-  ["trend", "带货曲线是上升、持平还是下滑"],
-  ["videoShare", "视频出单占比"],
-  ["liveShare", "直播出单占比"],
-  ["merchantShare", "商家自营出单占比"],
-  ["creatorShare", "达人卖货占比"],
-  ["topLinksAreMerchant", "前几个出单链接是不是商家自己的号"],
-  ["newbieCanSell", "低等级达人（V0、V1）有没有卖出不错的单"],
-  ["bigCreatorCarrying", "有没有大达人在带"],
-  ["topVideoSummary", "高销量视频在讲什么"],
-  ["productVisual", "这个品长什么样、在什么场景里用"],
-];
 
 export function normalizePickImages(images) {
   const list = (Array.isArray(images) ? images : []).map((item) => String(item || "").trim()).filter(Boolean);
@@ -68,19 +46,23 @@ export function buildJudgeMessages({ images, facts, niche, today }) {
   ];
 }
 
-const EXTRACT_PROMPT = `这几张图是同一个商品的选品截图（数据页、渠道、达人、视频可能拆在不同张上）。把看得到的信息合成一份 JSON。
+const EXTRACT_PROMPT = `这几张图是同一个商品的选品截图。常见就是这三张，齐了就够打分，没有的字段写 null，不要为了填满去猜：
+1. 商品详情：名称、到手价、好评率、已售/总销量、带货人数、主图长什么样。
+2. 推广数据（热度，一般是近30天）：销量、出单达人数、下单转化率、销量曲线。
+3. 达人/内容：最上面几个出单账号是不是商家自己的旗舰店或直属号，挂的是直播还是视频，等级是不是 V0/V1 或 LV2/LV3。
 
 规则：
-- 看不清、图里没有，就写 null。不要猜。
-- 百分数用 0 到 100 的数字：96.2% 写成 96.2，4.8% 写成 4.8，不要写成 0.048。
-- 销量、人数写成数字：1.2万 写成 12000。
-- 商品卡、店铺自己卖，算商家自营占比。达人短视频算视频占比，达人直播算直播占比。
-- 达人卖货占比是达人出的单占总出单的比例。页面如果只给了视频/直播/商品卡，达人占比就填视频加直播。
-- 前几个出单链接主体是商家号，topLinksAreMerchant 填 true；主体是达人填 false。
-- 上架天数写成数字。三个月写成 90，一年写成 365。
-- 带货曲线只允许 up（还在往上）、flat（走平）、down（已经往下）。
-- 低等级达人指出单的人里有没有 V0、V1 这种号，而且单量还不差。有就是 true。
-- 若这几张图明显是两个以上不同的商品，productCount 写实际个数，其他字段可 null。
+- 看不清就 null。禁止估算页面上没写的数。
+- 百分数用 0 到 100：95.1% 写成 95.1。转化率如果是区间，conversionRate 写下限，conversionText 保留原文，例如 20%~25%。
+- 销量、人数写成数字：21.58万 写成 215800，1万+ 写成 10000，100万+ 写成 1000000，2,173 写成 2173。
+- 已售、总销量写 totalSales。推广数据里带「30天」的销量写 sales30d。两个都有就都写，不要互相覆盖。
+- 商品页的「带货人数」写 promoterCount。推广数据里的「出单达人数」写 orderingCreators30d。
+- 曲线末尾在往上冲写 up，走平写 flat，往下掉写 down。
+- 达人列表最上面几个如果是官方旗舰店、直属号、店铺自己的号，topLinksAreMerchant 写 true。如果销量最高的是直播，liveLedHint 写 true。
+- 列表里能看到等级、但没有 V0/V1 这种低等级，newbieCanSell 写 false。完全没有等级才写 null。
+- 没有视频画面就不要编 topVideoSummary，留 null。
+- 页面没写当天销量、近7天销量、上架天数、渠道百分比时，对应字段留 null。这不影响打分。
+- 若这几张图明显是两个以上不同的商品，productCount 写实际个数。
 
 JSON 形状：
 {
@@ -91,7 +73,9 @@ JSON 形状：
   "positiveRate": null,
   "totalSales": null,
   "promoterCount": null,
+  "orderingCreators30d": null,
   "conversionRate": null,
+  "conversionText": null,
   "todaySales": null,
   "sales7d": null,
   "sales30d": null,
@@ -103,6 +87,8 @@ JSON 形状：
   "merchantShare": null,
   "creatorShare": null,
   "topLinksAreMerchant": null,
+  "liveLedHint": null,
+  "topSellerSummary": null,
   "newbieCanSell": null,
   "bigCreatorCarrying": null,
   "topVideoSummary": null,
@@ -120,7 +106,7 @@ ${JSON.stringify(facts)}
 - hook3s：能不能在 3 秒里做出视觉冲突或情绪钩子
 - angles：至少写得出的场景化、情绪化讲法，字符串数组
 - fit：放进我现在的内容里 natural（自然）还是 unnatural（别扭，该放弃）
-- weirdVideo：高销量视频是不是稀奇古怪、和正常使用对不上
+- weirdVideo：高销量视频是不是稀奇古怪、和正常使用对不上。事实里没有视频内容就填 false，不要编
 - seasonal：in（正当时令）、off（应季品但现在反季）、na（这个品不靠季节）
 - uncommonUseful：是不是生活里少见、但演示起来确实好用
 
@@ -195,15 +181,14 @@ export function listMissing(facts, niche) {
   if (!String(niche || "").trim()) {
     missing.push("你的赛道（先写你平时拍什么，不然没法判断这个品你接不接得住）");
   }
-  for (const [key, label] of REQUIRED_FACTS) {
-    if (key === "price") {
-      if (facts.price == null && !String(facts.priceText || "").trim()) missing.push(label);
-      continue;
-    }
-    const value = facts[key];
-    if (value == null) missing.push(label);
-    else if (typeof value === "string" && !value.trim()) missing.push(label);
-  }
+  if (!facts.productName) missing.push("商品名称");
+  if (facts.price == null && !String(facts.priceText || "").trim()) missing.push("价格");
+  if (facts.positiveRate == null) missing.push("好评率");
+  if (facts.totalSales == null && facts.sales30d == null) missing.push("销量（总销量或近30天销量，有一个就行）");
+  if (!(facts.promoterCount > 0) && !(facts.orderingCreators30d > 0)) missing.push("带货人数或出单达人数");
+  if (facts.conversionRate == null) missing.push("转化率");
+  if (!facts.trend) missing.push("带货曲线是上升、持平还是下滑");
+  if (facts.topLinksAreMerchant == null) missing.push("前几个出单的是不是商家自己的号（达人列表最上面那几个）");
   return missing;
 }
 
@@ -223,7 +208,9 @@ export function parseExtractedFacts(raw) {
     totalSales: readCount(src.totalSales).value,
     promoterCount: promoters.value,
     promoterCountOpen: promoters.open,
+    orderingCreators30d: readCount(src.orderingCreators30d).value,
     conversionRate: parseRate(src.conversionRate),
+    conversionText: cleanText(src.conversionText) || rangeLabel(src.conversionRate),
     todaySales: readCount(src.todaySales).value,
     sales7d: readCount(src.sales7d).value,
     sales30d: readCount(src.sales30d).value,
@@ -235,6 +222,8 @@ export function parseExtractedFacts(raw) {
     merchantShare: parseRate(src.merchantShare),
     creatorShare: parseRate(src.creatorShare),
     topLinksAreMerchant: parseMerchantLinks(src.topLinksAreMerchant),
+    liveLedHint: parseYesNo(src.liveLedHint),
+    topSellerSummary: cleanText(src.topSellerSummary),
     newbieCanSell: parseYesNo(src.newbieCanSell),
     bigCreatorCarrying: parseYesNo(src.bigCreatorCarrying),
     topVideoSummary: cleanText(src.topVideoSummary),
@@ -290,7 +279,7 @@ export function scorePick({ facts, judge }) {
     scoreBigCreator(facts),
     scoreSeasonal(judge),
     scoreStale(facts),
-    scoreWeird(judge),
+    scoreWeird(judge, facts),
     scoreQuantityReminder(),
     ...scoreSourceReminders(judge),
   ];
@@ -426,6 +415,28 @@ function scorePositive(facts) {
 }
 
 function scoreTotalSales(facts) {
+  if (facts.totalSales == null) {
+    if (facts.sales30d != null && facts.sales30d >= 100000) {
+      return rule({
+        id: "sales",
+        gate: "第三关",
+        title: "总销量还没爆透",
+        max: 6,
+        score: 0,
+        status: "不通过",
+        detail: `近30天销量 ${formatCount(facts.sales30d)}，已经超过 10 万。总销量只会更高。笔记说这种更容易把新人变成免费种草。`,
+      });
+    }
+    return rule({
+      id: "sales",
+      gate: "第三关",
+      title: "总销量还没爆透",
+      max: 6,
+      score: 6,
+      status: "通过",
+      detail: "页面没写累计总销量，近30天也还没到 10 万。看不出已经爆透，这条先算过。",
+    });
+  }
   const ok = facts.totalSales < 100000;
   return rule({
     id: "sales",
@@ -441,19 +452,22 @@ function scoreTotalSales(facts) {
 }
 
 function scorePromoters(facts) {
-  const overLine = facts.promoterCount > 5000 || (facts.promoterCountOpen && facts.promoterCount >= 5000);
-  const ok = !overLine;
+  const count = facts.promoterCount != null ? facts.promoterCount : facts.orderingCreators30d;
+  const open = facts.promoterCount != null && facts.promoterCountOpen;
+  const label = facts.promoterCount != null ? "带货人数" : "出单达人数";
+  const overLine = count > 5000 || (open && count >= 5000);
+  const shown = `${formatCount(count)}${open ? "以上" : ""}`;
   return rule({
     id: "promoters",
     gate: "第三关",
     title: "带货人数不超过 5000",
     max: 8,
-    score: ok ? 8 : 0,
-    status: ok ? "通过" : "不通过",
-    hardFail: !ok,
-    detail: ok
-      ? `带货人数 ${formatCount(facts.promoterCount)}，没过 5000。`
-      : `带货人数 ${formatCount(facts.promoterCount)}${facts.promoterCountOpen ? "以上" : ""}，超过 5000。笔记写了这种放弃。`,
+    score: overLine ? 0 : 8,
+    status: overLine ? "不通过" : "通过",
+    hardFail: overLine,
+    detail: overLine
+      ? `${label} ${shown}，超过 5000。笔记写了这种放弃。`
+      : `${label} ${shown}，没过 5000。`,
   });
 }
 
@@ -468,8 +482,8 @@ function scoreConversion(facts) {
     status: ok ? "通过" : "不通过",
     hardFail: !ok,
     detail: ok
-      ? `转化率 ${formatRate(facts.conversionRate)}。笔记说越高越好，5% 是放弃线。`
-      : `转化率 ${formatRate(facts.conversionRate)}，低于 5%。笔记写了这种放弃。`,
+      ? `转化率 ${facts.conversionText || formatRate(facts.conversionRate)}。笔记说越高越好，5% 是放弃线。`
+      : `转化率 ${facts.conversionText || formatRate(facts.conversionRate)}，低于 5%。笔记写了这种放弃。`,
   });
 }
 
@@ -477,9 +491,27 @@ function scoreChannel(facts) {
   const video = facts.videoShare;
   const live = facts.liveShare;
   const merchant = facts.merchantShare;
-  const shares = `视频 ${formatRate(video)}，直播 ${formatRate(live)}，商家 ${formatRate(merchant)}，达人占比 ${formatRate(facts.creatorShare)}`;
+  const hasShares = video != null && live != null && merchant != null;
+  const shares = hasShares
+    ? `视频 ${formatRate(video)}，直播 ${formatRate(live)}，商家 ${formatRate(merchant)}，达人占比 ${formatRate(facts.creatorShare)}`
+    : "";
+  const seller = facts.topSellerSummary ? `${facts.topSellerSummary}。` : "";
   if (facts.topLinksAreMerchant) {
-    return channelRule(0, true, `前几个出单链接是商家自己的号。${shares}。这是品牌自己的盘子，笔记写了直接放弃。`);
+    return channelRule(0, true, `前几个出单的是商家自己的号。${seller}${shares}。这是品牌自己的盘子，笔记写了直接放弃。`);
+  }
+  if (!hasShares) {
+    if (facts.liveLedHint === true) {
+      return channelRule(0, true, `销量靠前的是直播。${seller}笔记说直播为主的别选。`);
+    }
+    if (facts.creatorShare != null && facts.creatorShare < 70) {
+      return channelRule(
+        5,
+        false,
+        `${seller}没有完整渠道占比，达人卖货只占 ${formatRate(facts.creatorShare)}，还没到 70%。`,
+        "不通过"
+      );
+    }
+    return channelRule(8, false, `${seller}截图没有视频、直播、商家的百分比。前几个出单链接不是商家自己的号。`, "通过");
   }
   if (merchant > video && merchant >= live) {
     return channelRule(0, true, `商家自营是主渠道（${shares}）。笔记说商家主卖别选。`);
@@ -515,19 +547,20 @@ function channelRule(score, hardFail, detail, status = "不通过") {
 }
 
 function scorePerCapita(facts) {
-  if (!(facts.promoterCount > 0)) {
+  const sample = perCapitaSample(facts);
+  if (!sample) {
     return rule({
       id: "per-capita",
       gate: "第三关",
       title: "人均单量够高",
       max: 8,
-      score: 0,
-      status: "不通过",
-      detail: "带货人数是 0，当天销量除不开，人均单量算不出来。",
+      score: 4,
+      status: "通过",
+      detail: "截图没有当天销量，也没有近30天销量配出单人数。这条对不齐笔记里的人均，不因此放弃。",
     });
   }
-  const ratio = facts.todaySales / facts.promoterCount;
-  const line = `当天 ${formatCount(facts.todaySales)} 单，${formatCount(facts.promoterCount)} 个人在带，人均 ${formatRatio(ratio)} 单。`;
+  const ratio = sample.daily;
+  const line = sample.line;
   if (ratio <= 2) {
     return rule({
       id: "per-capita",
@@ -552,7 +585,38 @@ function scorePerCapita(facts) {
   });
 }
 
+function perCapitaSample(facts) {
+  if (facts.todaySales != null && facts.promoterCount > 0) {
+    const ratio = facts.todaySales / facts.promoterCount;
+    return {
+      daily: ratio,
+      line: `当天 ${formatCount(facts.todaySales)} 单，${formatCount(facts.promoterCount)} 个人在带，人均 ${formatRatio(ratio)} 单。`,
+    };
+  }
+  const people = facts.orderingCreators30d > 0 ? facts.orderingCreators30d : facts.promoterCount;
+  if (facts.sales30d != null && people > 0) {
+    const period = facts.sales30d / people;
+    const daily = period / 30;
+    return {
+      daily,
+      line: `近30天 ${formatCount(facts.sales30d)} 单，${formatCount(people)} 个人出单，30天人均 ${formatRatio(period)} 单，折合每天大约 ${formatRatio(daily)} 单。笔记比的是当天人均，这里用30天销量除以30来对齐。`,
+    };
+  }
+  return null;
+}
+
 function scoreNewbie(facts) {
+  if (facts.newbieCanSell == null) {
+    return rule({
+      id: "newbie",
+      gate: "第三关",
+      title: "新手也能打",
+      max: 4,
+      score: 4,
+      status: "通过",
+      detail: "达人列表没有标 V0、V1。看不出就不因此否决。",
+    });
+  }
   const ok = facts.newbieCanSell === true;
   return rule({
     id: "newbie",
@@ -617,24 +681,58 @@ function scoreSeasonal(judge) {
 }
 
 function scoreStale(facts) {
-  const old = facts.listingAgeDays >= 60;
-  const quiet = facts.sales7d <= 50 && facts.sales30d <= 300;
-  const dead = old && quiet;
+  const hasAge = facts.listingAgeDays != null;
+  const has7 = facts.sales7d != null;
+  const has30 = facts.sales30d != null;
+  if (has30 && facts.sales30d > 300) {
+    return rule({
+      id: "stale",
+      gate: "避坑",
+      title: "不是老品还卖不动",
+      max: 3,
+      score: 3,
+      status: "通过",
+      detail: `近30天 ${formatCount(facts.sales30d)} 单，不是近期卖不动。${hasAge ? "" : "页面没写上架多久，但近期销量已经不低，这条不放弃。"}`,
+    });
+  }
+  if (hasAge && has7 && has30) {
+    const dead = facts.listingAgeDays >= 60 && facts.sales7d <= 50 && facts.sales30d <= 300;
+    return rule({
+      id: "stale",
+      gate: "避坑",
+      title: "不是老品还卖不动",
+      max: 3,
+      score: dead ? 0 : 3,
+      status: dead ? "不通过" : "通过",
+      hardFail: dead,
+      detail: dead
+        ? `上架 ${facts.listingAgeDays} 天，近 7 天 ${formatCount(facts.sales7d)} 单，近 30 天 ${formatCount(facts.sales30d)} 单。笔记说存在很久、近期却卖不动的放弃。这里把「满 60 天，而且 7 天不超过 50、30 天不超过 300」当成卖不动。`
+        : `上架 ${facts.listingAgeDays} 天，近 7 天 ${formatCount(facts.sales7d)} 单，近 30 天 ${formatCount(facts.sales30d)} 单。没有同时踩中「老品 + 近期销量很低」。`,
+    });
+  }
   return rule({
     id: "stale",
     gate: "避坑",
     title: "不是老品还卖不动",
     max: 3,
-    score: dead ? 0 : 3,
-    status: dead ? "不通过" : "通过",
-    hardFail: dead,
-    detail: dead
-      ? `上架 ${facts.listingAgeDays} 天，近 7 天 ${formatCount(facts.sales7d)} 单，近 30 天 ${formatCount(facts.sales30d)} 单。笔记说存在很久、近期却卖不动的放弃。这里把「满 60 天，而且 7 天不超过 50、30 天不超过 300」当成卖不动。`
-      : `上架 ${facts.listingAgeDays} 天，近 7 天 ${formatCount(facts.sales7d)} 单，近 30 天 ${formatCount(facts.sales30d)} 单。没有同时踩中「老品 + 近期销量很低」。`,
+    score: 3,
+    status: "通过",
+    detail: "页面没有同时给出上架天数、近7天和近30天销量。看不出「存在很久还卖不动」，这条不放弃。",
   });
 }
 
-function scoreWeird(judge) {
+function scoreWeird(judge, facts) {
+  if (!String(facts?.topVideoSummary || "").trim()) {
+    return rule({
+      id: "weird",
+      gate: "避坑",
+      title: "高销量视频讲的是正经用法",
+      max: 3,
+      score: 3,
+      status: "通过",
+      detail: "这几张图没有高销量视频的内容。看不到就不因此否决。",
+    });
+  }
   const weird = judge.weirdVideo === true;
   return rule({
     id: "weird",
@@ -704,7 +802,8 @@ export function summarizeSeen(facts) {
     "带货人数",
     facts.promoterCount == null ? "" : `${formatCount(facts.promoterCount)}${facts.promoterCountOpen ? "以上" : ""}`
   );
-  put("转化率", facts.conversionRate == null ? "" : formatRate(facts.conversionRate));
+  put("转化率", facts.conversionText || (facts.conversionRate == null ? "" : formatRate(facts.conversionRate)));
+  put("30天出单达人", facts.orderingCreators30d == null ? "" : formatCount(facts.orderingCreators30d));
   put("当天销量", facts.todaySales == null ? "" : formatCount(facts.todaySales));
   put("近7天", facts.sales7d == null ? "" : formatCount(facts.sales7d));
   put("近30天", facts.sales30d == null ? "" : formatCount(facts.sales30d));
@@ -715,6 +814,7 @@ export function summarizeSeen(facts) {
   put("商家占比", facts.merchantShare == null ? "" : formatRate(facts.merchantShare));
   put("达人占比", facts.creatorShare == null ? "" : formatRate(facts.creatorShare));
   put("前几个链接是商家号", facts.topLinksAreMerchant == null ? "" : facts.topLinksAreMerchant ? "是" : "否");
+  put("前列出单", facts.topSellerSummary);
   put("新手能出单", facts.newbieCanSell == null ? "" : facts.newbieCanSell ? "是" : "否");
   put("大达人在带", facts.bigCreatorCarrying == null ? "" : facts.bigCreatorCarrying ? "是" : "否");
   put("高销量视频", facts.topVideoSummary);
@@ -819,13 +919,22 @@ function readCount(value) {
   }
   const n = Number(text);
   if (!Number.isFinite(n)) return { value: null, open: false };
-  return { value: n * mult, open };
+  return { value: Math.round(n * mult), open };
+}
+
+function rangeLabel(value) {
+  if (typeof value === "number") return "";
+  const text = String(value ?? "").trim();
+  if (!text || !/[~～\-至到]/.test(text) || !/\d/.test(text)) return "";
+  return text;
 }
 
 function parseRate(value) {
   if (typeof value === "number" && Number.isFinite(value)) return value;
   const text = String(value ?? "").trim();
   if (!text || /未知|看不清|null/i.test(text)) return null;
+  const range = text.match(/(\d+(?:\.\d+)?)\s*%?\s*[~～\-至到]\s*(\d+(?:\.\d+)?)/);
+  if (range) return Number(range[1]);
   const n = Number(text.replace(/%|％/g, "").replace(/,/g, ""));
   if (!Number.isFinite(n)) return null;
   return n;

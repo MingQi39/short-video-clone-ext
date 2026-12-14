@@ -314,6 +314,64 @@ describe("选品打分", () => {
     assert.match(html, /&lt;b&gt;杯/);
   });
 
+  it("推广数据、商品详情、达人列表这三张就能打分", async () => {
+    const parsed = parseExtractedFacts(JSON.stringify({
+      productCount: 1,
+      productName: "百乐洋凤梨汁",
+      price: 15.9,
+      positiveRate: "95.1%",
+      totalSales: "100万+",
+      promoterCount: "1万+",
+      orderingCreators30d: "2,173",
+      conversionRate: "20%~25%",
+      sales30d: "21.58万",
+      trend: "上升",
+      topLinksAreMerchant: true,
+      liveLedHint: true,
+      topSellerSummary: "官方旗舰店直属号，关联直播，本店销量5万+",
+      newbieCanSell: false,
+      bigCreatorCarrying: false,
+      productVisual: "黄色凤梨汁十盒装",
+    }));
+    assert.equal(parsed.totalSales, 1000000);
+    assert.equal(parsed.promoterCount, 10000);
+    assert.equal(parsed.promoterCountOpen, true);
+    assert.equal(parsed.orderingCreators30d, 2173);
+    assert.equal(parsed.sales30d, 215800);
+    assert.equal(parsed.conversionRate, 20);
+    assert.equal(parsed.conversionText, "20%~25%");
+    assert.equal(parsed.todaySales, null);
+    assert.equal(parsed.sales7d, null);
+    assert.equal(parsed.listingAgeDays, null);
+    assert.equal(parsed.videoShare, null);
+    assert.deepEqual(listMissing(parsed, "饮品"), []);
+
+    const scored = scorePick({ facts: parsed, judge: judge() });
+    assert.equal(scored.verdict, "不建议带");
+    assert.equal(scored.rules.find((item) => item.id === "promoters").hardFail, true);
+    assert.equal(scored.rules.find((item) => item.id === "channel").hardFail, true);
+    assert.equal(scored.rules.find((item) => item.id === "conversion").status, "通过");
+    assert.match(scored.rules.find((item) => item.id === "conversion").detail, /20%~25%/);
+    assert.equal(scored.rules.find((item) => item.id === "per-capita").hardFail, false);
+    assert.equal(scored.rules.find((item) => item.id === "stale").status, "通过");
+    assert.equal(scored.rules.find((item) => item.id === "weird").status, "通过");
+
+    let calls = 0;
+    const result = await evaluateProductPick({
+      images: [JPEG, JPEG, JPEG],
+      niche: "饮品",
+      today: "2026-12-14",
+      complete: async () => {
+        calls += 1;
+        if (calls === 1) return JSON.stringify(parsed);
+        return JSON.stringify(judge());
+      },
+    });
+    assert.equal(calls, 2);
+    assert.equal(result.status, "scored");
+    assert.equal(result.verdict, "不建议带");
+  });
+
   it("没有图或图太多会停在输入", async () => {
     await assert.rejects(
       () => evaluateProductPick({ images: [], niche: "居家", complete: async () => "{}" }),

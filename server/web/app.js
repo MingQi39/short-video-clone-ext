@@ -473,7 +473,7 @@ function renderPick() {
     .join("");
   $("panel").innerHTML = `
     <div class="page-head"><h2>选品</h2><span>${pickShots.length ? `${pickShots.length} 张` : ""}</span></div>
-    <p class="hint">一次评一个品。数据、渠道、达人、高销量视频可以分多张截图一起传。缺了任何一条要用的信息，就只提示缺什么，不会打分。</p>
+    <p class="hint">一次评一个品。商品详情、推广数据、达人列表这三张就够打分。页面上没有的数不会卡住。</p>
     <label class="pick-label">你的赛道
       <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
     </label>
