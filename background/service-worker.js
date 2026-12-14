@@ -1159,6 +1159,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       const result = await evaluateProductPick({
         images: msg.payload?.images,
         niche: String(msg.payload?.niche || settings.defaultNiche || "").trim(),
+        criteria: msg.payload?.criteria,
         today: new Date().toISOString().slice(0, 10),
         complete: (messages) =>
           chatCompletions({

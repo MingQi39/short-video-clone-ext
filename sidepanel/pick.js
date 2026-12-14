@@ -1,7 +1,7 @@
 import { MSG } from "../shared/messages.js";
 import { getSettings } from "../shared/settings.js";
 import { compressPickImage } from "../shared/pick-image.js";
-import { renderPickHtml } from "../shared/pick-product.js";
+import { PICK_CRITERIA, renderCriteriaFields, renderPickHtml } from "../shared/pick-product.js";
 
 const $ = (id) => document.getElementById(id);
 const shots = [];
@@ -64,6 +64,11 @@ $("pick-form").addEventListener("submit", async (ev) => {
     setStatus("先添加这个品的截图。");
     return;
   }
+  const criteria = selectedCriteria();
+  if (!criteria.length) {
+    setStatus("至少选一条打分标准。");
+    return;
+  }
   const button = $("pick-submit");
   button.disabled = true;
   $("pick-result").innerHTML = "";
@@ -74,6 +79,7 @@ $("pick-form").addEventListener("submit", async (ev) => {
       payload: {
         images: shots.map((shot) => shot.url),
         niche: $("pick-niche").value.trim(),
+        criteria,
       },
     });
     if (!res?.ok) throw new Error(res?.error || "选品失败");
@@ -86,5 +92,29 @@ $("pick-form").addEventListener("submit", async (ev) => {
   }
 });
 
+function selectedCriteria() {
+  return [...document.querySelectorAll("#pick-criteria input:checked")].map((input) => input.value);
+}
+
+function rememberCriteria() {
+  chrome.storage.local.set({ pickCriteria: selectedCriteria() });
+}
+
+function paintCriteria(selected) {
+  $("pick-criteria").innerHTML = renderCriteriaFields(selected);
+}
+
+$("pick-criteria").addEventListener("change", rememberCriteria);
+$("pick-criteria-all").addEventListener("click", () => {
+  paintCriteria(PICK_CRITERIA.map((item) => item.id));
+  rememberCriteria();
+});
+$("pick-criteria-none").addEventListener("click", () => {
+  paintCriteria([]);
+  rememberCriteria();
+});
+
 const settings = await getSettings();
 $("pick-niche").value = settings.defaultNiche || "";
+const stored = await chrome.storage.local.get("pickCriteria");
+paintCriteria(Array.isArray(stored.pickCriteria) ? stored.pickCriteria : undefined);

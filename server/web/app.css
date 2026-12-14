@@ -520,6 +520,32 @@ pre.prompt {
   letter-spacing: -0.04em;
 }
 
+.pick-score span { color: var(--muted); font-size: 14px; }
+
+.pick-criteria {
+  margin: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.pick-criteria legend { padding: 0 4px; font-weight: 750; }
+.pick-criteria-actions { display: flex; gap: 8px; margin-bottom: 6px; }
+.pick-criteria-actions button { min-height: 36px; }
+.pick-criteria-gate { margin: 10px 0 4px; font-size: 12px; font-weight: 750; color: var(--muted); }
+.pick-criteria-list { display: grid; gap: 6px; }
+.pick-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  min-height: 44px;
+  font-weight: 600;
+  color: var(--fg);
+}
+.pick-check input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.pick-check small { display: block; color: var(--muted); font-weight: 450; font-size: 12px; }
+
 .pick-name { font-weight: 750; }
 
 .pick-glance, .pick-filters ol {

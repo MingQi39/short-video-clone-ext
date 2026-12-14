@@ -17,7 +17,7 @@ import { scriptDetailMarkdown, scriptPlainText } from "./vendor/script-text.js";
 import { escapeHtml, renderMarkdownLite } from "./vendor/markdown-lite.js";
 import { getProvider, resolveApiBaseUrl } from "./vendor/providers.js";
 import { compressPickImage } from "./vendor/pick-image.js";
-import { renderPickHtml } from "./vendor/pick-product.js";
+import { PICK_CRITERIA, renderCriteriaFields, renderPickHtml } from "./vendor/pick-product.js";
 
 const SESSION_KEY = "sv-web-auth";
 const USER_KEY = "sv-web-username";
@@ -32,9 +32,11 @@ let showSecrets = false;
 let toastTimer = 0;
 let pickShots = [];
 let pickNiche = null;
+let pickCriteria = null;
 let pickResultHtml = "";
 let pickBusy = false;
 let pickNote = "";
+const PICK_CRITERIA_KEY = "sv-web-pick-criteria";
 
 function loadSession() {
   try {
@@ -473,8 +475,8 @@ function renderPick() {
     .join("");
   $("panel").innerHTML = `
     <div class="page-head"><h2>选品</h2><span>${pickShots.length ? `${pickShots.length} 张` : ""}</span></div>
-    <p class="hint">一次评一个品。商品详情、推广数据、达人列表这三张就够打分。页面上没有的数不会卡住。</p>
-    <p class="hint">找的时候先看这三眼，不过就划走，过了再截图：</p>
+    <p class="hint">一次评一个品。勾选要算的打分标准，只按勾上的打分；没勾的不计分，也不会因此否决。默认全选。</p>
+    <p class="hint">找的时候可以先看这三眼，不过就划走，过了再截图：</p>
     <ol class="pick-glance">
       <li>热度：曲线末尾还在往上；转化率下限不低于 5%；带货人数没过 5000</li>
       <li>商品：已售还没到 10 万；好评率不低于 90%</li>
@@ -483,6 +485,14 @@ function renderPick() {
     <label class="pick-label">你的赛道
       <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
     </label>
+    <fieldset class="pick-criteria">
+      <legend>打分标准</legend>
+      <div class="pick-criteria-actions">
+        <button type="button" id="pick-criteria-all">全选</button>
+        <button type="button" id="pick-criteria-none">清空</button>
+      </div>
+      <div id="pick-criteria">${renderCriteriaFields(currentPickCriteria())}</div>
+    </fieldset>
     <div class="pick-upload">
       <label class="pick-file">添加截图
         <input id="pick-files" type="file" accept="image/*" multiple />
@@ -496,6 +506,20 @@ function renderPick() {
   `;
   $("panel").querySelector("#pick-niche").addEventListener("input", (ev) => {
     pickNiche = ev.target.value;
+  });
+  $("panel").querySelector("#pick-criteria").addEventListener("change", () => {
+    pickCriteria = readPickCriteria($("panel"));
+    localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
+  });
+  $("panel").querySelector("#pick-criteria-all").addEventListener("click", () => {
+    pickCriteria = PICK_CRITERIA.map((item) => item.id);
+    localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
+    renderPick();
+  });
+  $("panel").querySelector("#pick-criteria-none").addEventListener("click", () => {
+    pickCriteria = [];
+    localStorage.setItem(PICK_CRITERIA_KEY, JSON.stringify(pickCriteria));
+    renderPick();
   });
   $("panel").querySelector("#pick-files").addEventListener("change", async (ev) => {
     const files = [...(ev.target.files || [])];
@@ -539,6 +563,12 @@ async function submitPick() {
     renderPick();
     return;
   }
+  const criteria = currentPickCriteria();
+  if (!criteria.length) {
+    pickNote = "至少选一条打分标准。";
+    renderPick();
+    return;
+  }
   pickBusy = true;
   pickNote = "正在识图。数据缺了会停下来，不会硬打分。";
   pickResultHtml = "";
@@ -550,6 +580,7 @@ async function submitPick() {
       body: {
         images: pickShots.map((shot) => shot.url),
         niche: String(pickNiche || "").trim(),
+        criteria,
       },
     });
     pickResultHtml = renderPickHtml(data.result);
@@ -560,6 +591,25 @@ async function submitPick() {
     pickBusy = false;
     renderPick();
   }
+}
+
+function currentPickCriteria() {
+  if (Array.isArray(pickCriteria)) return pickCriteria;
+  try {
+    const raw = JSON.parse(localStorage.getItem(PICK_CRITERIA_KEY) || "null");
+    if (Array.isArray(raw)) {
+      pickCriteria = raw.filter((id) => PICK_CRITERIA.some((item) => item.id === id));
+      return pickCriteria;
+    }
+  } catch {
+    /* 本地没有存过标准 */
+  }
+  pickCriteria = PICK_CRITERIA.map((item) => item.id);
+  return pickCriteria;
+}
+
+function readPickCriteria(root) {
+  return [...root.querySelectorAll("#pick-criteria input:checked")].map((input) => input.value);
 }
 
 function maskSecret(value) {

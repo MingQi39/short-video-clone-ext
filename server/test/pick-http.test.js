@@ -42,4 +42,32 @@ describe("手机选品接口", () => {
     assert.equal(out.json.result.status, "incomplete");
     assert.ok(out.json.result.missing.length > 1);
   });
+
+  it("只把勾选的标准传进去打分", async () => {
+    let calls = 0;
+    const out = await runPickFromBody({
+      body: {
+        images: [JPEG],
+        niche: "居家",
+        criteria: ["conversion"],
+      },
+      settings: {},
+      today: "2026-12-14",
+      complete: async () => {
+        calls += 1;
+        return JSON.stringify({
+          productCount: 1,
+          productName: "杯子",
+          conversionRate: 3,
+          positiveRate: null,
+        });
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(out.status, 200);
+    assert.equal(out.json.result.status, "scored");
+    assert.equal(out.json.result.verdict, "不建议带");
+    assert.equal(out.json.result.rules.length, 1);
+    assert.equal(out.json.result.rules[0].id, "conversion");
+  });
 });

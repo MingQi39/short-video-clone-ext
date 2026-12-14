@@ -49,6 +49,7 @@ export async function runPickFromBody({ body, settings, today, complete }) {
     const result = await pick.evaluateProductPick({
       images: body?.images,
       niche: String(body?.niche ?? prefs.defaultNiche ?? "").trim(),
+      criteria: body?.criteria,
       today,
       complete: run,
     });
