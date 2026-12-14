@@ -469,6 +469,15 @@ pre.prompt {
   opacity: 0;
 }
 
+.pick-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pick-actions .primary { flex: 1; }
+
+.pick-actions #pick-clear { flex: 0 0 auto; }
+
 .pick-thumbs {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

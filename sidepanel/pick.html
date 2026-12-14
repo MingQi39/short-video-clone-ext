@@ -41,7 +41,10 @@
           <span class="hint">一次最多 6 张，jpg / png</span>
         </div>
         <div id="pick-thumbs" class="pick-thumbs"></div>
-        <button type="submit" class="primary" id="pick-submit">识别并打分</button>
+        <div class="pick-actions">
+          <button type="submit" class="primary" id="pick-submit">识别并打分</button>
+          <button type="button" id="pick-clear" disabled>清空截图</button>
+        </div>
       </form>
       <p id="pick-status" class="hint">用的是设置里的对话模型，这个模型要能看图。</p>
       <div id="pick-result"></div>

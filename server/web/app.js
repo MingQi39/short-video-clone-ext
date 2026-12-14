@@ -490,7 +490,10 @@ function renderPick() {
       <span class="hint">一次最多 6 张。用的是已同步的对话模型，模型要能看图。</span>
     </div>
     <div id="pick-thumbs" class="pick-thumbs">${thumbs}</div>
-    <button type="button" class="primary" id="pick-submit" ${pickBusy ? "disabled" : ""}>${pickBusy ? "正在识图…" : "识别并打分"}</button>
+    <div class="pick-actions">
+      <button type="button" class="primary" id="pick-submit" ${pickBusy ? "disabled" : ""}>${pickBusy ? "正在识图…" : "识别并打分"}</button>
+      <button type="button" id="pick-clear" ${pickBusy || (!pickShots.length && !pickResultHtml) ? "disabled" : ""}>清空截图</button>
+    </div>
     <p id="pick-note" class="hint">${escapeHtml(pickNote)}</p>
     <div id="pick-result">${pickResultHtml}</div>
   `;
@@ -530,6 +533,13 @@ function renderPick() {
     renderPick();
   });
   $("panel").querySelector("#pick-submit").addEventListener("click", submitPick);
+  $("panel").querySelector("#pick-clear").addEventListener("click", () => {
+    if (pickBusy) return;
+    pickShots.length = 0;
+    pickResultHtml = "";
+    pickNote = "截图和打分已清空。";
+    renderPick();
+  });
 }
 
 async function submitPick() {

@@ -10,6 +10,11 @@ function setStatus(text) {
   $("pick-status").textContent = text;
 }
 
+function syncClear() {
+  const hasResult = Boolean($("pick-result").innerHTML.trim());
+  $("pick-clear").disabled = !shots.length && !hasResult;
+}
+
 function renderThumbs() {
   $("pick-thumbs").innerHTML = shots
     .map(
@@ -20,6 +25,15 @@ function renderThumbs() {
         </figure>`
     )
     .join("");
+  syncClear();
+}
+
+function clearShots() {
+  shots.length = 0;
+  renderThumbs();
+  $("pick-result").innerHTML = "";
+  setStatus("截图和打分已清空。");
+  syncClear();
 }
 
 async function addFiles(fileList) {
@@ -58,6 +72,8 @@ $("pick-thumbs").addEventListener("click", (ev) => {
   setStatus(shots.length ? `已选 ${shots.length} 张。` : "用的是设置里的对话模型，这个模型要能看图。");
 });
 
+$("pick-clear").addEventListener("click", clearShots);
+
 $("pick-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   if (!shots.length) {
@@ -66,6 +82,7 @@ $("pick-form").addEventListener("submit", async (ev) => {
   }
   const button = $("pick-submit");
   button.disabled = true;
+  $("pick-clear").disabled = true;
   $("pick-result").innerHTML = "";
   setStatus("正在识图。数据缺了会停下来，不会硬打分。");
   try {
@@ -83,6 +100,7 @@ $("pick-form").addEventListener("submit", async (ev) => {
     setStatus(error.message || "选品失败");
   } finally {
     button.disabled = false;
+    syncClear();
   }
 });
 
