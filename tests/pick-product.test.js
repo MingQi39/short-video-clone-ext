@@ -372,6 +372,69 @@ describe("选品打分", () => {
     assert.equal(result.verdict, "不建议带");
   });
 
+  it("达人列表按页面上的等级、视频和橱窗来认", () => {
+    const parsed = parseExtractedFacts(JSON.stringify({
+      productName: "厚椰乳",
+      price: 19.9,
+      positiveRate: "96%",
+      totalSales: "8万",
+      promoterCount: "800",
+      orderingCreators30d: "104个达人带过",
+      conversionRate: "12%",
+      sales30d: "5000",
+      trend: "上升",
+      topLinksAreMerchant: false,
+      liveLedHint: true,
+      topSellerSummary: "三夫食品专营店 LV2 关联视频1·橱窗1 本店销量1千+；清阳麻麻打酱油 LV1 关联视频16·图文1 100+",
+      sellerLevels: ["LV2", "LV1", "LV1", "LV1"],
+      newbieCanSell: false,
+      bigCreatorCarrying: true,
+      productCount: 1,
+    }));
+    assert.equal(parsed.orderingCreators30d, 104);
+    assert.equal(parsed.newbieCanSell, true);
+    assert.deepEqual(parsed.sellerLevels, ["LV2", "LV1"]);
+    assert.equal(parsed.liveLedHint, false);
+    assert.equal(parsed.bigCreatorCarrying, false);
+    assert.equal(parsed.topLinksAreMerchant, true);
+    assert.equal(parseExtractedFacts(JSON.stringify({ totalSales: "1千+" })).totalSales, 1000);
+
+    const creatorsOnly = parseExtractedFacts(JSON.stringify({
+      topLinksAreMerchant: true,
+      liveLedHint: true,
+      topSellerSummary: "清阳麻麻打酱油 LV1 关联视频16·图文1 100+；涓涓爱生活 LV1 关联视频1·橱窗1 100+",
+      sellerLevels: ["LV1"],
+      newbieCanSell: false,
+      bigCreatorCarrying: true,
+    }));
+    assert.equal(creatorsOnly.newbieCanSell, true);
+    assert.equal(creatorsOnly.liveLedHint, false);
+    assert.equal(creatorsOnly.topLinksAreMerchant, false);
+    assert.equal(creatorsOnly.bigCreatorCarrying, false);
+    const scored = scorePick({
+      facts: facts({
+        ...creatorsOnly,
+        videoShare: null,
+        liveShare: null,
+        merchantShare: null,
+        creatorShare: null,
+        todaySales: null,
+      }),
+      judge: judge(),
+    });
+    assert.equal(scored.rules.find((item) => item.id === "newbie").status, "通过");
+    assert.match(scored.rules.find((item) => item.id === "newbie").detail, /LV1/);
+    assert.equal(scored.rules.find((item) => item.id === "channel").hardFail, false);
+
+    const highOnly = parseExtractedFacts(JSON.stringify({
+      sellerLevels: ["LV3", "LV4"],
+      newbieCanSell: true,
+      topSellerSummary: "某账号 LV3 关联视频 5万+",
+    }));
+    assert.equal(highOnly.newbieCanSell, false);
+    assert.equal(scorePick({ facts: facts(highOnly), judge: judge() }).rules.find((item) => item.id === "newbie").status, "不通过");
+  });
+
   it("没有图或图太多会停在输入", async () => {
     await assert.rejects(
       () => evaluateProductPick({ images: [], niche: "居家", complete: async () => "{}" }),

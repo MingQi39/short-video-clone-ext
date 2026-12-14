@@ -49,20 +49,22 @@ export function buildJudgeMessages({ images, facts, niche, today }) {
 const EXTRACT_PROMPT = `这几张图是同一个商品的选品截图。常见就是这三张，齐了就够打分，没有的字段写 null，不要为了填满去猜：
 1. 商品详情：名称、到手价、好评率、已售/总销量、带货人数、主图长什么样。
 2. 推广数据（热度，一般是近30天）：销量、出单达人数、下单转化率、销量曲线。
-3. 达人/内容：最上面几个出单账号是不是商家自己的旗舰店或直属号，挂的是直播还是视频，等级是不是 V0/V1 或 LV2/LV3。
+3. 达人/内容：最上面几个出单账号是不是商家自己的旗舰店或直属号，挂的是直播还是视频，等级徽章原样抄下来（这页写的是 LV1、LV2、LV3，不是 V0）。
 
 规则：
 - 看不清就 null。禁止估算页面上没写的数。
 - 百分数用 0 到 100：95.1% 写成 95.1。转化率如果是区间，conversionRate 写下限，conversionText 保留原文，例如 20%~25%。
-- 销量、人数写成数字：21.58万 写成 215800，1万+ 写成 10000，100万+ 写成 1000000，2,173 写成 2173。
-- 已售、总销量写 totalSales。推广数据里带「30天」的销量写 sales30d。两个都有就都写，不要互相覆盖。
-- 商品页的「带货人数」写 promoterCount。推广数据里的「出单达人数」写 orderingCreators30d。
+- 销量、人数写成数字：21.58万 写成 215800，1万+ 写成 10000，1千+ 写成 1000，100万+ 写成 1000000，2,173 写成 2173，104个 写成 104。
+- 已售、总销量写 totalSales。推广数据里带「30天」的销量写 sales30d。两个都有就都写，不要互相覆盖。达人每一行的「本店销量」是这个账号自己卖了多少，不要写成总销量。
+- 商品页的「带货人数」写 promoterCount。推广数据的「出单达人数」，以及达人页的「N个达人带过」，都写 orderingCreators30d，不要写进 promoterCount。
 - 曲线末尾在往上冲写 up，走平写 flat，往下掉写 down。
-- 达人列表最上面几个如果是官方旗舰店、直属号、店铺自己的号，topLinksAreMerchant 写 true。如果销量最高的是直播，liveLedHint 写 true。
-- 列表里能看到等级、但没有 V0/V1 这种低等级，newbieCanSell 写 false。完全没有等级才写 null。
-- 没有视频画面就不要编 topVideoSummary，留 null。
+- 销量最高、排在最上面的如果是官方旗舰店、直属号、专营店、专卖店这种店铺自己的号，topLinksAreMerchant 写 true。后面的达人昵称不要算成商家号。排在前面的都是达人昵称就写 false。
+- 关联直播才是直播。关联视频、图文、橱窗都不是直播。只有销量最高的那一行主要是直播，liveLedHint 才写 true，否则写 false。
+- sellerLevels 按从上到下写下等级徽章，例如 ["LV2","LV1","LV1","LV1"]。这页的 LV1、LV2 就是低等级，对应笔记里的 V0、V1。有 LV1 或 LV2（或 V0、V1）并且这一行写了本店销量（30+、100+、1千+ 都算），newbieCanSell 写 true。出单的全是 LV3 或更高才写 false。没有等级徽章才写 null。
+- LV1、LV2、LV3 只是带货等级，不是大达人。页面没写粉丝量特别大、头部、大达人，bigCreatorCarrying 写 false。
+- 内容页最上面那段口播文案是这个品的视频内容，写进 topVideoSummary。没有这段文案、也没有视频画面，才留 null，不要编。
 - 页面没写当天销量、近7天销量、上架天数、渠道百分比时，对应字段留 null。这不影响打分。
-- 若这几张图明显是两个以上不同的商品，productCount 写实际个数。
+- 底部「店铺热销」是这家店的其他商品，忽略，productCount 仍写 1。只有用户明显传了两个不同商品的详情，productCount 才大于 1。
 
 JSON 形状：
 {
@@ -89,6 +91,7 @@ JSON 形状：
   "topLinksAreMerchant": null,
   "liveLedHint": null,
   "topSellerSummary": null,
+  "sellerLevels": [],
   "newbieCanSell": null,
   "bigCreatorCarrying": null,
   "topVideoSummary": null,
@@ -106,7 +109,7 @@ ${JSON.stringify(facts)}
 - hook3s：能不能在 3 秒里做出视觉冲突或情绪钩子
 - angles：至少写得出的场景化、情绪化讲法，字符串数组
 - fit：放进我现在的内容里 natural（自然）还是 unnatural（别扭，该放弃）
-- weirdVideo：高销量视频是不是稀奇古怪、和正常使用对不上。事实里没有视频内容就填 false，不要编
+- weirdVideo：高销量视频是不是稀奇古怪、和正常使用对不上。正常的吃法、喝法、做法不算稀奇古怪。事实里没有视频内容就填 false，不要编
 - seasonal：in（正当时令）、off（应季品但现在反季）、na（这个品不靠季节）
 - uncommonUseful：是不是生活里少见、但演示起来确实好用
 
@@ -221,11 +224,12 @@ export function parseExtractedFacts(raw) {
     liveShare: parseRate(src.liveShare),
     merchantShare: parseRate(src.merchantShare),
     creatorShare: parseRate(src.creatorShare),
-    topLinksAreMerchant: parseMerchantLinks(src.topLinksAreMerchant),
-    liveLedHint: parseYesNo(src.liveLedHint),
+    topLinksAreMerchant: resolveMerchant(src),
+    liveLedHint: resolveLiveLed(src),
     topSellerSummary: cleanText(src.topSellerSummary),
-    newbieCanSell: parseYesNo(src.newbieCanSell),
-    bigCreatorCarrying: parseYesNo(src.bigCreatorCarrying),
+    sellerLevels: parseSellerLevels(src.sellerLevels, src.topSellerSummary),
+    newbieCanSell: resolveNewbie(src),
+    bigCreatorCarrying: resolveBigCreator(src),
     topVideoSummary: cleanText(src.topVideoSummary),
     productVisual: cleanText(src.productVisual),
     categoryGuess: cleanText(src.categoryGuess),
@@ -606,7 +610,9 @@ function perCapitaSample(facts) {
 }
 
 function scoreNewbie(facts) {
-  if (facts.newbieCanSell == null) {
+  const levels = Array.isArray(facts.sellerLevels) ? facts.sellerLevels : [];
+  const verdict = levels.length ? levels.some(levelIsLow) : facts.newbieCanSell;
+  if (verdict == null) {
     return rule({
       id: "newbie",
       gate: "第三关",
@@ -614,20 +620,24 @@ function scoreNewbie(facts) {
       max: 4,
       score: 4,
       status: "通过",
-      detail: "达人列表没有标 V0、V1。看不出就不因此否决。",
+      detail: "达人列表没有标等级。看不出就不因此否决。",
     });
   }
-  const ok = facts.newbieCanSell === true;
+  const shown = levels.join("、");
   return rule({
     id: "newbie",
     gate: "第三关",
     title: "新手也能打",
     max: 4,
-    score: ok ? 4 : 0,
-    status: ok ? "通过" : "不通过",
-    detail: ok
-      ? "V0、V1 这种低等级达人也能卖出不错的单，对新手友好。"
-      : "低等级达人没有卖出像样的单。笔记没说因此放弃，但这品对新手不友好。",
+    score: verdict ? 4 : 0,
+    status: verdict ? "通过" : "不通过",
+    detail: verdict
+      ? shown
+        ? `达人列表里有低等级（${shown}），而且写了本店销量。这页的 LV1、LV2 就是笔记里的低等级，对新手友好。`
+        : "低等级达人也能卖出不错的单，对新手友好。"
+      : shown
+        ? `能看到等级（${shown}），但没有 LV1、LV2 这种低等级带出单。笔记没说因此放弃，但这品对新手不友好。`
+        : "低等级达人没有带出单。笔记没说因此放弃，但这品对新手不友好。",
   });
 }
 
@@ -902,24 +912,14 @@ function parseJson(raw) {
 function readCount(value) {
   if (typeof value === "number" && Number.isFinite(value)) return { value, open: false };
   let text = String(value ?? "").trim();
-  if (!text || /未知|看不清|没有|未显示|null/i.test(text)) return { value: null, open: false };
-  let open = false;
-  if (text.endsWith("+") || text.endsWith("＋")) {
-    open = true;
-    text = text.slice(0, -1).trim();
-  }
-  text = text.replace(/[,，\s]/g, "");
-  let mult = 1;
-  if (/(?:万|w)$/i.test(text)) {
-    mult = 10000;
-    text = text.replace(/(?:万|w)$/i, "");
-  } else if (/亿$/.test(text)) {
-    mult = 100000000;
-    text = text.replace(/亿$/, "");
-  }
-  const n = Number(text);
-  if (!Number.isFinite(n)) return { value: null, open: false };
-  return { value: Math.round(n * mult), open };
+  if (!text || /^(未知|看不清|没有|未显示|null|无)$/i.test(text)) return { value: null, open: false };
+  const open = /[+＋]|以上/.test(text);
+  text = text.replace(/以上/g, "").replace(/[,，\s]/g, "");
+  const matched = text.match(/(\d+(?:\.\d+)?)(万|w|亿|千)?/i);
+  if (!matched) return { value: null, open: false };
+  const unit = matched[2] || "";
+  const mult = /万|w/i.test(unit) ? 10000 : unit === "亿" ? 100000000 : unit === "千" ? 1000 : 1;
+  return { value: Math.round(Number(matched[1]) * mult), open };
 }
 
 function rangeLabel(value) {
@@ -962,6 +962,64 @@ function parseTrend(value) {
   if (/down|下滑|下降|走低|下跌/.test(text)) return "down";
   if (/flat|持平|平稳|横盘|走平/.test(text)) return "flat";
   return null;
+}
+
+function parseSellerLevels(...values) {
+  const tokens = [];
+  const seen = new Set();
+  const re = /LV\s*(\d+)|(?<![A-Za-z])V\s*(\d+)/gi;
+  for (const value of values) {
+    const text = Array.isArray(value) ? value.join(" ") : String(value ?? "");
+    for (const match of text.matchAll(re)) {
+      const token = match[1] != null ? `LV${match[1]}` : `V${match[2]}`;
+      if (seen.has(token)) continue;
+      seen.add(token);
+      tokens.push(token);
+    }
+  }
+  return tokens;
+}
+
+function levelIsLow(token) {
+  const lv = String(token).match(/^LV(\d+)$/i);
+  if (lv) return Number(lv[1]) <= 2;
+  const v = String(token).match(/^V(\d+)$/i);
+  if (v) return Number(v[1]) <= 1;
+  return false;
+}
+
+function resolveNewbie(src) {
+  const levels = parseSellerLevels(src.sellerLevels, src.topSellerSummary);
+  if (levels.length) return levels.some(levelIsLow);
+  return parseYesNo(src.newbieCanSell);
+}
+
+function resolveLiveLed(src) {
+  const summary = cleanText(src.topSellerSummary);
+  const live = /关联直播|直播为主/.test(summary);
+  const videoish = /关联视频|图文|橱窗/.test(summary);
+  if (videoish && !live) return false;
+  if (live && !videoish) return true;
+  return parseYesNo(src.liveLedHint);
+}
+
+function resolveMerchant(src) {
+  const summary = cleanText(src.topSellerSummary);
+  const rawText = typeof src.topLinksAreMerchant === "string" ? src.topLinksAreMerchant : "";
+  const blob = `${summary} ${rawText}`.trim();
+  if (/不是商家|非商家|不是旗舰|不是直属|不是店铺/.test(blob)) return false;
+  if (/旗舰店|直属号|专营店|专卖店|官方店/.test(blob)) return true;
+  if (summary && /LV\s*\d|关联视频|图文|橱窗|达人/.test(summary)) return false;
+  if (typeof src.topLinksAreMerchant === "boolean") return src.topLinksAreMerchant;
+  return parseMerchantLinks(src.topLinksAreMerchant);
+}
+
+function resolveBigCreator(src) {
+  const summary = cleanText(src.topSellerSummary);
+  if (/大达人|头部达人|百万粉|千万粉|超头/.test(summary)) return true;
+  const levels = parseSellerLevels(src.sellerLevels, summary);
+  if (levels.length && !/大达人|头部达人|百万粉|千万粉|超头/.test(summary)) return false;
+  return parseYesNo(src.bigCreatorCarrying);
 }
 
 function parseYesNo(value) {
