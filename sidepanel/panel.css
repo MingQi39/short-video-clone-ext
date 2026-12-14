@@ -2021,6 +2021,27 @@ button.fav-open:active {
   color: var(--fg);
 }
 
+.pick-glance, .pick-filters ol {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.pick-glance li, .pick-filters li { margin: 2px 0; }
+
+.pick-filters {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.pick-filters h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.pick-filters p { margin: 4px 0 0; }
+
 .pick-missing {
   margin: 0;
   padding-left: 1.1em;

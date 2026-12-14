@@ -474,6 +474,12 @@ function renderPick() {
   $("panel").innerHTML = `
     <div class="page-head"><h2>选品</h2><span>${pickShots.length ? `${pickShots.length} 张` : ""}</span></div>
     <p class="hint">一次评一个品。商品详情、推广数据、达人列表这三张就够打分。页面上没有的数不会卡住。</p>
+    <p class="hint">找的时候先看这三眼，不过就划走，过了再截图：</p>
+    <ol class="pick-glance">
+      <li>热度：曲线末尾还在往上；转化率下限不低于 5%；带货人数没过 5000</li>
+      <li>商品：已售还没到 10 万；好评率不低于 90%</li>
+      <li>达人：最上面不是旗舰店、专营店、直属号；第一名是视频不是直播；有 LV1 或 LV2 在出单</li>
+    </ol>
     <label class="pick-label">你的赛道
       <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
     </label>

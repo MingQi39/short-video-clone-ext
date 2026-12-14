@@ -522,6 +522,23 @@ pre.prompt {
 
 .pick-name { font-weight: 750; }
 
+.pick-glance, .pick-filters ol {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.pick-glance li, .pick-filters li { margin: 4px 0; }
+
+.pick-filters {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.pick-filters h3 { margin: 0; font-size: 15px; }
+.pick-filters p { margin: 4px 0 0; }
+
 .pick-missing {
   margin: 0;
   padding-left: 1.2em;

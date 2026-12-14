@@ -867,8 +867,62 @@ export function renderPickHtml(result) {
     <p class="pick-score"><strong>${Number(result.score) || 0}</strong><span>分</span></p>
     <p class="pick-name">${escapeHtml(result.productName || "未命名商品")}</p>
     <p class="pick-lead">${escapeHtml(result.verdictDetail || "")}</p>
+    ${renderNextFilters(result)}
     ${body}
     ${renderSeen(result.seen)}
+  </section>`;
+}
+
+const FILTER_BY_RULE = {
+  niche: "先只翻你赛道里的品，跨类的直接划走。",
+  hook: "主图 3 秒内做不出冲突画面的，先放一放。",
+  angles: "一个品至少能想到 3 个场景再截图。",
+  fit: "放进你现在的内容里别扭的，不要硬带。",
+  trend: "热度页只留曲线末尾还在往上的，往下或走平的划走。",
+  positive: "商品页好评率低于 90% 的划走。",
+  sales: "已售已经 10 万以上的划走，优先还没爆透的。",
+  promoters: "带货人数超过 5000，或写着 5000+、1万+ 的划走。",
+  conversion: "下单转化率看区间下限，低于 5% 的划走。",
+  channel: "达人列表最上面如果是旗舰店、专营店、直属号，或者第一名主要是直播，划走。要第一名是达人的视频。",
+  "per-capita": "近 30 天销量除以出单达人数、再除以 30，每天人均不到 2 单的划走，越高越好。",
+  newbie: "达人列表里要有 LV1 或 LV2，并且那一行写了本店销量。全是 LV3 以上的先放一放。",
+  seasonal: "应季品只在当季翻。",
+  stale: "上架很久、近期却几乎没单的划走。",
+  weird: "高销量视频在整蛊、和正常用法对不上的划走。",
+};
+
+const FILTER_ORDER = [
+  "promoters",
+  "conversion",
+  "trend",
+  "sales",
+  "positive",
+  "channel",
+  "newbie",
+  "per-capita",
+  "fit",
+  "niche",
+  "hook",
+  "angles",
+  "seasonal",
+  "stale",
+  "weird",
+];
+
+function renderNextFilters(result) {
+  if (result.verdict === "可以带") {
+    return `<section class="pick-filters">
+      <h3>接着找</h3>
+      <p>这个能带。同类里继续按这三眼划：曲线还在往上、带货人数没过 5000、达人列表最上面不是店铺自己的号。</p>
+    </section>`;
+  }
+  const failed = new Set((result.rules || []).filter((item) => item.status === "不通过").map((item) => item.id));
+  const tips = FILTER_ORDER.map((id) => (failed.has(id) ? FILTER_BY_RULE[id] : "")).filter(Boolean);
+  const items = tips.map((tip) => `<li>${escapeHtml(tip)}</li>`).join("");
+  return `<section class="pick-filters">
+    <h3>下一个怎么筛</h3>
+    <p>先别截图。按这个顺序看，中了就划走；热度、商品、达人这三眼都过，再截那三张。</p>
+    ${items ? `<ol>${items}</ol>` : ""}
   </section>`;
 }
 

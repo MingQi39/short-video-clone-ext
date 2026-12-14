@@ -251,6 +251,7 @@ describe("选品打分", () => {
     const html = renderPickHtml(result);
     assert.match(html, /100/);
     assert.match(html, /可以带/);
+    assert.match(html, /接着找/);
     assert.match(html, /别贪多/);
     assert.match(html, /少见但意外好用/);
     assert.match(html, /蝉妈妈/);
@@ -370,6 +371,10 @@ describe("选品打分", () => {
     assert.equal(calls, 2);
     assert.equal(result.status, "scored");
     assert.equal(result.verdict, "不建议带");
+    const html = renderPickHtml(result);
+    assert.match(html, /下一个怎么筛/);
+    assert.match(html, /5000/);
+    assert.match(html, /旗舰店、专营店、直属号/);
   });
 
   it("达人列表按页面上的等级、视频和橱窗来认", () => {
