@@ -17,8 +17,8 @@
     </nav>
   </header>
   <main class="stack">
-    <p>一次评一个品。商品详情、推广数据、达人列表这三张就够打分。页面上没有的数不会卡住。</p>
-    <p>找的时候先看这三眼，不过就划走，过了再截图：</p>
+    <p>一次评一个品。勾选要算的打分标准，只按勾上的打分；没勾的不计分，也不会因此否决。默认全选。</p>
+    <p>找的时候可以先看这三眼，不过就划走，过了再截图：</p>
     <ol class="pick-glance">
       <li>热度：曲线末尾还在往上；转化率下限不低于 5%；带货人数没过 5000</li>
       <li>商品：已售还没到 10 万；好评率不低于 90%</li>
@@ -33,6 +33,14 @@
           你的赛道
           <input id="pick-niche" type="text" placeholder="例如：不露脸居家好物" />
         </label>
+        <fieldset class="pick-criteria">
+          <legend>打分标准</legend>
+          <div class="pick-criteria-actions">
+            <button type="button" id="pick-criteria-all">全选</button>
+            <button type="button" id="pick-criteria-none">清空</button>
+          </div>
+          <div id="pick-criteria"></div>
+        </fieldset>
         <div class="pick-upload">
           <label class="pick-file">
             添加截图

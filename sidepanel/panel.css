@@ -2021,6 +2021,65 @@ button.fav-open:active {
   color: var(--fg);
 }
 
+.pick-score span {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.pick-criteria {
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.pick-criteria legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pick-criteria-actions {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.pick-criteria-gate {
+  margin: 8px 0 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--muted);
+}
+
+.pick-criteria-list {
+  display: grid;
+  gap: 4px;
+}
+
+.pick-check {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-height: 36px;
+  font-weight: 550;
+  color: var(--fg);
+}
+
+.pick-check input {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  flex: none;
+}
+
+.pick-check small {
+  display: block;
+  color: var(--muted);
+  font-weight: 450;
+  font-size: 11px;
+}
+
 .pick-name, .pick-lead {
   margin: 0;
 }

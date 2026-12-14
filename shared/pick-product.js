@@ -6,6 +6,63 @@
 const IMAGE_RE = /^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=\s]+$/i;
 const MAX_IMAGES = 6;
 
+/** 可选的打分标准。没勾的不进分数，也不会因此否决。 */
+export const PICK_CRITERIA = [
+  { id: "niche", gate: "第一关", title: "先定在你的赛道里", max: 6, hint: "品不在你现在拍的赛道里就扣分" },
+  { id: "hook", gate: "第二关", title: "3秒里有钩子", max: 6, hint: "开场做不出冲突或情绪钩子就不过" },
+  { id: "angles", gate: "第二关", title: "至少 3 个故事角度", max: 6, hint: "能场景化、带情绪的讲法少于 3 个就不过" },
+  { id: "fit", gate: "第二关", title: "人群、货、内容放一起自然", max: 10, hint: "放进现有内容里别扭，直接放弃" },
+  { id: "trend", gate: "第三关", title: "带货曲线向上", max: 8, hint: "曲线往下直接放弃，走平只给一半分" },
+  { id: "positive", gate: "第三关", title: "好评率不低于 90%", max: 6, hint: "低于 90% 不过" },
+  { id: "sales", gate: "第三关", title: "总销量还没爆透", max: 6, hint: "已售或近30天到 10 万以上不过" },
+  { id: "promoters", gate: "第三关", title: "带货人数不超过 5000", max: 8, hint: "超过 5000 直接放弃" },
+  { id: "conversion", gate: "第三关", title: "转化率不低于 5%", max: 8, hint: "低于 5% 直接放弃" },
+  { id: "channel", gate: "第三关", title: "视频出单，而且主要靠达人", max: 10, hint: "商家号或直播为主直接放弃" },
+  { id: "per-capita", gate: "第三关", title: "人均单量够高", max: 8, hint: "每天人均大约 2 单及以下直接放弃" },
+  { id: "newbie", gate: "第三关", title: "新手也能打", max: 4, hint: "没有 LV1、LV2 出单就不过，但不因此放弃" },
+  { id: "big-creator", gate: "第三关", title: "大达人在带，可以搭", max: 4, hint: "没有大达人也不扣分" },
+  { id: "seasonal", gate: "第三关", title: "应季还会再来", max: 4, hint: "应季品反季不过；不靠季节不扣分" },
+  { id: "stale", gate: "避坑", title: "不是老品还卖不动", max: 3, hint: "上架满 60 天且近期几乎没单，直接放弃" },
+  { id: "weird", gate: "避坑", title: "高销量视频讲的是正经用法", max: 3, hint: "高播放在整蛊、对不上用法，直接放弃" },
+];
+
+const JUDGE_IDS = new Set(["niche", "hook", "angles", "fit", "seasonal", "weird"]);
+
+export function normalizePickCriteria(criteria) {
+  if (criteria == null) return PICK_CRITERIA.map((item) => item.id);
+  if (!Array.isArray(criteria)) failInput("打分标准格式不对");
+  const known = new Set(PICK_CRITERIA.map((item) => item.id));
+  const picked = [];
+  const seen = new Set();
+  for (const id of criteria) {
+    const key = String(id || "").trim();
+    if (!known.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    picked.push(key);
+  }
+  if (!picked.length) failInput("至少选一条打分标准");
+  return picked;
+}
+
+export function renderCriteriaFields(selected) {
+  const on = new Set(Array.isArray(selected) ? selected : PICK_CRITERIA.map((item) => item.id));
+  let html = "";
+  let gate = "";
+  for (const item of PICK_CRITERIA) {
+    if (item.gate !== gate) {
+      if (gate) html += "</div>";
+      gate = item.gate;
+      html += `<p class="pick-criteria-gate">${escapeHtml(gate)}</p><div class="pick-criteria-list">`;
+    }
+    html += `<label class="pick-check">
+      <input type="checkbox" name="pick-criterion" value="${escapeHtml(item.id)}" ${on.has(item.id) ? "checked" : ""} />
+      <span><b>${escapeHtml(item.title)}</b><small>${item.max} 分 · ${escapeHtml(item.hint)}</small></span>
+    </label>`;
+  }
+  if (gate) html += "</div>";
+  return html;
+}
+
 
 export function normalizePickImages(images) {
   const list = (Array.isArray(images) ? images : []).map((item) => String(item || "").trim()).filter(Boolean);
@@ -139,8 +196,9 @@ function visionUser(text, images) {
   return { role: "user", content };
 }
 
-export async function evaluateProductPick({ images, niche, today, complete }) {
+export async function evaluateProductPick({ images, niche, today, criteria, complete }) {
   const urls = normalizePickImages(images);
+  const selected = normalizePickCriteria(criteria);
   const day = String(today || "").trim() || new Date().toISOString().slice(0, 10);
   const track = String(niche || "").trim();
   const extractedRaw = await complete(buildExtractMessages(urls));
@@ -156,7 +214,7 @@ export async function evaluateProductPick({ images, niche, today, complete }) {
     };
   }
 
-  const missing = listMissing(facts, track);
+  const missing = criteria == null ? listMissing(facts, track) : listMissing(facts, track, selected);
   if (missing.length) {
     return {
       status: "incomplete",
@@ -166,12 +224,31 @@ export async function evaluateProductPick({ images, niche, today, complete }) {
     };
   }
 
-  const judgedRaw = await complete(
-    buildJudgeMessages({ images: urls, facts, niche: track, today: day })
-  );
-  const judge = parsePickJudge(judgedRaw);
-  if (!judge) throw new Error("内容判断没写全，请重试");
-  const scored = scorePick({ facts, judge });
+  let judge;
+  if (selected.some((id) => JUDGE_IDS.has(id))) {
+    const judgedRaw = await complete(
+      buildJudgeMessages({ images: urls, facts, niche: track, today: day })
+    );
+    judge = parsePickJudge(judgedRaw);
+    if (!judge) throw new Error("内容判断没写全，请重试");
+  } else {
+    judge = {
+      nicheFit: "off",
+      nicheReason: "",
+      hook3s: false,
+      hookText: "",
+      angles: [],
+      fit: "unnatural",
+      fitReason: "",
+      weirdVideo: false,
+      weirdReason: "",
+      seasonal: "na",
+      seasonalReason: "",
+      uncommonUseful: false,
+      uncommonReason: "",
+    };
+  }
+  const scored = scorePick({ facts, judge, criteria: criteria == null ? undefined : selected });
   return {
     status: "scored",
     ...scored,
@@ -179,7 +256,8 @@ export async function evaluateProductPick({ images, niche, today, complete }) {
   };
 }
 
-export function listMissing(facts, niche) {
+export function listMissing(facts, niche, criteria) {
+  if (criteria != null) return listMissingForCriteria(facts, niche, criteria);
   const missing = [];
   if (!String(niche || "").trim()) {
     missing.push("你的赛道（先写你平时拍什么，不然没法判断这个品你接不接得住）");
@@ -192,6 +270,28 @@ export function listMissing(facts, niche) {
   if (facts.conversionRate == null) missing.push("转化率");
   if (!facts.trend) missing.push("带货曲线是上升、持平还是下滑");
   if (facts.topLinksAreMerchant == null) missing.push("前几个出单的是不是商家自己的号（达人列表最上面那几个）");
+  return missing;
+}
+
+function listMissingForCriteria(facts, niche, criteria) {
+  const need = new Set(normalizePickCriteria(criteria));
+  const missing = [];
+  if (!facts.productName) missing.push("商品名称");
+  if ((need.has("niche") || need.has("fit")) && !String(niche || "").trim()) {
+    missing.push("你的赛道（先写你平时拍什么，不然没法判断这个品你接不接得住）");
+  }
+  if (need.has("positive") && facts.positiveRate == null) missing.push("好评率");
+  if (need.has("sales") && facts.totalSales == null && facts.sales30d == null) {
+    missing.push("销量（总销量或近30天销量，有一个就行）");
+  }
+  if (need.has("promoters") && !(facts.promoterCount > 0) && !(facts.orderingCreators30d > 0)) {
+    missing.push("带货人数或出单达人数");
+  }
+  if (need.has("conversion") && facts.conversionRate == null) missing.push("转化率");
+  if (need.has("trend") && !facts.trend) missing.push("带货曲线是上升、持平还是下滑");
+  if (need.has("channel") && facts.topLinksAreMerchant == null) {
+    missing.push("前几个出单的是不是商家自己的号（达人列表最上面那几个）");
+  }
   return missing;
 }
 
@@ -266,8 +366,43 @@ export function parsePickJudge(raw) {
   };
 }
 
-export function scorePick({ facts, judge }) {
-  const rules = [
+export function scorePick({ facts, judge, criteria } = {}) {
+  const selected = normalizePickCriteria(criteria);
+  const fullSet = criteria == null || selected.length === PICK_CRITERIA.length;
+  const allow = new Set(selected);
+  const rules = collectRules(facts, judge).filter((item) => allow.has(item.id) || (fullSet && item.max === 0));
+  const score = rules.reduce((sum, rule) => sum + rule.score, 0);
+  const maxScore = rules.reduce((sum, rule) => sum + rule.max, 0);
+  const failed = rules.filter((rule) => rule.status === "不通过");
+  const hard = failed.filter((rule) => rule.hardFail);
+  let verdict = "可以带";
+  let verdictDetail = fullSet
+    ? "每条该打分的规则都过了。前期把这个品拍透，别马上再铺下一个。"
+    : "勾选的标准都过了。没选的标准不计入这次分数，也不会因此否决。";
+  if (hard.length) {
+    verdict = "不建议带";
+    verdictDetail = fullSet
+      ? `这些条按你的笔记要放弃：${hard.map((rule) => rule.title).join("、")}。`
+      : `勾选的标准里这些要放弃：${hard.map((rule) => rule.title).join("、")}。`;
+  } else if (failed.length) {
+    verdict = "先别急着拍";
+    verdictDetail = fullSet
+      ? `还没到写明放弃的程度，但这几条没过：${failed.map((rule) => rule.title).join("、")}。`
+      : `勾选的标准里这几条没过：${failed.map((rule) => rule.title).join("、")}。`;
+  }
+  return {
+    productName: facts.productName || "",
+    score,
+    maxScore,
+    criteria: selected,
+    verdict,
+    verdictDetail,
+    rules,
+  };
+}
+
+function collectRules(facts, judge) {
+  return [
     scoreNiche(judge),
     scoreHook(judge),
     scoreAngles(judge),
@@ -287,25 +422,6 @@ export function scorePick({ facts, judge }) {
     scoreQuantityReminder(),
     ...scoreSourceReminders(judge),
   ];
-  const score = rules.reduce((sum, rule) => sum + rule.score, 0);
-  const failed = rules.filter((rule) => rule.status === "不通过");
-  const hard = failed.filter((rule) => rule.hardFail);
-  let verdict = "可以带";
-  let verdictDetail = "每条该打分的规则都过了。前期把这个品拍透，别马上再铺下一个。";
-  if (hard.length) {
-    verdict = "不建议带";
-    verdictDetail = `这些条按你的笔记要放弃：${hard.map((rule) => rule.title).join("、")}。`;
-  } else if (failed.length) {
-    verdict = "先别急着拍";
-    verdictDetail = `还没到写明放弃的程度，但这几条没过：${failed.map((rule) => rule.title).join("、")}。`;
-  }
-  return {
-    productName: facts.productName || "",
-    score,
-    verdict,
-    verdictDetail,
-    rules,
-  };
 }
 
 function scoreNiche(judge) {
@@ -846,6 +962,11 @@ export function renderPickHtml(result) {
     </section>`;
   }
   const verdictClass = result.verdict === "可以带" ? "is-go" : result.verdict === "不建议带" ? "is-no" : "is-wait";
+  const max = Number(result.maxScore);
+  const points =
+    Number.isFinite(max) && max > 0
+      ? `<strong>${Number(result.score) || 0}</strong><span>/ ${max}</span>`
+      : `<strong>${Number(result.score) || 0}</strong><span>分</span>`;
   const groups = groupRules(result.rules || []);
   const body = groups
     .map((group) => {
@@ -864,7 +985,7 @@ export function renderPickHtml(result) {
     .join("");
   return `<section class="pick-result">
     <p class="pick-verdict ${verdictClass}">${escapeHtml(result.verdict)}</p>
-    <p class="pick-score"><strong>${Number(result.score) || 0}</strong><span>分</span></p>
+    <p class="pick-score">${points}</p>
     <p class="pick-name">${escapeHtml(result.productName || "未命名商品")}</p>
     <p class="pick-lead">${escapeHtml(result.verdictDetail || "")}</p>
     ${renderNextFilters(result)}

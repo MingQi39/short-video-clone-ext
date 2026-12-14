@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import {
   evaluateProductPick,
   listMissing,
+  normalizePickCriteria,
   parseExtractedFacts,
+  renderCriteriaFields,
   renderPickHtml,
   scorePick,
 } from "../shared/pick-product.js";
@@ -438,6 +440,64 @@ describe("选品打分", () => {
     }));
     assert.equal(highOnly.newbieCanSell, false);
     assert.equal(scorePick({ facts: facts(highOnly), judge: judge() }).rules.find((item) => item.id === "newbie").status, "不通过");
+  });
+
+  it("只按勾选的标准打分，没勾的硬否决不生效", async () => {
+    const scored = scorePick({
+      facts: facts({ promoterCount: 8000, conversionRate: 4 }),
+      judge: judge(),
+      criteria: ["conversion", "positive"],
+    });
+    assert.deepEqual(scored.criteria, ["conversion", "positive"]);
+    assert.equal(scored.maxScore, 14);
+    assert.equal(scored.score, 6);
+    assert.equal(scored.verdict, "不建议带");
+    assert.deepEqual(
+      scored.rules.map((item) => item.id),
+      ["positive", "conversion"]
+    );
+    assert.equal(scored.rules.find((item) => item.id === "promoters"), undefined);
+
+    const onlyPositive = scorePick({
+      facts: facts({ promoterCount: 8000, trend: "down" }),
+      judge: judge({ fit: "unnatural" }),
+      criteria: ["positive"],
+    });
+    assert.equal(onlyPositive.score, 6);
+    assert.equal(onlyPositive.maxScore, 6);
+    assert.equal(onlyPositive.verdict, "可以带");
+    assert.match(onlyPositive.verdictDetail, /没选的标准/);
+
+    const missing = listMissing(
+      facts({ positiveRate: null, conversionRate: null, trend: null, price: null }),
+      "",
+      ["positive"]
+    );
+    assert.deepEqual(missing, ["好评率"]);
+
+    let calls = 0;
+    const result = await evaluateProductPick({
+      images: [JPEG],
+      niche: "",
+      criteria: ["conversion"],
+      today: "2026-12-14",
+      complete: async () => {
+        calls += 1;
+        return JSON.stringify(facts({ positiveRate: null, price: null, trend: null }));
+      },
+    });
+    assert.equal(calls, 1);
+    assert.equal(result.status, "scored");
+    assert.equal(result.score, 8);
+    assert.equal(result.maxScore, 8);
+    assert.equal(result.verdict, "可以带");
+    const html = renderPickHtml(result);
+    assert.match(html, /8/);
+    assert.doesNotMatch(html, /别贪多/);
+    assert.match(renderCriteriaFields(["conversion"]), /value="conversion" checked/);
+    assert.doesNotMatch(renderCriteriaFields(["conversion"]), /value="positive" checked/);
+    assert.throws(() => normalizePickCriteria([]), /至少选一条/);
+    assert.throws(() => normalizePickCriteria(["不存在"]), /至少选一条/);
   });
 
   it("没有图或图太多会停在输入", async () => {
