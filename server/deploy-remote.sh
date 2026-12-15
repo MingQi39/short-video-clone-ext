@@ -30,7 +30,7 @@ trap cleanup EXIT
 mkdir -p "$STAGE/server" "$STAGE/shared"
 cp "$ROOT/server/Dockerfile" "$ROOT/server/package.json" "$ROOT/server/.env.example" "$ROOT/server/README.md" "$STAGE/server/"
 cp -R "$ROOT/server/src" "$ROOT/server/web" "$STAGE/server/"
-# 服务端会按需加载 shared。不要把本机 local-defaults.js 打进镜像。
+# 服务端会按需加载 shared。用示例文件占位，不要把本机 local-defaults.js 打进镜像。
 for f in "$ROOT"/shared/*.js; do
   base="$(basename "$f")"
   if [ "$base" = "local-defaults.js" ]; then
@@ -38,6 +38,7 @@ for f in "$ROOT"/shared/*.js; do
   fi
   cp "$f" "$STAGE/shared/$base"
 done
+cp "$ROOT/shared/local-defaults.example.js" "$STAGE/shared/local-defaults.js"
 cat >"$STAGE/docker-compose.yml" <<'YAML'
 services:
   sync:
