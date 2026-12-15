@@ -244,6 +244,8 @@ describe("buildRegenerateScriptPrompt", () => {
     });
     assert.equal(optimizeAngleLabel(3), "换标题和收束再写");
     assert.match(p, /换标题和收束，不是换题/);
+    assert.match(p, /谁懂啊/);
+    assert.match(p, /后悔没早点/);
     assert.match(p, /不要再沿用这个开头：「原字幕」/);
     assert.doesNotMatch(p, /换开口，不是换题/);
   });

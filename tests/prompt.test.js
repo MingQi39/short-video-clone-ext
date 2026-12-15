@@ -263,6 +263,10 @@ describe("builtin prompt reusable knowledge", () => {
     assert.match(BUILTIN_PROMPT, /能直接念出来/);
     assert.match(BUILTIN_PROMPT, /第11天开头先给橙片贴壁的成品杯特写/);
     assert.match(BUILTIN_PROMPT, /五种开口/);
+    assert.match(BUILTIN_PROMPT, /标题先给情绪/);
+    assert.match(BUILTIN_PROMPT, /谁懂啊/);
+    assert.match(BUILTIN_PROMPT, /后悔没早点/);
+    assert.match(BUILTIN_PROMPT, /不要羞辱观众/);
     assert.doesNotMatch(BUILTIN_PROMPT, /一位约28岁的中国女性，白衬衫，半身/);
   });
 });
