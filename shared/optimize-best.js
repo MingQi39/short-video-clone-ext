@@ -72,6 +72,10 @@ export function pickBetterScript(previous, candidate, { requireHigherScore = tru
 
 /** 单条优化结果，给卡片上的那一行说明用。 */
 export function describeOptimizeResult(result) {
+  if (result?.error) return { tone: "same", text: `改写失败：${result.error}` };
+  if (result?.kept && String(result.noteMiss || "").trim()) {
+    return { tone: "same", text: `新稿没按你的要求改（${result.noteMiss}），卡片仍是原文` };
+  }
   const before = Number.isInteger(result?.before) ? result.before : null;
   const after = Number.isInteger(result?.after) ? result.after : null;
   const candidate = Number.isInteger(result?.candidate) ? result.candidate : null;
@@ -96,13 +100,18 @@ export function describeOptimizeResult(result) {
 export function summarizeOptimizeRun(results) {
   const list = Array.isArray(results) ? results : [];
   if (!list.length) return "没有返回优化结果";
-  const ups = list.filter(
+  const failed = list.filter((r) => r?.error);
+  const rest = list.filter((r) => !r?.error);
+  const failText = failed.length ? `文案 ${failed.map((r) => r.index).join("、")} 改写失败` : "";
+  if (!rest.length) return failText;
+  const ups = rest.filter(
     (r) => !r.kept && Number.isInteger(r.before) && Number.isInteger(r.after) && r.after > r.before
   );
-  const followed = list.filter(
+  const followed = rest.filter(
     (r) => !r.kept && !(Number.isInteger(r.before) && Number.isInteger(r.after) && r.after > r.before)
   );
-  const sames = list.filter((r) => r.kept);
+  const noteFails = rest.filter((r) => r.kept && String(r.noteMiss || "").trim());
+  const sames = rest.filter((r) => r.kept && !String(r.noteMiss || "").trim());
   const followedText = followed
     .map((r) =>
       Number.isInteger(r.before) && Number.isInteger(r.after)
@@ -110,16 +119,20 @@ export function summarizeOptimizeRun(results) {
         : `文案 ${r.index}`
     )
     .join("，");
+  let summary;
+  const noteText = noteFails.length ? `文案 ${noteFails.map((r) => r.index).join("、")} 没按要求改，仍用原来的` : "";
   if (!ups.length && followed.length) {
-    return `已按你的要求换成新稿：${followedText}`;
+    summary = `已按你的要求换成新稿：${followedText}`;
+  } else if (!ups.length && noteFails.length && !sames.length) {
+    summary = `新稿没按你的要求改，卡片仍是原文`;
+  } else if (!ups.length) {
+    summary = `优化跑完了，${sames.length || rest.length} 条新稿都没超过原来的分数，卡片仍是原文`;
+  } else {
+    const upText = ups.map((r) => `文案 ${r.index} ${r.before}%→${r.after}%`).join("，");
+    if (followed.length) summary = `已换成新稿：${upText}。另按你的要求换了 ${followedText}`;
+    else if (!sames.length) summary = `已换成新稿：${upText}`;
+    else summary = `已换成新稿：${upText}。另有 ${sames.length} 条没超过原文，仍用原来的`;
   }
-  if (!ups.length) {
-    return `优化跑完了，${sames.length || list.length} 条新稿都没超过原来的分数，卡片仍是原文`;
-  }
-  const upText = ups.map((r) => `文案 ${r.index} ${r.before}%→${r.after}%`).join("，");
-  if (followed.length) {
-    return `已换成新稿：${upText}。另按你的要求换了 ${followedText}`;
-  }
-  if (!sames.length) return `已换成新稿：${upText}`;
-  return `已换成新稿：${upText}。另有 ${sames.length} 条没超过原文，仍用原来的`;
+  if (noteText && (ups.length || followed.length || sames.length)) summary = `${summary}。${noteText}`;
+  return failText ? `${summary}。${failText}` : summary;
 }

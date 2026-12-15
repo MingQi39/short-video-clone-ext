@@ -7,9 +7,13 @@ import {
 } from "./score-prompt.js";
 import { pickScriptFromModelOutput } from "./viral-score.js";
 import { fillMissingFields, pickBetterScript } from "./optimize-best.js";
+import {
+  extractOptimizeNoteChecks,
+  scriptMissesOptimizeNote,
+} from "./optimize-note.js";
 
 export const OPTIMIZE_SYSTEM =
-  "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。把文案改成能念的人话，不要把评审词和镜头指令写进去。一次改多条时，不要收成同一个句式。";
+  "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。把文案改成能念的人话，不要把评审词和镜头指令写进去。一次改多条时，不要收成同一个句式。用户写了这次怎么改时，那是改法不是台词：按主题重写，不要把说明原句或被否定的例子抄进成稿，也不要只在旧故事里嵌几个新词。";
 
 export const MAX_OPTIMIZE_ROUNDS = 3;
 
@@ -55,6 +59,7 @@ export async function rewriteOptimizedScripts({
       minViralScore,
       promptOverride,
       optimizeNote,
+      noteMisses: one.noteMisses,
       nichePractice,
       angleRound: round,
       settings,
@@ -82,7 +87,7 @@ export async function rewriteOptimizedScripts({
     temperature: optimizeTemperature(round),
     round,
   });
-  const spokenRaw = await polishCompleteRaw({ complete, raw, durationSec, niche });
+  const spokenRaw = await polishCompleteRaw({ complete, raw, durationSec, niche, optimizeNote });
 
   const parsed = parseGenerationOutput(spokenRaw);
   const keepGaps = !String(optimizeNote || "").trim();
@@ -106,6 +111,7 @@ export async function runScriptOptimizeLoop({
   items,
   minViralScore,
   followNote = false,
+  optimizeNote = "",
   rewrite,
   score,
   onStatus,
@@ -113,9 +119,11 @@ export async function runScriptOptimizeLoop({
   const list = (Array.isArray(items) ? items : []).filter((item) => item?.script);
   if (!list.length) throw new Error("请选择要优化的文案");
 
+  const checks = extractOptimizeNoteChecks(optimizeNote);
   const bestById = new Map(list.map(({ script }) => [script.index, script]));
   const baselineById = new Map(bestById);
   const candidateById = new Map();
+  const missesById = new Map();
   const replacedIds = new Set();
   let pending = [...list];
   let attempts = 0;
@@ -131,6 +139,7 @@ export async function runScriptOptimizeLoop({
         script: best,
         previousScore: best.viralScore,
         previousReason: best.viralReason,
+        noteMisses: missesById.get(script.index) || [],
       };
     });
 
@@ -142,34 +151,54 @@ export async function runScriptOptimizeLoop({
       break;
     }
 
-    let scored;
-    try {
-      scored = await score(nextScripts);
-      scoringOk = true;
-      scoringError = "";
-    } catch (error) {
-      scoringError = String(error?.message || error);
-      break;
+    const accepted = [];
+    for (const candidate of nextScripts) {
+      const misses = scriptMissesOptimizeNote(candidate, checks);
+      if (misses.length) {
+        missesById.set(candidate.index, misses);
+        continue;
+      }
+      accepted.push(candidate);
     }
 
-    for (const candidate of scored) {
-      const previous = bestById.get(candidate.index);
-      if (!previous) continue;
-      const picked = pickBetterScript(previous, candidate, {
-        requireHigherScore: !(followNote && attempts === 1),
-      });
-      bestById.set(candidate.index, picked.script || previous);
-      if (!picked.keptPrevious) replacedIds.add(candidate.index);
-      if (picked.candidateScore != null) {
-        const prevCandidate = candidateById.get(candidate.index);
-        if (prevCandidate == null || picked.candidateScore > prevCandidate) {
-          candidateById.set(candidate.index, picked.candidateScore);
+    if (!accepted.length) {
+      const why = [...missesById.values()][0]?.[0] || "没按要求";
+      onStatus?.(`第 ${attempts}/${MAX_OPTIMIZE_ROUNDS} 轮没按要求（${why}），准备再写…`);
+      if (!scoringError) scoringOk = true;
+    } else {
+      let scored;
+      try {
+        scored = await score(accepted);
+        scoringOk = true;
+        scoringError = "";
+      } catch (error) {
+        scoringError = String(error?.message || error);
+        break;
+      }
+
+      for (const candidate of scored) {
+        const previous = bestById.get(candidate.index);
+        if (!previous) continue;
+        const picked = pickBetterScript(previous, candidate, {
+          requireHigherScore: !(followNote && attempts === 1),
+        });
+        bestById.set(candidate.index, picked.script || previous);
+        if (!picked.keptPrevious) {
+          replacedIds.add(candidate.index);
+          missesById.delete(candidate.index);
+        }
+        if (picked.candidateScore != null) {
+          const prevCandidate = candidateById.get(candidate.index);
+          if (prevCandidate == null || picked.candidateScore > prevCandidate) {
+            candidateById.set(candidate.index, picked.candidateScore);
+          }
         }
       }
     }
 
     pending = pending.filter(({ script }) => {
       const best = bestById.get(script.index);
+      if (scriptMissesOptimizeNote(best, checks).length) return true;
       return !Number.isInteger(best?.viralScore) || best.viralScore < minViralScore;
     });
   }
@@ -199,8 +228,72 @@ export async function runScriptOptimizeLoop({
           after,
           candidate: candidateById.has(script.index) ? candidateById.get(script.index) : null,
           kept: !replacedIds.has(script.index),
+          noteMiss: !replacedIds.has(script.index)
+            ? (missesById.get(script.index) || []).join("；")
+            : "",
         };
       }),
     },
+  };
+}
+
+/** 多条分开跑完后合成原来的一次返回。有成功就留下失败那条的原文。 */
+export function mergeParallelOptimizeResults(outcomes, minViralScore) {
+  const list = Array.isArray(outcomes) ? outcomes : [];
+  const successes = list.filter((item) => item?.ok && item.result);
+  if (!successes.length) {
+    const detail = list
+      .map((item) => {
+        const index = item?.script?.index;
+        const message = item?.error || "优化失败";
+        return index ? `文案 ${index}：${message}` : message;
+      })
+      .filter(Boolean)
+      .join("；");
+    throw new Error(detail || "优化失败");
+  }
+
+  const scripts = [];
+  const results = [];
+  let attempts = 0;
+  let keptPrevious = 0;
+  const scoringErrors = [];
+  let scoringOk = true;
+
+  for (const item of list) {
+    if (item?.ok && item.result) {
+      const script = item.result.scripts?.[0];
+      const row = item.result.optimization?.results?.[0];
+      if (script) scripts.push(script);
+      if (row) results.push(row);
+      attempts = Math.max(attempts, Number(item.result.optimization?.attempts || 0));
+      keptPrevious += Number(item.result.optimization?.keptPrevious || 0);
+      if (item.result.viralScoringOk === false) {
+        scoringOk = false;
+        if (item.result.viralScoringError) scoringErrors.push(item.result.viralScoringError);
+      }
+      continue;
+    }
+    const script = item?.script;
+    if (!script) continue;
+    scripts.push(script);
+    const before = Number.isInteger(script.viralScore) ? script.viralScore : null;
+    results.push({
+      index: script.index,
+      before,
+      after: before,
+      candidate: null,
+      kept: true,
+      error: String(item?.error || "优化失败"),
+    });
+    keptPrevious += 1;
+  }
+
+  return {
+    scripts,
+    viralScoringOk: scoringOk,
+    viralScoringError: scoringOk ? "" : scoringErrors.join("；"),
+    minViralScore,
+    optimization: { attempts, keptPrevious, results },
   };
 }

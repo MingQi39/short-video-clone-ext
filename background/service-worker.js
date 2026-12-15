@@ -26,7 +26,11 @@ import { needsFormatRepair, parseGenerationOutput } from "../shared/parse.js";
 import { extractReusableKnowledge } from "../shared/analysis.js";
 import { attachViralScores, scoreScriptsWithModel } from "../shared/viral-score.js";
 import { mergeViralScores } from "../shared/parse-score.js";
-import { rewriteOptimizedScripts, runScriptOptimizeLoop } from "../shared/optimize-run.js";
+import {
+  mergeParallelOptimizeResults,
+  rewriteOptimizedScripts,
+  runScriptOptimizeLoop,
+} from "../shared/optimize-run.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { guessAudioFormat, isAsrAuthError, transcribeWithCandidates } from "../shared/asr.js";
@@ -755,8 +759,33 @@ async function handleRegenerateScript(payload) {
   };
 }
 
-function publishOptimizeStatus(text) {
-  chrome.runtime.sendMessage({ type: MSG.OPTIMIZE_STATUS, text }).catch(() => {});
+function publishOptimizeStatus(text, extra = {}) {
+  chrome.runtime.sendMessage({ type: MSG.OPTIMIZE_STATUS, text, ...extra }).catch(() => {});
+}
+
+function rewriteForContext(ctx) {
+  return (roundItems, round) =>
+    rewriteOptimizedScripts({
+      complete: ({ messages, temperature }) =>
+        chatCompletions({
+          apiBaseUrl: ctx.check.apiBaseUrl || ctx.settings.apiBaseUrl,
+          apiKey: ctx.settings.apiKey,
+          model: ctx.settings.model,
+          messages,
+          temperature,
+          cache: { settings: ctx.settings, force: true },
+        }),
+      platform: ctx.page.platform,
+      niche: ctx.niche,
+      durationSec: ctx.check.durationSec,
+      minViralScore: ctx.minViralScore,
+      promptOverride: ctx.promptOverride,
+      optimizeNote: ctx.optimizeNote,
+      nichePractice: ctx.nichePractice,
+      settings: ctx.settings,
+      items: roundItems,
+      round,
+    });
 }
 
 async function handleRegenerateScripts(payload) {
@@ -779,36 +808,64 @@ async function handleRegenerateScripts(payload) {
   // 没写修改说明时，只接受分数严格更高的版本。
   // 写了说明时，第一轮只要新稿有正文就换上，免得「不要有过节」被分数门退回原文。
   // 之后每轮仍按分数留下更高的那版，并换一个讲法，直到过线或满 3 轮。
+  // 多条分开跑：每一条自己的改写和打分结束就先通知界面，不必等最慢的那条。
   const followNote = Boolean(String(ctx.optimizeNote || "").trim());
-  return runScriptOptimizeLoop({
-    items,
-    minViralScore: ctx.minViralScore,
-    followNote,
-    onStatus: publishOptimizeStatus,
-    rewrite: (roundItems, round) =>
-      rewriteOptimizedScripts({
-        complete: ({ messages, temperature }) =>
-          chatCompletions({
-            apiBaseUrl: ctx.check.apiBaseUrl || ctx.settings.apiBaseUrl,
-            apiKey: ctx.settings.apiKey,
-            model: ctx.settings.model,
-            messages,
-            temperature,
-            cache: { settings: ctx.settings, force: true },
-          }),
-        platform: ctx.page.platform,
-        niche: ctx.niche,
-        durationSec: ctx.check.durationSec,
-        minViralScore: ctx.minViralScore,
-        promptOverride: ctx.promptOverride,
-        optimizeNote: ctx.optimizeNote,
-        nichePractice: ctx.nichePractice,
-        settings: ctx.settings,
-        items: roundItems,
-        round,
-      }),
-    score: (scripts) => scoreOptimizedScripts(ctx, scripts),
-  });
+  const total = items.length;
+  let finished = 0;
+  const publishFinished = (lead, extra) => {
+    finished += 1;
+    if (total <= 1) return;
+    const left = total - finished;
+    publishOptimizeStatus(left ? `${lead}，还有 ${left} 条在写` : lead, extra);
+  };
+
+  const outcomes = await Promise.all(
+    items.map(async (item) => {
+      try {
+        const result = await runScriptOptimizeLoop({
+          items: [item],
+          minViralScore: ctx.minViralScore,
+          followNote,
+          optimizeNote: ctx.optimizeNote,
+          onStatus: (text) => {
+            if (total === 1) publishOptimizeStatus(text);
+          },
+          rewrite: rewriteForContext(ctx),
+          score: (scripts) => scoreOptimizedScripts(ctx, scripts),
+        });
+        publishFinished(`文案 ${item.script.index} 已改完`, {
+          items: [
+            {
+              script: result.scripts?.[0] || item.script,
+              result: result.optimization?.results?.[0],
+            },
+          ],
+        });
+        return { ok: true, result };
+      } catch (error) {
+        const message = String(error?.message || error);
+        const before = Number.isInteger(item.script.viralScore) ? item.script.viralScore : null;
+        publishFinished(`文案 ${item.script.index} 改写失败`, {
+          items: [
+            {
+              script: item.script,
+              result: {
+                index: item.script.index,
+                before,
+                after: before,
+                candidate: null,
+                kept: true,
+                error: message,
+              },
+            },
+          ],
+        });
+        return { ok: false, error: message, script: item.script };
+      }
+    })
+  );
+
+  return mergeParallelOptimizeResults(outcomes, ctx.minViralScore);
 }
 
 async function resolveAsrTabId(payload = {}) {

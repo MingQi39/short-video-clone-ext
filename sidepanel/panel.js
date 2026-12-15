@@ -83,6 +83,12 @@ let optimizeMarks = new Map();
 let optimizeBusy = false;
 /** 「重新生成所选」旁的这次修改说明，和扣分原因一起送给模型。 */
 let optimizeNote = "";
+/**
+ * 用户改过勾选后记住的文案序号。
+ * null 表示还没动过，渲染时未达标默认勾选、达标默认不勾选。
+ * 一旦有值，重绘（重新生成、收藏、改达标线）都沿用，不再把用户勾上的达标项清掉。
+ */
+let pickedScriptIndices = null;
 /** 本次 Prompt 微调的正文。页面工作区重置不能把它清掉。 */
 let keptPromptOverride = "";
 let promptOverrideExplicitClear = false;
@@ -200,11 +206,17 @@ function showAsrProgress(view) {
 chrome.runtime.onMessage.addListener((msg) => {
   if (msg?.type === MSG.NICHE_RESEARCH_STATUS && msg.text) setStatus(msg.text);
   if (msg?.type === MSG.ASR_PROGRESS) showAsrProgress(msg);
-  if (msg?.type === MSG.OPTIMIZE_STATUS && msg.text && optimizeRun?.phase === "running") {
-    optimizeRun.message = msg.text;
-    setStatus(msg.text);
-    const el = $("script-opt-status");
-    if (el) el.textContent = msg.text;
+  if (msg?.type === MSG.OPTIMIZE_STATUS && optimizeRun?.phase === "running") {
+    if (Array.isArray(msg.items) && msg.items.length) {
+      applySettledOptimizeItems(msg.items, msg.text);
+      return;
+    }
+    if (msg.text) {
+      optimizeRun.message = msg.text;
+      setStatus(msg.text);
+      const el = $("script-opt-status");
+      if (el) el.textContent = msg.text;
+    }
   }
 });
 
@@ -407,6 +419,7 @@ function resetPageWorkspace() {
   lastGenerateResult = null;
   lastAnalysisText = "";
   lastRawOutput = "";
+  pickedScriptIndices = null;
   pageRead = false;
   lastCommentsTree = [];
   updatePlaybookDraftCallout();
@@ -1212,6 +1225,40 @@ function collectPickedScriptIndices() {
     .filter((i) => i >= 1 && i <= 5);
 }
 
+function snapshotScriptPicks() {
+  const picks = new Map();
+  for (const el of $("scripts")?.querySelectorAll(".script-row-pick") || []) {
+    picks.set(Number(el.dataset.index), el.checked);
+  }
+  return picks;
+}
+
+function restoreScriptPicks(picks) {
+  if (!picks?.size) return;
+  for (const el of $("scripts")?.querySelectorAll(".script-row-pick") || []) {
+    const idx = Number(el.dataset.index);
+    if (picks.has(idx)) el.checked = picks.get(idx);
+  }
+  syncPickAllFailCheckbox();
+}
+
+/** 把当前勾选写进内存。达标项默认不勾，但用户勾上之后重绘不能再清掉。 */
+function rememberPickedScriptIndices() {
+  const boxes = [...($("scripts")?.querySelectorAll(".script-row-pick") || [])];
+  if (!boxes.length) return;
+  pickedScriptIndices = new Set(
+    boxes
+      .filter((el) => el.checked)
+      .map((el) => Number(el.dataset.index))
+      .filter((i) => i >= 1 && i <= 5)
+  );
+}
+
+function scriptPickChecked(index, fail) {
+  if (!pickedScriptIndices) return fail;
+  return pickedScriptIndices.has(index);
+}
+
 function syncPickAllFailCheckbox() {
   const master = $("chk-pick-all-fail");
   if (!master) return;
@@ -1237,11 +1284,13 @@ function scriptCardHtml(s, minScore, displayRank) {
   const length = formatSpokenLengthHint(s?.subtitleScript, currentScriptDurationSec());
   const marked = isTitleMarked(publishedWorks, s.douyinTitle);
   const favored = isScriptFavorited(favoriteScripts, s);
-  const optimizing = optimizeRun?.phase === "running" && optimizeRun.indices?.includes(s.index);
+  const runLocked = optimizeRun?.phase === "running";
+  const optimizing = runLocked && optimizeRun.indices?.includes(s.index);
   const mark = optimizeMarks.get(s.index);
 
+  const pickChecked = scriptPickChecked(s.index, fail);
   const pickCell = hasScore
-    ? `<div class="script-card-pick"><input type="checkbox" class="script-row-pick" data-index="${s.index}" data-fail="${fail ? "1" : "0"}" ${fail ? "checked" : ""} aria-label="选中重新生成文案 ${s.index}" /></div>`
+    ? `<div class="script-card-pick"><input type="checkbox" class="script-row-pick" data-index="${s.index}" data-fail="${fail ? "1" : "0"}" ${pickChecked ? "checked" : ""} aria-label="选中重新生成文案 ${s.index}" /></div>`
     : `<div class="script-card-pick"><span class="script-card-pick-gap" aria-hidden="true"></span></div>`;
 
   const scoreClass = !hasScore && s.viralScorePending
@@ -1283,7 +1332,7 @@ function scriptCardHtml(s, minScore, displayRank) {
                   fail
                     ? `未达 ${minScore} 分。先重写一次，不过线就换角度再试，最多 3 轮，留下分数最高的`
                     : `已达 ${minScore} 分。再写一版，分数更高才换上`
-                )}" aria-label="重新生成文案 ${s.index}" ${optimizing ? "disabled" : ""}>↻</button>`
+                )}" aria-label="重新生成文案 ${s.index}" ${runLocked ? "disabled" : ""}>↻</button>`
               : ""
           }
           ${
@@ -1346,6 +1395,7 @@ function bindCoverCopyButton(button, prompt, label) {
 }
 
 function renderResult(result, { skipPersist = false } = {}) {
+  const keepPicks = optimizeRun?.phase === "running" ? snapshotScriptPicks() : null;
   currentOptimizeNote();
   lastGenerateResult = result || null;
   lastAnalysisText = result.analysis || "";
@@ -1502,12 +1552,17 @@ function renderResult(result, { skipPersist = false } = {}) {
         .forEach((el) => {
           el.checked = on;
         });
+      rememberPickedScriptIndices();
     });
     $("scripts").querySelectorAll(".script-row-pick").forEach((el) => {
       el.addEventListener("click", (ev) => ev.stopPropagation());
-      el.addEventListener("change", () => syncPickAllFailCheckbox());
+      el.addEventListener("change", () => {
+        rememberPickedScriptIndices();
+        syncPickAllFailCheckbox();
+      });
     });
     syncPickAllFailCheckbox();
+    if (keepPicks?.size) restoreScriptPicks(keepPicks);
 
     const noteEl = $("field-optimize-note");
     noteEl?.addEventListener("click", (ev) => ev.stopPropagation());
@@ -1517,6 +1572,7 @@ function renderResult(result, { skipPersist = false } = {}) {
     });
     $("btn-optimize-picked")?.addEventListener("click", (ev) => {
       ev.stopPropagation();
+      rememberPickedScriptIndices();
       optimizeScripts(collectPickedScriptIndices());
     });
 
@@ -1537,6 +1593,33 @@ function renderResult(result, { skipPersist = false } = {}) {
     });
   }
   if (!skipPersist) schedulePersist();
+}
+
+function applySettledOptimizeItems(items, text) {
+  if (optimizeRun?.phase !== "running" || !lastGenerateResult) return;
+  const running = new Set(optimizeRun.indices || []);
+  let scripts = lastGenerateResult.scripts || [];
+  let changed = false;
+  for (const item of items || []) {
+    const script = item?.script;
+    const index = script?.index || item?.result?.index;
+    if (!index || !running.has(index)) continue;
+    running.delete(index);
+    if (script) scripts = scripts.map((row) => (row.index === index ? script : row));
+    if (item?.result) optimizeMarks.set(index, describeOptimizeResult(item.result));
+    changed = true;
+  }
+  if (!changed) return;
+  optimizeRun = {
+    ...optimizeRun,
+    indices: [...running],
+    message: text || optimizeRun.message,
+  };
+  lastGenerateResult = { ...lastGenerateResult, scripts };
+  const scrollY = window.scrollY;
+  renderResult(lastGenerateResult);
+  window.scrollTo(0, scrollY);
+  if (optimizeRun.message) setStatus(optimizeRun.message);
 }
 
 function rememberOptimizeResults(results, { ok = true, error = "" } = {}) {
@@ -1575,7 +1658,10 @@ async function optimizeScripts(indices) {
   optimizeRun = {
     phase: "running",
     indices: unique,
-    message: "第 1/3 轮：按扣分原因重写…",
+    message:
+      unique.length > 1
+        ? `正在分别改写 ${unique.length} 条，完成一条就先显示`
+        : "第 1/3 轮：按扣分原因重写…",
     ok: true,
   };
   renderResult(lastGenerateResult);
@@ -1622,7 +1708,7 @@ async function optimizeScripts(indices) {
         : "",
     });
     const attempts = Number(res.result?.optimization?.attempts || 0);
-    if (attempts > 1 && optimizeRun?.message) {
+    if (attempts > 1 && optimizeRun?.message && !/没按你的要求/.test(optimizeRun.message)) {
       optimizeRun.message += `（试了 ${attempts} 轮，留下分数最高的）`;
     }
     renderResult(lastGenerateResult);
@@ -1911,6 +1997,7 @@ function applyCachedGeneration(workspace) {
     updatePlaybookDraftCallout();
   }
   if (!result) return false;
+  pickedScriptIndices = null;
   renderResult(result, { skipPersist: true });
   return true;
 }
@@ -2132,6 +2219,7 @@ $("btn-generate").addEventListener("click", async () => {
     lastDraftConfirmed = false;
     optimizeRun = null;
     optimizeMarks = new Map();
+    pickedScriptIndices = null;
     updatePlaybookDraftCallout();
     if (res.result?.minViralScore != null && $("field-min-viral-score")) {
       $("field-min-viral-score").value = String(res.result.minViralScore);

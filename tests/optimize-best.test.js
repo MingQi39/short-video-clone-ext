@@ -97,6 +97,14 @@ describe("pickBetterScript", () => {
       summarizeOptimizeRun([{ index: 1, before: 78, after: 78, kept: true }]),
       /仍是原文/
     );
+    assert.match(describeOptimizeResult({ error: "模型没按格式输出" }).text, /改写失败：模型没按格式输出/);
+    assert.match(
+      summarizeOptimizeRun([
+        { index: 2, before: 40, after: 80, kept: false },
+        { index: 4, before: 40, after: 40, kept: true, error: "超时" },
+      ]),
+      /文案 4 改写失败/
+    );
   });
 
   it("keeps a lower-scoring rewrite when the user wrote a change note", () => {

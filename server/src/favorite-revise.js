@@ -37,7 +37,9 @@ function revisionMessage(result) {
   const row = result.optimization?.results?.[0];
   let message = row ? best.describeOptimizeResult(row).text : "已改写";
   const attempts = Number(result.optimization?.attempts || 0);
-  if (attempts > 1) message += `（试了 ${attempts} 轮，留下分数最高的）`;
+  if (attempts > 1 && !/没按你的要求/.test(message)) {
+    message += `（试了 ${attempts} 轮，留下分数最高的）`;
+  }
   return message.replace("卡片仍是原文", "这条仍是原文");
 }
 
@@ -82,6 +84,7 @@ export async function reviseFavoriteFromParts({ item, settings, nicheResearch, n
     items: [{ script }],
     minViralScore,
     followNote: Boolean(optimizeNote),
+    optimizeNote,
     rewrite: (roundItems, round) =>
       optimize.rewriteOptimizedScripts({
         complete: run,

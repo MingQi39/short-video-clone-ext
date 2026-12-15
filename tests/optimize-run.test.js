@@ -1,6 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  mergeParallelOptimizeResults,
   normalizeOptimizeScript,
   rewriteOptimizedScripts,
   runScriptOptimizeLoop,
@@ -66,6 +67,46 @@ describe("runScriptOptimizeLoop", () => {
     assert.equal(result.optimization.results[0].candidate, 70);
   });
 
+  it("keeps retrying until the rewrite follows the title and theme", async () => {
+    const note =
+      "标题要带上AI，主要就讲女性成长+AI。6.3astra出来那阵，这也不对";
+    const seen = [];
+    const result = await runScriptOptimizeLoop({
+      items: [{ script: draft(40, "原稿还是职场努力") }],
+      minViralScore: 60,
+      followNote: true,
+      optimizeNote: note,
+      rewrite: async (items, round) => {
+        seen.push(items[0].noteMisses || []);
+        if (round < 2) {
+          return [
+            {
+              ...draft(0, "6.3astra出来那阵同事半天就交了"),
+              douyinTitle: "我才意识到努力不够",
+              coverHeadline: "被夸努力",
+            },
+          ];
+        }
+        return [
+          {
+            ...draft(0, "女性成长这事，我先把AI用在每周复盘上"),
+            douyinTitle: "女性成长，先让AI替你复盘",
+            coverHeadline: "用AI做复盘",
+          },
+        ];
+      },
+      score: async (scripts) =>
+        scripts.map((script) => ({ ...script, viralScore: 70, viralReason: "按要求改了" })),
+    });
+    assert.equal(result.optimization.attempts, 2);
+    assert.match(seen[1].join("；"), /抖音标题没有「AI」/);
+    assert.match(seen[1].join("；"), /6\.3astra出来那阵/);
+    assert.match(result.scripts[0].douyinTitle, /AI/);
+    assert.match(result.scripts[0].subtitleScript, /女性成长/);
+    assert.equal(result.optimization.results[0].kept, false);
+    assert.equal(result.optimization.results[0].noteMiss, "");
+  });
+
   it("accepts a lower score on the first round when the user wrote a note", async () => {
     const result = await runScriptOptimizeLoop({
       items: [{ script: draft(80, "原稿口播") }],
@@ -121,6 +162,50 @@ describe("runScriptOptimizeLoop", () => {
     });
     assert.equal(result.scripts[0].subtitleScript, "第一稿口播");
     assert.equal(result.optimization.attempts, 2);
+  });
+});
+
+describe("mergeParallelOptimizeResults", () => {
+  it("keeps a failed script while accepting the ones that finished", () => {
+    const merged = mergeParallelOptimizeResults(
+      [
+        {
+          ok: true,
+          result: {
+            scripts: [{ index: 1, subtitleScript: "新一", viralScore: 80 }],
+            viralScoringOk: true,
+            viralScoringError: "",
+            optimization: {
+              attempts: 1,
+              keptPrevious: 0,
+              results: [{ index: 1, before: 40, after: 80, candidate: 80, kept: false }],
+            },
+          },
+        },
+        {
+          ok: false,
+          error: "模型没按格式输出",
+          script: { index: 2, subtitleScript: "原稿二", viralScore: 40 },
+        },
+      ],
+      60
+    );
+    assert.equal(merged.scripts[0].subtitleScript, "新一");
+    assert.equal(merged.scripts[1].subtitleScript, "原稿二");
+    assert.equal(merged.optimization.results[1].error, "模型没按格式输出");
+    assert.equal(merged.optimization.results[1].kept, true);
+    assert.equal(merged.minViralScore, 60);
+  });
+
+  it("throws when every job fails", () => {
+    assert.throws(
+      () =>
+        mergeParallelOptimizeResults(
+          [{ ok: false, error: "超时", script: { index: 3, viralScore: 10 } }],
+          60
+        ),
+      /文案 3：超时/
+    );
   });
 });
 

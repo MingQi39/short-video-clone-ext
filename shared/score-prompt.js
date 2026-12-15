@@ -7,6 +7,11 @@ import {
 } from "./prompt.js";
 import { EMPTY_NICHE_PRACTICE } from "./niche-research.js";
 import { spokenLengthPhrase } from "./spoken-length.js";
+import {
+  extractOptimizeNoteChecks,
+  formatNoteMissBlock,
+  formatOptimizeChecksBlock,
+} from "./optimize-note.js";
 
 const SCORE_RUBRIC_DOUYIN = `## 抖音侧评审口径（对齐 2026 年官方科普课「多目标」表述，非平台精确权重）
 官方逻辑是：综合预测用户行为概率 × 行为价值权重；同时看观看时长、点赞、评论、收藏、分享、关注，以及收藏后复看、关注后追更、看完后搜索等长期价值。完播/前几秒留存仍重要，但已不是唯一核心。
@@ -102,13 +107,13 @@ export function buildViralScorePrompt({ platform, niche, durationSec, scripts })
 
 const OPTIMIZE_RULES = `## 优化原则（必须遵守）
 - 这是**针对性优化**：对照上次评分与扣分原因，补强薄弱环节，目标使其爆款概率达到或超过合格线。
-- **禁止**无关的换题、换结构重写一篇；保留原选题与核心论点，只改不过线的钩子、中段留人、评论/收藏动机、搜索词等。
-- 已经达到合格线、用户仍要点重新生成时：同样保留选题，把钩子、标题和结尾写得更具体，目标超过当前分数，不要原样交回。
-- 若下文有「用户这次的优化要求」，以那段为准。用户否定的词必须从标题、字幕、钩子、描述、话题和封面里删掉；用户写明的真实拍摄内容要写进去。这不算乱换题。
+- **禁止**无关的换题、换结构重写一篇；保留原选题与核心论点，只改不过线的钩子、中段留人、评论/收藏动机、搜索词等。用户这次写明要换的主题不算无关换题，必须整条重写，不要把新词嵌进旧故事。
+- 已经达到合格线、用户仍要点重新生成时：同样保留选题，把钩子、标题和结尾写得更具体，目标超过当前分数，不要原样交回。用户这次要求换主题时，按新主题重写，不要原样交回。
+- 若下文有「用户这次的优化要求」，以那段为准。用户要换的主题整条重写；用户否定的说法不能再出现；用户标成「只是例子、不是非要用」的，不要照抄进成稿；标题被点名要带的字必须出现在抖音标题和封面主文案里。这不算乱换题。
 - 若上次原因点明「前 3 秒」「悬念」「评论引导」「收藏点」「搜索词」等，必须在优化稿中显式加强对应位置。
-- **只增不减**：保留原文已经有效的具体物件、结果、反差和关键信息点，不要为了改而改，更不要删掉原有优势。拍摄说明和评审词不算优势，必须改掉。
-- 字幕文案和反差钩子必须是能直接念的人话。禁止把「先给、特写、镜头、前3秒、视觉钩子、结果前置、动态悬念」写进字幕、钩子、标题或描述。加强薄弱点时，写成观众听得懂的一句，不要写拍摄说明书。
-- 抖音标题先给情绪，再接原文里已有的物件或结果。从这些句式里挑一种：敢不敢、我才意识到、答应我、想想都可怕、谁懂啊、逼自己、后悔没早点、我是不是很。一次改多条时不要同一种。不要写成内容摘要，也不要只堆绝了、yyds。原文没有的粉丝、收入、体重不要编。
+- **只增不减**：保留原文已经有效的具体物件、结果、反差和关键信息点，不要为了改而改，更不要删掉原有优势。用户这次要求换掉的主题、例子和说法不在此列。拍摄说明和评审词不算优势，必须改掉。
+- 字幕文案和反差钩子必须是能直接念的人话。禁止把「先给、特写、镜头、前3秒、视觉钩子、结果前置、动态悬念」写进字幕、钩子、标题或描述。加强薄弱点时，写成观众听得懂的一句，不要写拍摄说明书。不要把用户的改法说明、吐槽和举例原句写进去。
+- 抖音标题先给情绪，再接原文里已有的物件或结果。从这些句式里挑一种：敢不敢、我才意识到、答应我、想想都可怕、谁懂啊、逼自己、后悔没早点、我是不是很。一次改多条时不要同一种。不要写成内容摘要，也不要只堆绝了、yyds。原文没有的粉丝、收入、体重不要编。用户点名标题必须带的字优先于这些句式。
 - 一次改多条时，每条换一个开口和冲突，禁止收成同一个句式、只换一个物件。
 - **长度**：字幕文案要落在 {{口播字数}}（只数汉字和数字，大约每秒 4 到 5 个字）。短于下限时，用新的场景、步骤和对比补进区间，这不算注水。已经在区间里就不要再拉长，也不要用空话凑字数。
 - 输出前自查：前 3–5 秒是否更抓人；中段悬念是否兑现；评论/收藏/搜索动机是否更具体；是否丢掉了原有优势。
@@ -243,13 +248,20 @@ function withNichePractice(text, nichePractice) {
 export function formatOptimizeNoteBlock(note) {
   const text = String(note || "").trim();
   if (!text) return "";
+  const checks = formatOptimizeChecksBlock(extractOptimizeNoteChecks(text));
   return `## 用户这次的优化要求（硬约束，压过「不换题」和「只增不减」）
-下面这段是用户亲手写的，必须落实到每一条的字幕、钩子、标题、描述、话题和封面主文案。
-- 用户写「不是 X / 不要有 X / 不要提 X」时，成稿不能再出现 X，也不能换成近义词绕回去。
-- 用户写这次真正在做的东西时，用它替换原文里不符的饮品、节日、场景。
-- 每个字段都要按这段重写完整，不要留空，以免空字段被原稿里的旧说法补回去。
-- 用户没点名的部分，才按扣分原因补强。
-${text}`;
+下面是改法，不是要念进字幕的句子。不要把用户的解释、吐槽、举例原句抄进字幕、标题、描述或封面。
+
+先拆开再写：
+- 要改成什么：用户说「希望这条是…」「主要讲…」「改成…」时，整条按这个主题重写。原文的旧故事、旧冲突不要留着再塞几个新词。这不算乱换题。
+- 只是例子：用户说「可以以…为钩子」「或者什么的」「我就是给个例子」「不是非要用」时，那个例子可以用，也可以换成更贴主题的钩子。不要写成已经发生的事实，也不要照抄例子里的说法。
+- 明确不要的：用户说「这不对」「不要」「别写」时，被否定的那句不能再出现，也不能换成同一种说法。刚发布的东西，不能写成「出来那阵」「出来那会儿」。
+- 标题用字：用户点名标题要带的字，必须出现在抖音标题和封面主文案里，不能只写在正文里。
+
+例如用户写「可以拿某个新模型当钩子，出来那阵这说法不对，标题要带上 AI，主要讲女性成长和 AI」：整条改成女性成长和 AI，标题和封面主文案里要有 AI；那个模型只是可选钩子，不能写成「出来那阵」，也不能把原来的职场故事留着只插入这几个词。
+
+用户没点名的部分，才按扣分原因补强。每个字段都按新要求写完整，不要留空，以免空字段被原稿补回去。
+${checks ? `${checks}\n` : ""}${text}`;
 }
 
 function withOptimizeNote(text, note) {
@@ -285,14 +297,14 @@ export function optimizeAngleBlock(round, avoidOpening = "") {
     return `## 这一轮的改法（换开口，不是换题）
 上一轮没过合格线。这一轮必须换第一句的讲法，不要把上一稿再润色一遍。换句式优先于「只增不减」，事实和用户写明的要求仍然不能改。
 - 从具体结果、天数或反差起句，第一句就让人知道这条能得到什么。
-- 选题、物件和用户写明的事实不能换。句式必须和上一稿不一样。
+- 选题、物件和用户写明的事实不能换。句式必须和上一稿不一样。用户要求换成的新主题不能改回原文旧题，被否定的说法不能写回来，标题被点名要带的字必须留在标题和封面主文案里。
 - 扣分原因仍要改掉，写成能念的人话，不要写评审词。${avoidLine}`;
   }
   return `## 这一轮的改法（换标题和收束，不是换题）
 前两轮都没过线。这一轮不要再改第一句的路子，改标题、中段和结尾。换收束优先于「只增不减」，事实和用户写明的要求仍然不能改。
-- 标题先用一种情绪句式（敢不敢、谁懂啊、后悔没早点、我才意识到等），再落到观众会搜的具体结果，话题跟标题用同一个词。
+- 标题先用一种情绪句式（敢不敢、谁懂啊、后悔没早点、我才意识到等），再落到观众会搜的具体结果，话题跟标题用同一个词。用户点名标题必须带的字优先于这些句式。
 - 中段收成一个能照做或值得收藏的结果，结尾留一个只有看完才答得上的具体问题。
-- 选题和用户写明的事实不能换。${avoidLine}`;
+- 选题和用户写明的事实不能换。用户要求换成的新主题不能改回原文旧题，被否定的说法不能写回来，标题被点名要带的字必须留在标题和封面主文案里。${avoidLine}`;
 }
 
 export function optimizeAngleLabel(round) {
@@ -323,12 +335,13 @@ export function buildRegenerateScriptPrompt({
   promptOverride,
   nichePractice,
   optimizeNote,
+  noteMisses,
   angleRound = 1,
   settings,
 }) {
   const line = String(minViralScore ?? 60);
   const avoidOpening = Number(angleRound) > 1 ? firstSpokenLine(script) : "";
-  return injectUserShootBlock(
+  const prompt = injectUserShootBlock(
     injectCreatorSupplement(
     withOptimizeAngle(
     withOptimizeNote(
@@ -361,9 +374,14 @@ export function buildRegenerateScriptPrompt({
     ),
     promptOverride
   );
+  const miss = formatNoteMissBlock(noteMisses);
+  if (!miss) return prompt;
+  const at = prompt.lastIndexOf("## 输出格式");
+  if (at === -1) return `${prompt}\n\n${miss}`;
+  return `${prompt.slice(0, at)}${miss}\n\n${prompt.slice(at)}`;
 }
 
-function formatOptimizeEntry(script, previousScore, previousReason, minViralScore, angleRound) {
+function formatOptimizeEntry(script, previousScore, previousReason, minViralScore, angleRound, noteMisses) {
   const line = String(minViralScore ?? 60);
   const avoid =
     Number(angleRound) > 1 ? firstSpokenLine(script) : "";
@@ -371,10 +389,11 @@ function formatOptimizeEntry(script, previousScore, previousReason, minViralScor
   const scoreNote = meetsMinScore(previousScore, minViralScore)
     ? `已达合格线 ${line}，请超过当前分数`
     : `合格线 ${line}`;
+  const miss = formatNoteMissBlock(noteMisses);
   return `### 文案 ${script.index}
 上次分数：${previousScore ?? "—"}（${scoreNote}）
 扣分原因：${String(previousReason || "").trim() || "（无，请按平台口径补强）"}${avoidLine}
-${formatScriptBlock(script)}`;
+${miss ? `${miss}\n` : ""}${formatScriptBlock(script)}`;
 }
 
 export function buildBatchOptimizeScriptsPrompt({
@@ -398,7 +417,8 @@ export function buildBatchOptimizeScriptsPrompt({
         x.previousScore,
         x.previousReason,
         minViralScore,
-        angleRound
+        angleRound,
+        x.noteMisses
       )
     )
     .join("\n\n---\n\n");
