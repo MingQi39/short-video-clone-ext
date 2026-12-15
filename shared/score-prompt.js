@@ -1,5 +1,6 @@
 import {
   applyFacelessNiche,
+  applyVlogVoice,
   fillPrompt,
   injectCreatorSupplement,
   injectUserShootBlock,
@@ -111,7 +112,7 @@ const OPTIMIZE_RULES = `## 优化原则（必须遵守）
 - 一次改多条时，每条换一个开口和冲突，禁止收成同一个句式、只换一个物件。
 - **长度**：字幕文案要落在 {{口播字数}}（只数汉字和数字，大约每秒 4 到 5 个字）。短于下限时，用新的场景、步骤和对比补进区间，这不算注水。已经在区间里就不要再拉长，也不要用空话凑字数。
 - 输出前自查：前 3–5 秒是否更抓人；中段悬念是否兑现；评论/收藏/搜索动机是否更具体；是否丢掉了原有优势。
-- 封面字段必须跟着新口播重写。封面主文案 4 到 8 个字。竖版生图提示词和横版生图提示词都用「我」写，各 4 行：画幅、我的表情和手势、引号里的原文字、不要的东西。横版固定 16:9，人在一侧、字在另一侧。不要写背景，不要换背景。不要编年龄、性别、发型、衣服，不要写成另一位男人或女人。不要写像素、安全区、标题分工和拍摄坑。
+- 封面字段必须跟着新口播重写。封面主文案 8 到 16 个字，三选一：数字加痛点、利益加结果、场景加人群。写成用户三秒能对上自己的一句，不要写品类名，不要写提升自己、改变人生。副文案写「无」。竖版生图提示词和横版生图提示词都用「我」写，各 4 行：画幅、我的表情和手势、引号里的原文字、不要的东西。横版固定 16:9，人在一侧、字在另一侧。不要写背景，不要换背景。不要编年龄、性别、发型、衣服，不要写成另一位男人或女人。不要写像素、安全区、标题分工和拍摄坑。
 - 优化稿会按下面的评审口径重新打分，改写时必须对齐：
 {{评分口径}}
 - 平台：{{平台}} · 赛道：{{赛道}} · 时长约 {{时长}} 秒 · 合格线：{{合格线}} 分`;
@@ -332,7 +333,7 @@ export function buildRegenerateScriptPrompt({
     withOptimizeAngle(
     withOptimizeNote(
     withNichePractice(
-      applyFacelessNiche(
+      applyVlogVoice(applyFacelessNiche(
       fillPrompt(REGEN_TEMPLATE, {
         平台: platform || "unknown",
         赛道: niche || "",
@@ -348,7 +349,7 @@ export function buildRegenerateScriptPrompt({
         上次原因: String(previousReason || "").trim() || "（无具体原因，请按评审口径补强钩子、留人、互动动机）",
       }),
       niche
-      ),
+      ), niche),
       nichePractice
     ),
     optimizeNote
@@ -407,7 +408,7 @@ export function buildBatchOptimizeScriptsPrompt({
     withOptimizeAngle(
     withOptimizeNote(
     withNichePractice(
-      applyFacelessNiche(
+      applyVlogVoice(applyFacelessNiche(
       fillPrompt(BATCH_OPT_TEMPLATE, {
         平台: platform || "unknown",
         赛道: niche || "",
@@ -421,7 +422,7 @@ export function buildBatchOptimizeScriptsPrompt({
         序号列表: indices.join("、"),
       }),
       niche
-      ),
+      ), niche),
       nichePractice
     ),
     optimizeNote

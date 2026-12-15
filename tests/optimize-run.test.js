@@ -129,7 +129,15 @@ describe("rewriteOptimizedScripts", () => {
     let prompt = "";
     const scripts = await rewriteOptimizedScripts({
       complete: async ({ messages, temperature }) => {
-        prompt = messages.map((message) => message.content).join("\n");
+        const text = messages.map((message) => message.content).join("\n");
+        if (text.includes("破工整")) {
+          assert.equal(temperature, 0.3);
+          return `## 文案 1
+字幕文案：晚饭只做两道菜，第三天就不想再点外卖
+反差钩子：少做一道，反而吃完了
+抖音标题：晚饭只做两道菜`;
+        }
+        prompt = text;
         assert.equal(temperature, 0.7);
         return `## 文案 1
 字幕文案：晚饭只做两道菜，第三天就不想再点外卖

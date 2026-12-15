@@ -176,6 +176,30 @@ describe("buildRegenerateScriptPrompt", () => {
     assert.doesNotMatch(p, /都用「我」写/);
     assert.doesNotMatch(p, /保持我的脸/);
     assert.doesNotMatch(p, /我怎么出镜/);
+    assert.doesNotMatch(p, /生活 vlog 的口气/);
+  });
+
+  it("uses the life-vlog openings only when the niche is a day-in-the-life vlog", () => {
+    const vlog = buildRegenerateScriptPrompt({
+      platform: "douyin",
+      niche: "日常vlog",
+      durationSec: 45,
+      script,
+      previousScore: 52,
+      previousReason: "前 3 秒不够具体",
+      minViralScore: 60,
+    });
+    const drink = buildRegenerateScriptPrompt({
+      platform: "douyin",
+      niche: "饮品制作",
+      durationSec: 45,
+      script,
+      previousScore: 52,
+      previousReason: "前 3 秒不够具体",
+      minViralScore: 60,
+    });
+    assert.match(vlog, /本来只是普通出门/);
+    assert.doesNotMatch(drink, /本来只是普通出门/);
   });
 
   it("asks a passing script to beat its current score", () => {

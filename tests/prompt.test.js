@@ -6,6 +6,7 @@ import {
   resolvePromptMode,
   buildGenerationPrompt,
   buildFormatRepairPrompt,
+  isLifeVlogNiche,
 } from "../shared/prompt.js";
 import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
 
@@ -250,7 +251,11 @@ describe("builtin prompt reusable knowledge", () => {
     assert.match(BUILTIN_PROMPT, /失效边界/);
     assert.match(BUILTIN_PROMPT, /生图提示词/);
     assert.match(BUILTIN_PROMPT, /即梦/);
-    assert.match(BUILTIN_PROMPT, /4 到 8 个字/);
+    assert.match(BUILTIN_PROMPT, /8 到 16 个字/);
+    assert.match(BUILTIN_PROMPT, /数字加痛点/);
+    assert.match(BUILTIN_PROMPT, /利益加结果/);
+    assert.match(BUILTIN_PROMPT, /场景加人群/);
+    assert.match(BUILTIN_PROMPT, /面试官怕你问的三个问题/);
     assert.match(BUILTIN_PROMPT, /不要水印/);
     assert.match(BUILTIN_PROMPT, /使用我的照片，保持我的脸/);
     assert.match(BUILTIN_PROMPT, /不要写背景/);
@@ -335,6 +340,38 @@ describe("prompt tweak and format repair", () => {
   });
 });
 
+describe("life vlog voice", () => {
+  it("adds the day-in-the-life openings only for a life vlog niche", () => {
+    assert.equal(isLifeVlogNiche("日常vlog"), true);
+    assert.equal(isLifeVlogNiche("记录生活"), true);
+    assert.equal(isLifeVlogNiche("饮品制作"), false);
+    assert.equal(isLifeVlogNiche("饮品vlog"), false);
+    assert.equal(isLifeVlogNiche("职场干货"), false);
+
+    const vlog = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "普通人的一天", platform: "douyin", scriptText: "出门买菜" },
+      niche: "日常vlog",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.match(vlog, /生活 vlog 的口气/);
+    assert.match(vlog, /本来只是普通出门/);
+    assert.match(vlog, /不要照抄原句/);
+
+    const drink = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "橙子气泡", platform: "douyin", scriptText: "橙片贴在杯壁上" },
+      niche: "饮品制作",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.doesNotMatch(drink, /生活 vlog 的口气/);
+    assert.doesNotMatch(drink, /普通人的一天/);
+    assert.doesNotMatch(drink, /今天这个vlog/);
+  });
+});
+
 describe("faceless niche", () => {
   it("drops on-camera person rules when the niche says 不露脸", () => {
     const p = buildGenerationPrompt({
@@ -347,7 +384,7 @@ describe("faceless niche", () => {
     assert.match(p, /赛道画面/);
     assert.match(p, /禁止「有人」/);
     assert.match(p, /画面里没有人/);
-    assert.match(p, /先苦后回甘/);
+    assert.match(p, /怕苦的人也能喝完这一杯/);
     assert.match(p, /douyin/);
     assert.doesNotMatch(p, /使用我的照片，保持我的脸/);
     assert.doesNotMatch(p, /我怎么出镜/);

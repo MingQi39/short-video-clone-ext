@@ -1,4 +1,5 @@
 import { parseGenerationOutput } from "./parse.js";
+import { polishCompleteRaw } from "./deai-pass.js";
 import {
   buildBatchOptimizeScriptsPrompt,
   buildRegenerateScriptPrompt,
@@ -81,8 +82,9 @@ export async function rewriteOptimizedScripts({
     temperature: optimizeTemperature(round),
     round,
   });
+  const spokenRaw = await polishCompleteRaw({ complete, raw, durationSec, niche });
 
-  const parsed = parseGenerationOutput(raw);
+  const parsed = parseGenerationOutput(spokenRaw);
   const keepGaps = !String(optimizeNote || "").trim();
   const out = [];
   for (const item of list) {

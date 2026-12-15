@@ -100,27 +100,27 @@ const FACELESS_PREAMBLE = `## 赛道画面（优先于后文）
 const FACELESS_COVER = `## 封面（不露脸：画面里没有人，写成能直接贴进即梦、可灵、豆包的生图提示词）
 用户会把提示词原样粘贴去出图。每条要给两段，分开写，不要并进同一段。竖版按当前平台 {{平台}}：抖音 9:16，小红书 3:4，平台不明 9:16。横版一律 16:9，给横屏封面、B 站和转发卡片用。
 
-封面主文案 4 到 8 个字，写这条饮品或这个结果。抖音标题另写为什么值得点，两句不要一样。封面副文案默认写「无」；只有不到 8 个字、而且是具体结果时才写一行。主文案不要用「最、第一、保证」。
+封面主文案按上一节写，8 到 16 个字，三选一：数字加痛点、利益加结果、场景加人群。饮品也要写成具体的一句，例如「怕苦的人也能喝完这一杯」，不要写「气泡饮推荐」。抖音标题按上一节先给情绪，和封面主文案不要一样。封面副文案写「无」。不要用「最、第一、保证」。
 
 这条赛道不露脸，画面里没有人。不要写「有人」，不要写我、他、她，不要人脸，不要上半身。只拍杯子、液体、原料和制作过程。手只在倒、搅、加料时露出局部，不要把人写成主体。不要写背景颜色或「干净背景」。
 
 竖版「生图提示词」和横版「横版生图提示词」都是 4 行，行与行之间空一行。
 1. 画幅：竖版写「一张9:16竖版抖音封面，画面里没有人」，小红书改成 3:4。横版写「一张16:9横版封面，画面里没有人」。
 2. 拍什么：杯子、液体、原料或制作过程特写。不要脸，不要人。
-3. 文字：字不要压在杯子上。主文案放进「」，写明白色或黑色粗黑体、要不要描边。竖版字在上方或下方，横版字在饮品对面那一侧。副文案为「无」时写「不要第二行字」。
+3. 文字：字不要压在杯子上。主文案放进「」，用大号白色或黑色粗黑体，可加描边，大到一眼能看完。这一句可以排成一行或两行。竖版字在上方或下方，横版字在饮品对面那一侧。写「不要再写第二句」。
 4. 排除：不要水印，不要播放按钮，不要点赞数字，不要别的文字，不要出现人。
 
 禁止写进生图提示词：背景、像素、安全区、距顶部多少、标题和封面怎么分工、坑、配色理论。也不要出现人物。
 
 好例子：
-封面主文案：先苦后回甘
+封面主文案：怕苦的人也能喝完这一杯
 封面副文案：无
 生图提示词：
 一张9:16竖版抖音封面，画面里没有人。
 
 俯拍一只玻璃杯，深色液体刚没过冰块，旁边一颗切开的橙子。不要脸，不要人。
 
-画面上方留白，用超大白色粗黑体、亮黄描边，只写「先苦后回甘」。不要第二行字。
+画面上方留白，用大号白色粗黑体、亮黄描边，只写「怕苦的人也能喝完这一杯」，可以折成两行。不要再写第二句。
 
 不要水印，不要播放按钮，不要别的文字，不要出现人。
 
@@ -129,7 +129,7 @@ const FACELESS_COVER = `## 封面（不露脸：画面里没有人，写成能�
 
 玻璃杯在画面左侧，深色液体刚没过冰块，旁边一颗切开的橙子。不要脸，不要人。
 
-画面右侧留白，用超大白色粗黑体、亮黄描边，只写「先苦后回甘」。不要第二行字。
+画面右侧留白，用大号白色粗黑体、亮黄描边，只写「怕苦的人也能喝完这一杯」，可以折成两行。不要再写第二句。
 
 不要水印，不要播放按钮，不要别的文字，不要出现人。
 
@@ -219,6 +219,49 @@ export function injectUserShootBlock(template, promptOverride) {
   return `${block}\n\n${text}`;
 }
 
+/**
+ * 生活记录 vlog 才用「普通人把一天说热」的口气。
+ * 饮品、教程、穿搭、职场、探店即使名字里带 vlog，也不算。
+ */
+export function isLifeVlogNiche(niche) {
+  const s = String(niche || "").trim();
+  if (!s) return false;
+  if (/教程|测评|干货|带货|制作|饮品|穿搭|职场|探店|科普|知识|面试|攻略/.test(s)) return false;
+  return /生活记录|记录生活|记录一天|普通人的一天|碎片日常|一日生活|跟着我过一天|日常vlog|生活vlog|vlog/i.test(
+    s
+  );
+}
+
+const VLOG_VOICE_BLOCK = `## 生活 vlog 的口气（只有生活记录才用）
+这段只给生活记录 vlog。教程、测评、干货、带货、饮品制作、穿搭、职场不要学。五条换着用来，不要照抄原句，也不要五条都说「今天这个vlog」。
+
+开头第一句从下面挑一种，马上落到今天真实发生的一件小事：
+- 压低期待再翻：本来只是普通出门，结果没想到发生了这么多
+- 对同一种累的人说话：如果你最近也很累，今天这段可能会让你松一点
+- 承认自己普通：一边崩溃一边继续过；或第一次拍，还有点尴尬；或不讲大道理
+- 怕以后忘了才记：今天认真记一下
+- 预告后面更绝，但不剧透：本来已经很开心了，结果后面更绝
+
+换场景时用一句过渡，下一句必须是具体的事：结果开始不对劲、我以为就这样结束了、重点来了、下一秒我笑出声、换了个地方氛围变了。不要空喊重点。
+
+描述贴着画面里真有的感官，热气、风、灯光、街边的声音、吃下去的那一口、夕阳。画面里没有的不要写。把平凡说暖，不要滤镜腔。
+
+结尾收在今天这件事上：先到这里、谢谢看到最后、快乐先存档下次继续、日子普通但认真过就好。不要空喊治愈人生。`;
+
+/** 仅生活记录赛道插入 vlog 口气。其他赛道的提示词里不出现这些句子。 */
+export function applyVlogVoice(prompt, niche) {
+  if (!isLifeVlogNiche(niche)) return prompt;
+  const out = String(prompt || "");
+  if (out.includes("## 生活 vlog 的口气")) return out;
+  const block = `${VLOG_VOICE_BLOCK}\n\n`;
+  const markers = ["## 标题先给情绪", "## 待优化", "## 输出格式", "## 爆款拆解"];
+  for (const marker of markers) {
+    const idx = out.indexOf(marker);
+    if (idx !== -1) return `${out.slice(0, idx)}${block}${out.slice(idx)}`;
+  }
+  return `${out}\n\n${VLOG_VOICE_BLOCK}`;
+}
+
 /** 不露脸赛道：拿掉「我出镜」规则，成片文案和封面都不写人。 */
 export function applyFacelessNiche(prompt, niche) {
   if (!isFacelessNiche(niche)) return prompt;
@@ -247,7 +290,7 @@ export function buildGenerationPrompt({
   nichePractice = "",
   promptOverride,
 }) {
-  const template = applyFacelessNiche(resolvePromptTemplate(settings), niche);
+  const template = applyVlogVoice(applyFacelessNiche(resolvePromptTemplate(settings), niche), niche);
   const comments = Array.isArray(page.hotComments)
     ? formatCommentTreeForPrompt(page.hotComments)
     : String(page.hotComments || "");
@@ -313,7 +356,7 @@ ${String(raw || "").trim()}
 - 每条字段名必须一字不差，且都要有竖版生图提示词和横版生图提示词
 - 字幕文案和反差钩子必须是能直接念的人话，不要写先给、特写、前3秒、视觉钩子。五条不要同一个句式只换一个物件
 - 抖音标题先给情绪再给这条材料里的具体结果。五条各用一种：敢不敢、我才意识到、答应我、想想都可怕、谁懂啊、逼自己、后悔没早点、我是不是很。不要只堆绝了、yyds，也不要编造材料里没有的数字
-- 封面主文案 4 到 8 个字。生图提示词用「我」写：画幅、表情和手势、引号里的原文字、不要的东西。不要写背景，不要编年龄、性别、发型和衣服
+- 封面主文案 8 到 16 个字，用痛点、具体好处或点名人群里的一种，三秒能看懂这条跟他有什么关系。不要写品类名，不要写提升自己、改变人生。生图提示词用「我」写：画幅、表情和手势、引号里的原文字、不要的东西。不要写背景，不要编年龄、性别、发型和衣服
 - 字段名不要加粗、不要改字
 
 ___USER_SHOOT_BLOCK___
@@ -368,7 +411,7 @@ ___SPOKEN_LENGTH_BLOCK___
 按同样字段继续写完 ## 文案 2、## 文案 3、## 文案 4、## 文案 5。`;
   return injectSpokenLengthBlock(
     injectUserShootBlock(
-      injectCreatorSupplement(applyFacelessNiche(prompt, niche), settings),
+      injectCreatorSupplement(applyVlogVoice(applyFacelessNiche(prompt, niche), niche), settings),
       promptOverride
     ),
     durationSec

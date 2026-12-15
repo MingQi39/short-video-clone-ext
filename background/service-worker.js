@@ -8,6 +8,7 @@ import {
   resolveApiBaseUrl,
 } from "../shared/settings.js";
 import { buildFormatRepairPrompt, buildGenerationPrompt } from "../shared/prompt.js";
+import { polishCompleteRaw } from "../shared/deai-pass.js";
 import { spokenLengthPhrase } from "../shared/spoken-length.js";
 import { formatNicheBriefForPrompt } from "../shared/niche-research.js";
 import { ensureNicheBrief, loadNicheBrief } from "./niche-learn.js";
@@ -613,6 +614,35 @@ async function handleGenerate(payload) {
     durationSec: check.durationSec,
     promptOverride: payload.promptOverride,
   });
+
+  if (parsed.scripts?.length && !needsFormatRepair(parsed)) {
+    publishNicheStatus("正在去掉工整和空话…");
+    const sourceRaw = parsed.rawModelOutput || raw;
+    const polishedRaw = await polishCompleteRaw({
+      raw: sourceRaw,
+      durationSec: check.durationSec,
+      niche,
+      complete: ({ messages, temperature }) =>
+        chatCompletions({
+          apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
+          apiKey: settings.apiKey,
+          model: settings.model,
+          messages,
+          temperature,
+          cache: { settings },
+        }),
+    });
+    if (polishedRaw && polishedRaw !== sourceRaw) {
+      const next = parseGenerationOutput(polishedRaw);
+      parsed = {
+        ...parsed,
+        ...next,
+        deaiPolished: true,
+        formatRepaired: parsed.formatRepaired,
+        formatRepairFailed: parsed.formatRepairFailed,
+      };
+    }
+  }
 
   if (parsed.scripts?.length) {
     try {
