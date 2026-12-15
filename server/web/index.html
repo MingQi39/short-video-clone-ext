@@ -26,7 +26,7 @@
     <form id="login-form" class="login-card">
       <div class="mark" aria-hidden="true">爆</div>
       <h1>短视频爆款工坊</h1>
-      <p class="lede">在手机上看收藏、数据、经验库和设置，也可以上传商品截图做选品打分。账号与电脑扩展的云同步相同。</p>
+      <p class="lede">在手机上看收藏、数据、经验库，也可以按要求改收藏文案并重新打分、改设置，或上传商品截图做选品。账号与电脑扩展的云同步相同。</p>
       <label>
         用户名
         <input id="login-user" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" required />
@@ -50,11 +50,26 @@
     </header>
     <main id="panel"></main>
     <nav class="tabbar" aria-label="页面">
-      <button type="button" data-tab="favorites">收藏</button>
-      <button type="button" data-tab="data">数据</button>
-      <button type="button" data-tab="playbook">经验库</button>
-      <button type="button" data-tab="pick">选品</button>
-      <button type="button" data-tab="settings">设置</button>
+      <button type="button" data-tab="favorites">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+        <span>收藏</span>
+      </button>
+      <button type="button" data-tab="data">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        <span>数据</span>
+      </button>
+      <button type="button" data-tab="playbook">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></svg>
+        <span>经验库</span>
+      </button>
+      <button type="button" data-tab="pick">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+        <span>选品</span>
+      </button>
+      <button type="button" data-tab="settings">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+        <span>设置</span>
+      </button>
     </nav>
   </div>
 
@@ -69,6 +84,24 @@
     </div>
   </dialog>
   <p id="toast" class="toast" hidden></p>
+  <script id="session-gate">
+    (function () {
+      try {
+        var raw = JSON.parse(localStorage.getItem("sv-web-auth") || "null");
+        if (!raw || !raw.accessToken || !raw.refreshToken) return;
+        var login = document.getElementById("login");
+        var app = document.getElementById("app");
+        if (login) login.hidden = true;
+        if (app) app.hidden = false;
+        var meta = document.getElementById("sync-meta");
+        if (meta && !meta.textContent) meta.textContent = "正在同步…";
+        var panel = document.getElementById("panel");
+        if (panel && !String(panel.textContent || "").trim()) {
+          panel.innerHTML = '<p class="hint">正在同步云端数据…</p>';
+        }
+      } catch (e) {}
+    })();
+  </script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,7 +1,9 @@
 /** 生成文案的收藏。同一版正文只收一次，再点一次则取消。 */
 
 const STORAGE_KEY = "favoriteScripts";
+export const REMOVED_FAVORITES_KEY = "removedFavoriteIds";
 export const MAX_FAVORITES = 200;
+const MAX_REMOVED = 500;
 
 const TEXT_KEYS = [
   "douyinTitle",
@@ -106,8 +108,88 @@ export function isScriptFavorited(favorites, script) {
   return (favorites || []).some((item) => scriptFingerprint(item?.script) === fingerprint);
 }
 
+export function rememberRemoval(ids, id) {
+  const next = [];
+  const seen = new Set();
+  const push = (value) => {
+    const key = String(value || "").trim();
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    next.push(key);
+  };
+  for (const value of Array.isArray(ids) ? ids : []) push(value);
+  push(id);
+  return next.slice(-MAX_REMOVED);
+}
+
+export function withoutRemoved(items, removedIds) {
+  const gone = new Set(rememberRemoval(removedIds, ""));
+  return (Array.isArray(items) ? items : []).filter(
+    (item) => item && item.id != null && !gone.has(String(item.id))
+  );
+}
+
+export function replaceFavoriteScript(items, id, script, { savedAt = new Date().toISOString() } = {}) {
+  if (!scriptFingerprint(script)) {
+    const error = new Error("改写结果没有可收藏的正文");
+    error.code = "BAD_INPUT";
+    throw error;
+  }
+  let found = false;
+  const next = (Array.isArray(items) ? items : []).map((item) => {
+    if (!item || item.id !== id) return item;
+    found = true;
+    return {
+      ...item,
+      savedAt,
+      script: snapshotScript(script),
+    };
+  });
+  if (!found) {
+    const error = new Error("找不到这条收藏");
+    error.code = "NOT_FOUND";
+    throw error;
+  }
+  return next;
+}
+
+export function dropFavoriteFromPayload(payload, id) {
+  const body = payload && typeof payload === "object" ? payload : {};
+  const list = Array.isArray(body.favoriteScripts) ? body.favoriteScripts : [];
+  const next = list.filter((item) => item && item.id !== id);
+  if (next.length === list.length) {
+    const error = new Error("找不到这条收藏");
+    error.code = "NOT_FOUND";
+    throw error;
+  }
+  return {
+    ...body,
+    favoriteScripts: next,
+    removedFavoriteIds: rememberRemoval(body.removedFavoriteIds, id),
+  };
+}
+
+async function readRemoved(storage) {
+  const data = await storage.get([REMOVED_FAVORITES_KEY]);
+  return data?.[REMOVED_FAVORITES_KEY];
+}
+
+async function writeRemoved(id, storage) {
+  const removed = rememberRemoval(await readRemoved(storage), id);
+  await storage.set({ [REMOVED_FAVORITES_KEY]: removed });
+  return removed;
+}
+
 export async function listFavorites(storage = globalThis.chrome?.storage?.local) {
-  return sortFavorites(await readAll(storage));
+  const items = withoutRemoved(await readAll(storage), await readRemoved(storage));
+  return sortFavorites(items);
+}
+
+export async function updateFavoriteScript(id, script, storage = globalThis.chrome?.storage?.local) {
+  const items = await readAll(storage);
+  const next = replaceFavoriteScript(items, id, script);
+  await writeAll(next, storage);
+  return next.find((item) => item.id === id) || null;
 }
 
 export async function removeFavorite(id, storage = globalThis.chrome?.storage?.local) {
@@ -115,7 +197,8 @@ export async function removeFavorite(id, storage = globalThis.chrome?.storage?.l
   const next = items.filter((item) => item.id !== id);
   if (next.length === items.length) throw new Error("找不到这条收藏");
   await writeAll(next, storage);
-  return sortFavorites(next);
+  await writeRemoved(id, storage);
+  return sortFavorites(withoutRemoved(next, await readRemoved(storage)));
 }
 
 export async function toggleFavorite(script, meta = {}, storage = globalThis.chrome?.storage?.local) {
@@ -126,6 +209,7 @@ export async function toggleFavorite(script, meta = {}, storage = globalThis.chr
   if (existing) {
     const next = items.filter((item) => scriptFingerprint(item.script) !== fingerprint);
     await writeAll(next, storage);
+    await writeRemoved(existing.id, storage);
     return { favorited: false, item: existing };
   }
   const item = {

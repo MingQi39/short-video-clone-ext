@@ -1,5 +1,8 @@
 import { escapeHtml, renderMarkdownLite } from "../shared/markdown-lite.js";
+import { MSG } from "../shared/messages.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
+import { describeOptimizeResult } from "../shared/optimize-best.js";
+import { normalizeOptimizeScript } from "../shared/optimize-run.js";
 import {
   favoritePlatformLabel,
   favoriteSummary,
@@ -7,6 +10,8 @@ import {
   formatFavoriteTime,
   listFavorites,
   removeFavorite,
+  scriptFingerprint,
+  updateFavoriteScript,
 } from "../shared/favorites.js";
 import {
   isTitleMarked,
@@ -21,6 +26,7 @@ const $ = (id) => document.getElementById(id);
 let favorites = [];
 let publishedWorks = [];
 let currentId = "";
+let reviseBusy = false;
 
 function setStatus(text, kind) {
   const el = $("status");
@@ -101,9 +107,25 @@ function bindCover(button, prompt, label) {
   };
 }
 
+function setReviseStatus(text, kind) {
+  const el = $("fav-revise-status");
+  if (!el) return;
+  el.textContent = text || "";
+  el.className = kind ? `hint is-${kind}` : "hint";
+}
+
 function openFavorite(id) {
   const item = favorites.find((row) => row.id === id);
   if (!item) return;
+  if (reviseBusy && currentId && currentId !== id) {
+    setStatus("正在改写这一条，先等它打完分", "error");
+    return;
+  }
+  if (id !== currentId && !reviseBusy) {
+    const note = $("fav-note");
+    if (note) note.value = "";
+    setReviseStatus("");
+  }
   currentId = id;
   $("fav-heading").textContent = favoriteTitle(item);
   $("fav-view").innerHTML = renderMarkdownLite(
@@ -182,6 +204,74 @@ $("btn-fav-remove")?.addEventListener("click", () => {
 $("btn-fav-publish")?.addEventListener("click", () => {
   if (currentId) publishFavorite(currentId);
 });
+
+$("btn-fav-revise")?.addEventListener("click", () => {
+  reviseCurrentFavorite();
+});
+
+chrome.runtime?.onMessage?.addListener((msg) => {
+  if (msg?.type === MSG.OPTIMIZE_STATUS && msg.text && reviseBusy) {
+    setReviseStatus(msg.text, "busy");
+  }
+});
+
+async function reviseCurrentFavorite() {
+  const item = currentItem();
+  if (!item || reviseBusy) return;
+  const note = $("fav-note")?.value || "";
+  const script = normalizeOptimizeScript(item.script);
+  const button = $("btn-fav-revise");
+  const noteEl = $("fav-note");
+  reviseBusy = true;
+  if (button) button.disabled = true;
+  if (noteEl) noteEl.disabled = true;
+  if (button) button.textContent = "正在改写并打分…";
+  setReviseStatus("第 1/3 轮：按扣分原因重写…", "busy");
+  try {
+    const res = await chrome.runtime.sendMessage({
+      type: MSG.REGENERATE_SCRIPTS,
+      payload: {
+        page: { platform: item.platform || "" },
+        niche: item.niche,
+        indices: [script.index],
+        scripts: [script],
+        optimizeNote: note,
+      },
+    });
+    if (!res?.ok) throw new Error(res?.error || "改写失败");
+    const updated = res.result?.scripts?.[0];
+    if (!updated) throw new Error("未返回优化结果");
+    const same = scriptFingerprint(updated) === scriptFingerprint(item.script);
+    if (res.result?.viralScoringOk === false && same) {
+      throw new Error(res.result.viralScoringError || "重新评分失败");
+    }
+    const row = res.result?.optimization?.results?.[0];
+    let message = row ? describeOptimizeResult(row).text.replace("卡片仍是原文", "这条仍是原文") : "已改写";
+    const attempts = Number(res.result?.optimization?.attempts || 0);
+    if (attempts > 1) message += `（试了 ${attempts} 轮，留下分数最高的）`;
+    if (!same) {
+      await updateFavoriteScript(item.id, updated);
+      maybePushCloudSync();
+      const keepNote = noteEl?.value || "";
+      await reload();
+      openFavorite(item.id);
+      if ($("fav-note")) $("fav-note").value = keepNote;
+    }
+    setReviseStatus(message, same ? "warn" : "ok");
+    setStatus(message, "ok");
+  } catch (e) {
+    const text = String(e?.message || e);
+    setReviseStatus(text, "error");
+    setStatus(text, "error");
+  } finally {
+    reviseBusy = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = "按要求改写并打分";
+    }
+    if (noteEl) noteEl.disabled = false;
+  }
+}
 
 $("fav-dialog")?.addEventListener("close", () => {
   currentId = "";

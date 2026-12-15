@@ -1,4 +1,5 @@
 import {
+  dropFavoriteFromPayload,
   favoritePlatformLabel,
   favoriteSummary,
   favoriteTitle,
@@ -15,13 +16,16 @@ import {
 import { tipsForWork } from "./vendor/performance-advice.js";
 import { scriptDetailMarkdown, scriptPlainText } from "./vendor/script-text.js";
 import { escapeHtml, renderMarkdownLite } from "./vendor/markdown-lite.js";
-import { getProvider, resolveApiBaseUrl } from "./vendor/providers.js";
+import { getProvider, inferProviderId, listProviders, resolveApiBaseUrl } from "./vendor/providers.js";
+import { applySettingsToPayload, normalizeWebSettings } from "./settings-edit.js";
+import { isAuthFailure } from "./session-policy.js";
 import { compressPickImage } from "./vendor/pick-image.js";
 import { PICK_CRITERIA, criteriaSelectionLabel, renderCriteriaFields, renderPickHtml } from "./vendor/pick-product.js";
 
 const SESSION_KEY = "sv-web-auth";
 const USER_KEY = "sv-web-username";
 const TABS = ["favorites", "data", "playbook", "pick", "settings"];
+const DEFAULT_TAB = "pick";
 
 const $ = (id) => document.getElementById(id);
 
@@ -37,6 +41,11 @@ let pickResultHtml = "";
 let pickBusy = false;
 let pickNote = "";
 let pickIntroOpen = false;
+let sheetFavoriteId = "";
+let reviseNote = "";
+let reviseBusy = false;
+let reviseStatus = "";
+let reviseTone = "";
 const PICK_CRITERIA_KEY = "sv-web-pick-criteria";
 
 function loadSession() {
@@ -57,7 +66,7 @@ function saveSession(next) {
 
 function initialTab() {
   const name = location.hash.replace("#", "");
-  return TABS.includes(name) ? name : "favorites";
+  return TABS.includes(name) ? name : DEFAULT_TAB;
 }
 
 function apiRoot() {
@@ -122,14 +131,18 @@ async function api(path, { method = "GET", body, token, retry = true } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
-    throw new Error("连不上同步服务");
+    throw Object.assign(new Error("连不上同步服务"), { status: 0 });
   }
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401 && token && retry && (await refreshSession())) {
-    return api(path, { method, body, token: session.accessToken, retry: false });
+  if (res.status === 401 && token && retry) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return api(path, { method, body, token: session.accessToken, retry: false });
+    }
+    if (session) throw Object.assign(new Error("连不上同步服务"), { status: 0 });
   }
   if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `请求失败（${res.status}）`);
+    throw Object.assign(new Error(data.error || `请求失败（${res.status}）`), { status: res.status });
   }
   return data;
 }
@@ -142,15 +155,20 @@ async function refreshSession() {
       body: { refresh_token: session.refreshToken },
       retry: false,
     });
+    const accessToken = String(data.access_token || "").trim();
+    const refreshToken = String(data.refresh_token || session.refreshToken || "").trim();
+    if (!accessToken || !refreshToken) {
+      throw Object.assign(new Error(data.error || "登录已失效，请重新登录"), { status: 401 });
+    }
     saveSession({
-      accessToken: data.access_token,
-      refreshToken: data.refresh_token,
+      accessToken,
+      refreshToken,
       expiresAt: data.expires_at,
       userName: data.user_name || session.userName || "",
     });
     return true;
-  } catch {
-    saveSession(null);
+  } catch (error) {
+    if (isAuthFailure(error)) saveSession(null);
     return false;
   }
 }
@@ -158,8 +176,9 @@ async function refreshSession() {
 async function ensureSession() {
   if (!session) return false;
   const exp = Number(session.expiresAt) || 0;
-  if (exp && Date.now() > exp - 60_000) return refreshSession();
-  return true;
+  if (!(exp && Date.now() > exp - 60_000)) return true;
+  const refreshed = await refreshSession();
+  return refreshed || Boolean(session);
 }
 
 async function login(username, password) {
@@ -168,9 +187,14 @@ async function login(username, password) {
     body: { username, password },
     retry: false,
   });
+  const accessToken = String(data.access_token || "").trim();
+  const refreshToken = String(data.refresh_token || "").trim();
+  if (!accessToken || !refreshToken) {
+    throw Object.assign(new Error(data.error || "登录失败"), { status: data.access_token ? 401 : 0 });
+  }
   saveSession({
-    accessToken: data.access_token,
-    refreshToken: data.refresh_token,
+    accessToken,
+    refreshToken,
     expiresAt: data.expires_at,
     userName: data.user_name || username,
   });
@@ -210,12 +234,12 @@ function showApp(on) {
   show("app", on);
   if (on) {
     $("sync-meta").textContent = syncLabel();
-    renderTab();
+    setTab(tab);
   }
 }
 
 function setTab(next) {
-  tab = TABS.includes(next) ? next : "favorites";
+  tab = TABS.includes(next) ? next : DEFAULT_TAB;
   if (location.hash !== `#${tab}`) history.replaceState(null, "", `#${tab}`);
   closeSheet();
   renderTab();
@@ -251,13 +275,14 @@ function isOwn(entry) {
 }
 
 function renderFavorites() {
+  const filterValue = $("panel")?.querySelector("#filter")?.value || "";
   const items = favorites();
   $("panel").innerHTML = `
     <div class="page-head">
       <h2>收藏的文案</h2>
       <span>${items.length ? `共 ${items.length} 条` : ""}</span>
     </div>
-    <p class="hint">收藏的是生成时的那一版。点开可以复制全文和封面提示词。</p>
+    <p class="hint">点开一条，写下要改的地方，会按这个要求重写并继续打分。也可以直接删除。</p>
     <div class="tools">
       <input id="filter" type="search" placeholder="搜索标题、赛道或口播" enterkeyhint="search" />
     </div>
@@ -266,6 +291,7 @@ function renderFavorites() {
   const filter = $("panel").querySelector("#filter");
   const paint = () => paintFavorites(filter.value);
   filter.addEventListener("input", paint);
+  if (filterValue) filter.value = filterValue;
   paint();
 }
 
@@ -303,6 +329,9 @@ function paintFavorites(query) {
             ${showSummary ? `<p class="summary">${escapeHtml(summary)}</p>` : ""}
             ${marked ? `<p class="flags"><span class="flag is-up">已标记发布</span></p>` : ""}
           </button>
+          <div class="card-actions">
+            <button type="button" class="text-danger" data-remove-fav="${escapeHtml(item.id)}">删除</button>
+          </div>
         </article>`;
     })
     .join("");
@@ -491,8 +520,9 @@ function renderPick() {
         </ol>
       </div>
     </details>
-    <label class="pick-label">你的赛道
-      <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" />
+    <label class="pick-label">
+      <span class="pick-label-row">你的赛道 <span class="pick-label-hint">输入</span></span>
+      <input id="pick-niche" type="text" value="${escapeHtml(pickNiche)}" placeholder="例如：不露脸居家好物" enterkeyhint="done" />
     </label>
     <details class="pick-criteria-fold" id="pick-criteria-fold">
       <summary>
@@ -662,69 +692,324 @@ function readPickCriteria(root) {
   return [...root.querySelectorAll("#pick-criteria input:checked")].map((input) => input.value);
 }
 
-function maskSecret(value) {
-  const text = String(value || "").trim();
-  if (!text) return "未填写";
-  if (text.length <= 8) return "已填写";
-  return `${text.slice(0, 3)}••••${text.slice(-4)}`;
+const CUSTOM_MODEL = "__custom__";
+
+function optionTags(items, selected) {
+  return items
+    .map(
+      (item) =>
+        `<option value="${escapeHtml(item.id)}"${item.id === selected ? " selected" : ""}>${escapeHtml(item.label)}</option>`
+    )
+    .join("");
 }
 
-function promptUsageLabel(settings) {
-  const own = settings.promptMode === "replace" || settings.useBuiltinPrompt === false;
-  if (own) return "完全使用自己的 Prompt";
-  if (String(settings.customPrompt || "").trim()) return "内置 Prompt + 补充";
-  return "使用内置 Prompt";
+function modelSelectState(providerId, model) {
+  const models = getProvider(providerId).models || [];
+  const current = String(model || "").trim();
+  const known = models.some((item) => item.id === current);
+  const selected = known ? current : current ? CUSTOM_MODEL : models[0]?.id || CUSTOM_MODEL;
+  return {
+    options: [
+      ...models.map((item) => ({ id: item.id, label: item.label })),
+      { id: CUSTOM_MODEL, label: "其他 / 手动输入…" },
+    ],
+    selected,
+    custom: selected === CUSTOM_MODEL ? current : "",
+  };
+}
+
+function syncProviderFields(root, providerId, model) {
+  const provider = getProvider(providerId);
+  const state = modelSelectState(providerId, model);
+  const hint = root.querySelector("#provider-hint");
+  hint.textContent =
+    provider.id === "custom"
+      ? "自定义需填写兼容 OpenAI 的 Base URL，通常以 /v1 结尾。"
+      : `Base URL：${provider.apiBaseUrl || resolveApiBaseUrl({ providerId })}`;
+  const baseWrap = root.querySelector("#base-url-wrap");
+  baseWrap.hidden = provider.id !== "custom";
+  if (provider.id !== "custom") root.querySelector("#apiBaseUrl").value = provider.apiBaseUrl || "";
+  const select = root.querySelector("#model");
+  select.innerHTML = optionTags(state.options, state.selected);
+  select.value = state.selected;
+  root.querySelector("#custom-model-wrap").hidden = state.selected !== CUSTOM_MODEL;
+  if (state.selected === CUSTOM_MODEL) root.querySelector("#customModel").value = state.custom;
+}
+
+function syncPromptCopy(root) {
+  const replace = root.querySelector('input[name="promptMode"]:checked')?.value === "replace";
+  root.querySelector("#customPromptLabel").textContent = replace ? "自己的 Prompt" : "补充要求";
+  const area = root.querySelector("#customPrompt");
+  area.placeholder = replace
+    ? "按变量写完整条 Prompt，例如：为{{赛道}}写{{时长}}秒口播"
+    : "例如：我希望能吸引女性粉丝。留空则只用内置 Prompt";
+  root.querySelector("#customPromptHint").textContent = replace
+    ? "生成时会把 {{赛道}} 这类占位符换成这条视频的内容。漏写的变量会按同样格式补到文末。"
+    : "这段会加在内置 Prompt 上一起生效，不用写变量。";
+}
+
+function readSettingsForm(root) {
+  return {
+    providerId: root.querySelector("#providerId").value,
+    apiBaseUrl: root.querySelector("#apiBaseUrl").value,
+    apiKey: root.querySelector("#apiKey").value,
+    model: root.querySelector("#model").value,
+    customModel: root.querySelector("#customModel").value,
+    asrApiKey: root.querySelector("#asrApiKey").value,
+    asrResourceId: root.querySelector("#asrResourceId").value,
+    asrAutoOnExtract: root.querySelector("#asrAutoOnExtract").checked,
+    defaultNiche: root.querySelector("#defaultNiche").value,
+    defaultDurationSec: root.querySelector("#defaultDurationSec").value,
+    minViralScore: root.querySelector("#minViralScore").value,
+    customPrompt: root.querySelector("#customPrompt").value,
+    promptMode: root.querySelector('input[name="promptMode"]:checked')?.value || "append",
+  };
+}
+
+function setSettingsError(text) {
+  const el = $("settings-error");
+  if (!el) return;
+  el.hidden = !text;
+  el.textContent = text || "";
+}
+
+function syncFoldMeta(root) {
+  const niche = root.querySelector("#defaultNiche").value.trim() || "未填赛道";
+  const sec = root.querySelector("#defaultDurationSec").value.trim() || "—";
+  const score = root.querySelector("#minViralScore").value.trim() || "—";
+  root.querySelector("#fold-meta-create").textContent = `${niche} · ${sec} 秒 · ${score} 分`;
+  const provider = getProvider(root.querySelector("#providerId").value);
+  const modelSel = root.querySelector("#model").value;
+  const model =
+    modelSel === CUSTOM_MODEL
+      ? root.querySelector("#customModel").value.trim() || "未填模型"
+      : modelSel || "未填模型";
+  root.querySelector("#fold-meta-api").textContent = `${provider.label || "模型"} · ${model}`;
+}
+
+function openFoldForSettingsError(root, message) {
+  const id = /时长|合格线/.test(message) ? "fold-create" : "fold-api";
+  const fold = root.querySelector(`#${id}`);
+  if (!fold) return;
+  fold.open = true;
+  fold.scrollIntoView({ block: "nearest" });
+}
+
+async function saveSettingsToCloud(settings) {
+  const send = async () => {
+    const nextPayload = applySettingsToPayload(payload(), settings);
+    const data = await api("/v1/snapshot", {
+      method: "PUT",
+      token: session.accessToken,
+      body: { revision: Number(snapshot?.revision) || 0, payload: nextPayload },
+    });
+    snapshot = {
+      revision: data.revision,
+      updatedAt: data.updatedAt,
+      payload: nextPayload,
+    };
+  };
+  try {
+    await send();
+  } catch (error) {
+    if (!/revision conflict/i.test(String(error?.message || ""))) throw error;
+    await loadSnapshot();
+    await send();
+  }
 }
 
 function renderSettings() {
   const settings = payload().settings || {};
-  const provider = getProvider(settings.providerId);
-  const base = resolveApiBaseUrl(settings);
-  const chatKey = String(settings.apiKey || "");
-  const asrKey = String(settings.asrApiKey || "");
-  const prompt = String(settings.customPrompt || "").trim();
+  const storedProvider = String(settings.providerId || "").trim();
+  const providerId =
+    storedProvider && getProvider(storedProvider).id === storedProvider
+      ? storedProvider
+      : inferProviderId(settings.apiBaseUrl);
+  const modelState = modelSelectState(providerId, settings.model);
+  const replace = settings.promptMode === "replace" || settings.useBuiltinPrompt === false;
+  const secretType = showSecrets ? "text" : "password";
+  const createMeta = `${String(settings.defaultNiche || "").trim() || "未填赛道"} · ${settings.defaultDurationSec ?? 30} 秒 · ${settings.minViralScore ?? 60} 分`;
+  const apiModel =
+    modelState.selected === CUSTOM_MODEL ? modelState.custom || "未填模型" : modelState.selected || "未填模型";
+  const apiMeta = `${getProvider(providerId).label || providerId} · ${apiModel}`;
   $("panel").innerHTML = `
-    <div class="page-head"><h2>设置</h2></div>
-    <p class="hint">只读。要改赛道、模型和密钥，请在电脑扩展里保存，再回到这里点刷新。</p>
-    <section class="card kv">
-      <h3>创作默认</h3>
-      ${row("默认赛道", settings.defaultNiche || "未填写")}
-      ${row("默认时长", settings.defaultDurationSec ? `${settings.defaultDurationSec} 秒` : "未填写")}
-      ${row("爆款合格线", settings.minViralScore == null || settings.minViralScore === "" ? "60" : String(settings.minViralScore))}
-      ${row("默认 Prompt", promptUsageLabel(settings))}
-    </section>
-    <section class="card kv">
-      <h3>模型与 API</h3>
-      ${row("服务商", provider.label || settings.providerId || "未填写")}
-      ${row("Base URL", base || "未填写")}
-      ${row("对话模型", settings.model || "未填写")}
-      ${row("对话 Key", showSecrets ? chatKey || "未填写" : maskSecret(chatKey), "secret")}
-      ${row("ASR Key", showSecrets ? asrKey || "未填写" : maskSecret(asrKey), "secret")}
-      ${row("ASR 资源", settings.asrResourceId || "未填写")}
-      ${row("无字幕时自动 ASR", settings.asrAutoOnExtract === false ? "关闭" : "开启")}
-      <div class="row-actions">
-        <button type="button" id="btn-secrets">${showSecrets ? "隐藏密钥" : "显示密钥"}</button>
+    <form id="settings-form" class="settings-form" novalidate>
+      <div class="page-head"><h2>设置</h2></div>
+      <p class="hint">改完点保存，会写到云端。电脑扩展下次同步时会用这份设置。</p>
+      <details class="settings-fold" id="fold-create">
+        <summary>
+          <span class="settings-fold-title">创作默认</span>
+          <span class="settings-fold-meta" id="fold-meta-create">${escapeHtml(createMeta)}</span>
+        </summary>
+        <div class="settings-fold-body">
+        <label>默认赛道
+          <input id="defaultNiche" type="text" value="${escapeHtml(settings.defaultNiche || "")}" placeholder="如：不露脸饮品制作" autocomplete="off" />
+        </label>
+        <label>默认时长（秒）
+          <input id="defaultDurationSec" type="number" min="1" max="300" step="1" inputmode="numeric" value="${escapeHtml(settings.defaultDurationSec ?? 30)}" />
+        </label>
+        <div class="presets" id="duration-presets">
+          <span class="hint">快捷</span>
+          <button type="button" data-sec="60">1 分钟</button>
+          <button type="button" data-sec="120">2 分钟</button>
+          <button type="button" data-sec="180">3 分钟</button>
+          <button type="button" data-sec="300">5 分钟</button>
+        </div>
+        <label>爆款合格线（0–100）
+          <input id="minViralScore" type="number" min="0" max="100" step="1" inputmode="numeric" value="${escapeHtml(settings.minViralScore ?? 60)}" />
+        </label>
+        <fieldset class="prompt-mode">
+          <legend>默认 Prompt</legend>
+          <label class="settings-check">
+            <input type="radio" name="promptMode" value="append"${replace ? "" : " checked"} />
+            内置 Prompt + 补充
+          </label>
+          <label class="settings-check">
+            <input type="radio" name="promptMode" value="replace"${replace ? " checked" : ""} />
+            完全使用自己的 Prompt
+          </label>
+        </fieldset>
+        <label>
+          <span id="customPromptLabel">补充要求</span>
+          <textarea id="customPrompt" rows="5">${escapeHtml(settings.customPrompt || "")}</textarea>
+        </label>
+        <p class="hint" id="customPromptHint"></p>
+        <p class="hint">变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}} {{赛道热门做法}}</p>
+        <button type="button" id="btn-restore-builtin" class="ghost">恢复内置 Prompt</button>
+        </div>
+      </details>
+      <details class="settings-fold" id="fold-api">
+        <summary>
+          <span class="settings-fold-title">模型与 API</span>
+          <span class="settings-fold-meta" id="fold-meta-api">${escapeHtml(apiMeta)}</span>
+        </summary>
+        <div class="settings-fold-body">
+        <label>服务商
+          <select id="providerId">
+            ${optionTags(
+              listProviders().map((item) => ({ id: item.id, label: item.label })),
+              providerId
+            )}
+          </select>
+        </label>
+        <p class="hint" id="provider-hint"></p>
+        <label id="base-url-wrap"${providerId === "custom" ? "" : " hidden"}>API Base URL
+          <input id="apiBaseUrl" type="text" value="${escapeHtml(settings.apiBaseUrl || "")}" placeholder="https://api.example.com/v1" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>对话模型
+          <select id="model">${optionTags(modelState.options, modelState.selected)}</select>
+        </label>
+        <label id="custom-model-wrap"${modelState.selected === CUSTOM_MODEL ? "" : " hidden"}>自定义模型 / 接入点 ID
+          <input id="customModel" type="text" value="${escapeHtml(modelState.custom)}" placeholder="例如 ep-xxxxxxxx" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>对话 Key
+          <input id="apiKey" type="${secretType}" value="${escapeHtml(settings.apiKey || "")}" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>ASR Key
+          <input id="asrApiKey" type="${secretType}" value="${escapeHtml(settings.asrApiKey || "")}" autocomplete="off" spellcheck="false" />
+        </label>
+        <label>ASR 资源
+          <select id="asrResourceId">
+            ${optionTags(
+              [
+                { id: "volc.seedasr.auc", label: "volc.seedasr.auc（录音文件识别 2.0）" },
+                { id: "volc.bigasr.auc", label: "volc.bigasr.auc（1.0）" },
+              ],
+              settings.asrResourceId || "volc.seedasr.auc"
+            )}
+          </select>
+        </label>
+        <label class="settings-check">
+          <input id="asrAutoOnExtract" type="checkbox"${settings.asrAutoOnExtract === false ? "" : " checked"} />
+          无字幕时自动 ASR
+        </label>
+        <div class="row-actions">
+          <button type="button" id="btn-secrets">${showSecrets ? "隐藏密钥" : "显示密钥"}</button>
+        </div>
+        </div>
+      </details>
+      <div class="settings-savebar">
+        <button type="submit" class="primary" id="settings-save">保存</button>
+        <p id="settings-error" class="error" hidden></p>
       </div>
-      ${
-        prompt
-          ? `<div><dt>${settings.promptMode === "replace" || settings.useBuiltinPrompt === false ? "自己的 Prompt" : "补充要求"}</dt><dd><pre class="prompt">${escapeHtml(prompt)}</pre></dd></div>`
-          : ""
-      }
-    </section>
-    <section class="card kv">
-      <h3>账号</h3>
-      ${row("当前账号", session?.userName || "已登录")}
-      ${row("云端更新", formatFavoriteTime(snapshot?.updatedAt) || "还没有")}
-      <div class="row-actions">
-        <button type="button" id="btn-logout">退出登录</button>
-      </div>
-    </section>
+      <details class="settings-fold" id="fold-account">
+        <summary>
+          <span class="settings-fold-title">账号</span>
+          <span class="settings-fold-meta">${escapeHtml(session?.userName || "已登录")}</span>
+        </summary>
+        <div class="settings-fold-body kv">
+          ${row("当前账号", session?.userName || "已登录")}
+          <div><dt>云端更新</dt><dd id="settings-updated">${escapeHtml(formatFavoriteTime(snapshot?.updatedAt) || "还没有")}</dd></div>
+          <div class="row-actions">
+            <button type="button" id="btn-logout">退出登录</button>
+          </div>
+        </div>
+      </details>
+    </form>
   `;
-  $("panel").querySelector("#btn-secrets").addEventListener("click", () => {
-    showSecrets = !showSecrets;
-    renderSettings();
+  const form = $("settings-form");
+  syncProviderFields(form, providerId, settings.model);
+  syncPromptCopy(form);
+  form.querySelector("#providerId").addEventListener("change", () => {
+    const id = form.querySelector("#providerId").value;
+    syncProviderFields(form, id, getProvider(id).models[0]?.id || "");
   });
-  $("panel").querySelector("#btn-logout").addEventListener("click", () => logout());
+  form.querySelector("#model").addEventListener("change", () => {
+    const custom = form.querySelector("#model").value === CUSTOM_MODEL;
+    form.querySelector("#custom-model-wrap").hidden = !custom;
+    if (custom && !form.querySelector("#customModel").value) form.querySelector("#customModel").focus();
+  });
+  form.querySelector("#duration-presets").addEventListener("click", (ev) => {
+    const button = ev.target.closest("button[data-sec]");
+    if (!button) return;
+    form.querySelector("#defaultDurationSec").value = button.dataset.sec;
+    syncFoldMeta(form);
+  });
+  form.addEventListener("input", () => syncFoldMeta(form));
+  form.addEventListener("change", () => syncFoldMeta(form));
+  form.querySelector(".prompt-mode").addEventListener("change", () => syncPromptCopy(form));
+  form.querySelector("#btn-restore-builtin").addEventListener("click", () => {
+    form.querySelector('input[name="promptMode"][value="append"]').checked = true;
+    form.querySelector("#customPrompt").value = "";
+    syncPromptCopy(form);
+  });
+  form.querySelector("#btn-secrets").addEventListener("click", () => {
+    showSecrets = !showSecrets;
+    const type = showSecrets ? "text" : "password";
+    form.querySelector("#apiKey").type = type;
+    form.querySelector("#asrApiKey").type = type;
+    form.querySelector("#btn-secrets").textContent = showSecrets ? "隐藏密钥" : "显示密钥";
+  });
+  form.querySelector("#btn-logout").addEventListener("click", () => logout());
+  form.addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const button = form.querySelector("#settings-save");
+    const parsed = normalizeWebSettings(readSettingsForm(form), getProvider);
+    if (!parsed.ok) {
+      setSettingsError(parsed.error);
+      openFoldForSettingsError(form, parsed.error);
+      return;
+    }
+    setSettingsError("");
+    button.disabled = true;
+    button.textContent = "正在保存…";
+    try {
+      await saveSettingsToCloud(parsed.settings);
+      $("sync-meta").textContent = syncLabel();
+      const updated = $("settings-updated");
+      if (updated) updated.textContent = formatFavoriteTime(snapshot?.updatedAt) || "刚刚";
+      toast("已保存到云端");
+    } catch (error) {
+      const message = /revision conflict/i.test(String(error?.message || ""))
+        ? "云端刚被别的设备更新，请再保存一次"
+        : error?.message || "保存失败";
+      setSettingsError(message);
+      toast(message);
+    } finally {
+      button.disabled = false;
+      button.textContent = "保存";
+    }
+  });
 }
 
 function row(label, value, extra = "") {
@@ -734,10 +1019,33 @@ function row(label, value, extra = "") {
 function openFavorite(id) {
   const item = favorites().find((row) => row.id === id);
   if (!item) return;
+  if (reviseBusy && sheetFavoriteId && sheetFavoriteId !== id) {
+    toast("正在改写这一条，先等它打完分");
+    return;
+  }
+  if (id !== sheetFavoriteId && !reviseBusy) {
+    reviseNote = "";
+    reviseStatus = "";
+    reviseTone = "";
+  }
+  sheetFavoriteId = id;
   $("sheet-title").textContent = favoriteTitle(item);
-  $("sheet-body").innerHTML = `<div class="md-view">${renderMarkdownLite(
-    scriptDetailMarkdown(item.script, { omitEmpty: true })
-  )}</div>`;
+  $("sheet-body").innerHTML = `
+    <div class="revise-box">
+      <label for="revise-note">这次怎么改
+        <textarea id="revise-note" rows="3" placeholder="写这次要改的方向，会和评分原因一起改。例如：开头改成第11天，别提价格。留空就只按上次扣分重写">${escapeHtml(reviseNote)}</textarea>
+      </label>
+      <button type="button" class="primary" id="revise-go">按要求改写并打分</button>
+      <p id="revise-status" class="hint revise-status"></p>
+    </div>
+    <div class="md-view">${renderMarkdownLite(scriptDetailMarkdown(item.script, { omitEmpty: true }))}</div>
+  `;
+  const note = $("sheet-body").querySelector("#revise-note");
+  note.addEventListener("input", () => {
+    reviseNote = note.value;
+  });
+  $("sheet-body").querySelector("#revise-go").addEventListener("click", () => submitRevise());
+  syncReviseControls();
   const foot = $("sheet-foot");
   foot.replaceChildren();
   addCopy(foot, "复制全文", () => scriptPlainText(item.script));
@@ -747,7 +1055,139 @@ function openFavorite(id) {
   if (String(item.script?.coverPromptWide || "").trim()) {
     addCopy(foot, "复制横版", () => item.script.coverPromptWide);
   }
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.className = "text-danger";
+  remove.textContent = "删除";
+  remove.addEventListener("click", () => deleteFavorite(item.id));
+  foot.appendChild(remove);
   showSheet();
+}
+
+function syncReviseControls() {
+  const note = $("sheet-body")?.querySelector("#revise-note");
+  const button = $("sheet-body")?.querySelector("#revise-go");
+  const status = $("sheet-body")?.querySelector("#revise-status");
+  if (note) note.disabled = reviseBusy;
+  if (button) {
+    button.disabled = reviseBusy;
+    button.textContent = reviseBusy ? "正在改写并打分…" : "按要求改写并打分";
+  }
+  if (status) {
+    status.textContent = reviseStatus;
+    status.className = `hint revise-status${reviseTone ? ` is-${reviseTone}` : ""}`;
+  }
+}
+
+async function putPayload(nextPayload) {
+  const data = await api("/v1/snapshot", {
+    method: "PUT",
+    token: session.accessToken,
+    body: { revision: Number(snapshot?.revision) || 0, payload: nextPayload },
+  });
+  snapshot = {
+    revision: data.revision,
+    updatedAt: data.updatedAt,
+    payload: nextPayload,
+  };
+  $("sync-meta").textContent = syncLabel();
+}
+
+async function deleteFavorite(id) {
+  if (reviseBusy) {
+    toast("正在改写，先等它打完分");
+    return;
+  }
+  const item = favorites().find((row) => row.id === id);
+  if (!item) return;
+  if (!window.confirm(`删除「${favoriteTitle(item)}」？`)) return;
+  const send = async () => {
+    await putPayload(dropFavoriteFromPayload(payload(), id));
+  };
+  try {
+    try {
+      await send();
+    } catch (error) {
+      if (!/revision conflict/i.test(String(error?.message || ""))) throw error;
+      await loadSnapshot();
+      if (!favorites().some((row) => row.id === id)) {
+        if (sheetFavoriteId === id) {
+          sheetFavoriteId = "";
+          closeSheet();
+        }
+        if (tab === "favorites") renderFavorites();
+        toast("这条已经不在了");
+        return;
+      }
+      await send();
+    }
+    if (sheetFavoriteId === id) {
+      sheetFavoriteId = "";
+      closeSheet();
+    }
+    if (tab === "favorites") renderFavorites();
+    toast("已删除");
+  } catch (error) {
+    toast(error.message || "删除失败");
+  }
+}
+
+function applyRevisedFavorite(data) {
+  if (!snapshot || !data?.item) return;
+  const list = Array.isArray(payload().favoriteScripts) ? payload().favoriteScripts : [];
+  snapshot = {
+    revision: data.revision ?? snapshot.revision,
+    updatedAt: data.updatedAt ?? snapshot.updatedAt,
+    payload: {
+      ...payload(),
+      favoriteScripts: list.map((item) => (item.id === data.item.id ? data.item : item)),
+    },
+  };
+  $("sync-meta").textContent = syncLabel();
+}
+
+async function submitRevise() {
+  if (reviseBusy || !sheetFavoriteId) return;
+  const id = sheetFavoriteId;
+  reviseBusy = true;
+  reviseStatus = "正在按你的要求改写，并继续打分…";
+  reviseTone = "busy";
+  syncReviseControls();
+  try {
+    const data = await api("/v1/favorites/revise", {
+      method: "POST",
+      token: session.accessToken,
+      body: { id, note: reviseNote },
+    });
+    if (!data.unchanged) {
+      try {
+        await loadSnapshot();
+      } catch {
+        applyRevisedFavorite(data);
+      }
+    }
+    reviseStatus = data.message || (data.unchanged ? "新稿没有超过原来的分数" : "已改写并打分");
+    reviseTone = data.unchanged ? "warn" : "ok";
+    if (tab === "favorites") renderFavorites();
+    if (sheetFavoriteId === id && $("sheet")?.open) openFavorite(id);
+    toast(reviseStatus);
+  } catch (error) {
+    reviseStatus = error.message || "改写失败";
+    reviseTone = "warn";
+    if (/conflict|刷新/.test(reviseStatus)) {
+      try {
+        await loadSnapshot();
+        if (tab === "favorites") renderFavorites();
+      } catch {
+        /* 保留原来的错误说明 */
+      }
+    }
+    syncReviseControls();
+    toast(reviseStatus);
+  } finally {
+    reviseBusy = false;
+    syncReviseControls();
+  }
 }
 
 function openPlaybook(id) {
@@ -811,6 +1251,11 @@ function closeSheet() {
 }
 
 $("panel").addEventListener("click", (ev) => {
+  const remove = ev.target.closest("[data-remove-fav]");
+  if (remove && $("panel").contains(remove)) {
+    deleteFavorite(remove.dataset.removeFav);
+    return;
+  }
   const hit = ev.target.closest("[data-open]");
   if (!hit || !$("panel").contains(hit)) return;
   if (hit.dataset.kind === "fav") openFavorite(hit.dataset.open);
@@ -822,20 +1267,13 @@ document.querySelector(".tabbar").addEventListener("click", (ev) => {
   if (button) setTab(button.dataset.tab);
 });
 
-$("btn-refresh").addEventListener("click", async () => {
+$("btn-refresh").addEventListener("click", () => {
   const button = $("btn-refresh");
   button.disabled = true;
-  try {
-    await loadSnapshot();
-    $("sync-meta").textContent = syncLabel();
-    renderTab();
-    toast("已刷新");
-  } catch (error) {
-    toast(error.message || "刷新失败");
-    if (!session) showApp(false);
-  } finally {
-    button.disabled = false;
-  }
+  button.textContent = "刷新中";
+  const url = new URL(location.href);
+  url.searchParams.set("r", String(Date.now()));
+  location.replace(url.href);
 });
 
 $("sheet-close").addEventListener("click", closeSheet);
@@ -872,21 +1310,34 @@ window.addEventListener("hashchange", () => {
   if (next !== tab) setTab(next);
 });
 
+function showLoginError(message) {
+  showApp(false);
+  const box = $("login-error");
+  box.textContent = message || "登录已失效，请重新登录";
+  box.hidden = false;
+}
+
 async function boot() {
   $("login-user").value = localStorage.getItem(USER_KEY) || "";
-  if (!(await ensureSession())) {
+  if (!session) {
     showApp(false);
     return;
   }
   try {
+    if (!(await ensureSession()) || !session) {
+      showLoginError("登录已失效，请重新登录");
+      return;
+    }
     await loadSnapshot();
     showApp(true);
   } catch (error) {
-    saveSession(null);
-    showApp(false);
-    const box = $("login-error");
-    box.textContent = error.message || "登录已失效，请重新登录";
-    box.hidden = false;
+    if (!session || isAuthFailure(error)) {
+      saveSession(null);
+      showLoginError(error.message);
+      return;
+    }
+    showApp(true);
+    toast(error.message || "云端暂时没同步上");
   }
 }
 

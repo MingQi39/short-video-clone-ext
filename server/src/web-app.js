@@ -23,6 +23,8 @@ const WEB_FILES = new Map([
   ["/app/index.html", "index.html"],
   ["/app/app.js", "app.js"],
   ["/app/app.css", "app.css"],
+  ["/app/settings-edit.js", "settings-edit.js"],
+  ["/app/session-policy.js", "session-policy.js"],
   ["/app/manifest.webmanifest", "manifest.webmanifest"],
 ]);
 
@@ -78,7 +80,7 @@ function sendBytes(res, method, body, type) {
   res.writeHead(200, {
     "Content-Type": type,
     "Content-Length": body.length,
-    "Cache-Control": "no-cache",
+    "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   });

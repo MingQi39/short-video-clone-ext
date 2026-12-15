@@ -1,5 +1,7 @@
 /** 云同步：设置 + 经验库 + 收藏文案 + 已发布实测 + 侧栏会话；连接凭据仅留本地 */
 
+import { REMOVED_FAVORITES_KEY, rememberRemoval, withoutRemoved } from "./favorites.js";
+
 export const SYNC_META_KEYS = [
   "syncEnabled",
   "syncBaseUrl",
@@ -201,11 +203,43 @@ export function mergeAsrMaps(localMap = {}, remoteMap = {}) {
   return out;
 }
 
+function unionRemoved(localRemoved, remoteRemoved, remoteHasRemoved) {
+  let ids = rememberRemoval(localRemoved, "");
+  if (!remoteHasRemoved) return ids;
+  for (const id of Array.isArray(remoteRemoved) ? remoteRemoved : []) {
+    ids = rememberRemoval(ids, id);
+  }
+  return ids;
+}
+
+function mergeFavorites(localList, remoteList, remoteHasField, localRemoved, remoteRemoved, remoteHasRemoved) {
+  const removed = unionRemoved(localRemoved, remoteRemoved, remoteHasRemoved);
+  const local = withoutRemoved(localList, removed);
+  const localCount = (Array.isArray(localList) ? localList : []).filter((item) => item && item.id != null).length;
+  if (!remoteHasField) {
+    return { list: local, removed, preserved: local.length !== localCount };
+  }
+  const remoteRaw = Array.isArray(remoteList) ? remoteList : [];
+  if (!remoteRaw.length && !removed.length) {
+    return { list: local, removed, preserved: local.length > 0 };
+  }
+  const remote = withoutRemoved(remoteRaw, removed);
+  const seen = new Set(remote.map((item) => String(item.id)));
+  const extras = local.filter((item) => item && item.id != null && !seen.has(String(item.id)));
+  const remoteDropped = remoteRaw.some((item) => item && item.id != null && !remote.includes(item));
+  return {
+    list: [...remote, ...extras],
+    removed,
+    preserved: extras.length > 0 || remoteDropped,
+  };
+}
+
 export function buildSyncPayload({
   settings,
   playbookEntries,
   publishedWorks,
   favoriteScripts,
+  removedFavoriteIds,
   panelSession,
   asrSuccessCache,
   nicheResearch,
@@ -216,6 +250,7 @@ export function buildSyncPayload({
     playbookEntries: Array.isArray(playbookEntries) ? playbookEntries : [],
     publishedWorks: Array.isArray(publishedWorks) ? publishedWorks : [],
     favoriteScripts: Array.isArray(favoriteScripts) ? favoriteScripts : [],
+    removedFavoriteIds: rememberRemoval(removedFavoriteIds, ""),
     panelSession: panelSession && typeof panelSession === "object" ? panelSession : null,
     asrSuccessCache:
       asrSuccessCache && typeof asrSuccessCache === "object" ? asrSuccessCache : {},
@@ -233,6 +268,7 @@ export async function collectLocalPayload(storage = globalThis.chrome?.storage?.
     PLAYBOOK_KEY,
     PUBLISHED_KEY,
     FAVORITES_KEY,
+    REMOVED_FAVORITES_KEY,
     SESSION_KEY,
     ASR_KEY,
     NICHE_RESEARCH_KEY,
@@ -248,6 +284,7 @@ export async function collectLocalPayload(storage = globalThis.chrome?.storage?.
       playbookEntries: data[PLAYBOOK_KEY],
       publishedWorks: data[PUBLISHED_KEY],
       favoriteScripts: data[FAVORITES_KEY],
+      removedFavoriteIds: data[REMOVED_FAVORITES_KEY],
       panelSession: data[SESSION_KEY],
       asrSuccessCache: data[ASR_KEY],
       nicheResearch: data[NICHE_RESEARCH_KEY],
@@ -264,6 +301,7 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
     PLAYBOOK_KEY,
     PUBLISHED_KEY,
     FAVORITES_KEY,
+    REMOVED_FAVORITES_KEY,
     SESSION_KEY,
     NICHE_RESEARCH_KEY,
     ...SYNC_SETTING_KEYS,
@@ -283,10 +321,13 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
     payload.publishedWorks,
     Array.isArray(payload.publishedWorks)
   );
-  const favorites = mergeList(
+  const favorites = mergeFavorites(
     local?.[FAVORITES_KEY],
     payload.favoriteScripts,
-    Array.isArray(payload.favoriteScripts)
+    Array.isArray(payload.favoriteScripts),
+    local?.[REMOVED_FAVORITES_KEY],
+    payload.removedFavoriteIds,
+    Array.isArray(payload.removedFavoriteIds)
   );
   const niche = mergeNicheResearch(
     local?.[NICHE_RESEARCH_KEY],
@@ -306,6 +347,7 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
     [PLAYBOOK_KEY]: playbook.list,
     [PUBLISHED_KEY]: published.list,
     [FAVORITES_KEY]: favorites.list,
+    [REMOVED_FAVORITES_KEY]: favorites.removed,
     [ASR_KEY]: mergedAsr,
   };
   if (session.session) patch[SESSION_KEY] = session.session;

@@ -11,6 +11,7 @@ import { createSessionStore } from "./sessions.js";
 import { signAccessToken, verifyAccessToken } from "./jwt.js";
 import { tryServeWebApp } from "./web-app.js";
 import { runPickFromBody } from "./pick-http.js";
+import { commitRevisedFavorite, reviseFavoriteFromParts } from "./favorite-revise.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
@@ -417,6 +418,62 @@ const server = http.createServer(async (req, res) => {
           return;
         }
         throw e;
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathName === "/v1/favorites/revise") {
+      const buf = await readBody(req);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      const snap = await store.getSnapshot();
+      const list = Array.isArray(snap.payload?.favoriteScripts) ? snap.payload.favoriteScripts : [];
+      const id = String(body?.id || "").trim();
+      const item = list.find((row) => row && row.id === id);
+      if (!item) {
+        sendJson(res, 404, { ok: false, error: "找不到这条收藏" });
+        return;
+      }
+      try {
+        const out = await reviseFavoriteFromParts({
+          item,
+          settings: snap.payload?.settings || {},
+          nicheResearch: snap.payload?.nicheResearch || {},
+          note: body?.note,
+        });
+        if (!out.json.ok || out.json.unchanged) {
+          sendJson(res, out.status, {
+            ...out.json,
+            item,
+            revision: snap.revision,
+            updatedAt: snap.updatedAt,
+          });
+          return;
+        }
+        const saved = await commitRevisedFavorite(store, item.id, out.json.script);
+        if (saved.status !== 200) {
+          sendJson(res, saved.status, saved.json);
+          return;
+        }
+        sendJson(res, 200, {
+          ok: true,
+          unchanged: false,
+          message: out.json.message,
+          item: saved.item,
+          revision: saved.revision,
+          updatedAt: saved.updatedAt,
+        });
+      } catch (error) {
+        if (error?.code === "CONFLICT") {
+          sendJson(res, 409, { ok: false, error: "云端刚更新过，请刷新后再改" });
+          return;
+        }
+        sendJson(res, 502, { ok: false, error: String(error?.message || error) });
       }
       return;
     }

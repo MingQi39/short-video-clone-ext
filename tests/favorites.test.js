@@ -65,6 +65,7 @@ describe("favorite scripts", () => {
     const again = await toggleFavorite(script("下班后两件事"), {}, storage);
     assert.equal(again.favorited, false);
     assert.equal((await listFavorites(storage)).length, 0);
+    assert.deepEqual(storage._data.removedFavoriteIds, [again.item.id]);
   });
 
   it("keeps the newest 200 and can remove one by id", async () => {
@@ -81,6 +82,7 @@ describe("favorite scripts", () => {
 
     await removeFavorite(lastId, storage);
     assert.equal((await listFavorites(storage)).length, MAX_FAVORITES - 1);
+    assert.ok(storage._data.removedFavoriteIds.includes(lastId));
     await assert.rejects(() => removeFavorite(lastId, storage), /找不到/);
   });
 });

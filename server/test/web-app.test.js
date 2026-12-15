@@ -17,6 +17,8 @@ describe("web app paths", () => {
   it("serves the shell and allowlisted modules only", () => {
     assert.deepEqual(resolveWebPath("/app/"), { kind: "web", name: "index.html" });
     assert.deepEqual(resolveWebPath("/app/app.js"), { kind: "web", name: "app.js" });
+    assert.deepEqual(resolveWebPath("/app/settings-edit.js"), { kind: "web", name: "settings-edit.js" });
+    assert.deepEqual(resolveWebPath("/app/session-policy.js"), { kind: "web", name: "session-policy.js" });
     assert.deepEqual(resolveWebPath("/app/vendor/favorites.js"), {
       kind: "vendor",
       name: "favorites.js",
@@ -37,6 +39,7 @@ describe("web app paths", () => {
     const page = mockRes();
     assert.equal(await tryServeWebApp({ method: "GET" }, page, "/app/", ""), true);
     assert.equal(page.status, 200);
+    assert.equal(page.headers["Cache-Control"], "no-store");
     assert.match(page.body.toString("utf8"), /短视频爆款工坊/);
     assert.match(page.body.toString("utf8"), /data-tab="pick"/);
 

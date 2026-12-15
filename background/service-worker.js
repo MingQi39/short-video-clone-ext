@@ -23,18 +23,9 @@ import { chatCompletions } from "../shared/llm.js";
 import { evaluateProductPick } from "../shared/pick-product.js";
 import { needsFormatRepair, parseGenerationOutput } from "../shared/parse.js";
 import { extractReusableKnowledge } from "../shared/analysis.js";
-import {
-  buildRegenerateScriptPrompt,
-  buildBatchOptimizeScriptsPrompt,
-  optimizeAngleLabel,
-} from "../shared/score-prompt.js";
-import {
-  attachViralScores,
-  pickScriptFromModelOutput,
-  scoreScriptsWithModel,
-} from "../shared/viral-score.js";
+import { attachViralScores, scoreScriptsWithModel } from "../shared/viral-score.js";
 import { mergeViralScores } from "../shared/parse-score.js";
-import { pickBetterScript, fillMissingFields } from "../shared/optimize-best.js";
+import { rewriteOptimizedScripts, runScriptOptimizeLoop } from "../shared/optimize-run.js";
 import { MSG } from "../shared/messages.js";
 import { detectPlatform, emptyPageContent } from "../shared/platform.js";
 import { guessAudioFormat, isAsrAuthError, transcribeWithCandidates } from "../shared/asr.js";
@@ -677,9 +668,6 @@ async function handleGenerate(payload) {
   };
 }
 
-const OPTIMIZE_SYSTEM =
-  "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。把文案改成能念的人话，不要把评审词和镜头指令写进去。一次改多条时，不要收成同一个句式。";
-
 async function resolveGenerateContext(payload) {
   const settings = await getSettings();
   const niche = (payload.niche || settings.defaultNiche || "").trim();
@@ -737,75 +725,8 @@ async function handleRegenerateScript(payload) {
   };
 }
 
-const MAX_OPTIMIZE_ROUNDS = 3;
-
-function optimizeTemperature(round) {
-  if (round <= 1) return 0.7;
-  if (round === 2) return 0.85;
-  return 0.95;
-}
-
 function publishOptimizeStatus(text) {
   chrome.runtime.sendMessage({ type: MSG.OPTIMIZE_STATUS, text }).catch(() => {});
-}
-
-async function generateOptimizedScripts(ctx, items, indices, round) {
-  let userPrompt;
-  if (items.length === 1) {
-    const one = items[0];
-    userPrompt = buildRegenerateScriptPrompt({
-      platform: ctx.page.platform,
-      niche: ctx.niche,
-      durationSec: ctx.check.durationSec,
-      script: one.script,
-      previousScore: one.previousScore,
-      previousReason: one.previousReason,
-      minViralScore: ctx.minViralScore,
-      promptOverride: ctx.promptOverride,
-      optimizeNote: ctx.optimizeNote,
-      nichePractice: ctx.nichePractice,
-      angleRound: round,
-      settings: ctx.settings,
-    });
-  } else {
-    userPrompt = buildBatchOptimizeScriptsPrompt({
-      platform: ctx.page.platform,
-      niche: ctx.niche,
-      durationSec: ctx.check.durationSec,
-      items,
-      minViralScore: ctx.minViralScore,
-      promptOverride: ctx.promptOverride,
-      optimizeNote: ctx.optimizeNote,
-      nichePractice: ctx.nichePractice,
-      angleRound: round,
-      settings: ctx.settings,
-    });
-  }
-
-  const raw = await chatCompletions({
-    apiBaseUrl: ctx.check.apiBaseUrl || ctx.settings.apiBaseUrl,
-    apiKey: ctx.settings.apiKey,
-    model: ctx.settings.model,
-    messages: [
-      { role: "system", content: OPTIMIZE_SYSTEM },
-      { role: "user", content: userPrompt },
-    ],
-    temperature: optimizeTemperature(round),
-    cache: { settings: ctx.settings, force: true },
-  });
-
-  const parsed = parseGenerationOutput(raw);
-  const out = [];
-  for (const index of indices) {
-    const next =
-      parsed.scripts.find((s) => s.index === index) ||
-      pickScriptFromModelOutput(raw, index);
-    if (!next) throw new Error(`未能解析优化后的文案 ${index}，请重试`);
-    const previous = items.find((x) => x.script.index === index)?.script;
-    const keepGaps = !String(ctx.optimizeNote || "").trim();
-    out.push(previous && keepGaps ? fillMissingFields(previous, next) : next);
-  }
-  return out;
 }
 
 async function handleRegenerateScripts(payload) {
@@ -829,112 +750,35 @@ async function handleRegenerateScripts(payload) {
   // 写了说明时，第一轮只要新稿有正文就换上，免得「不要有过节」被分数门退回原文。
   // 之后每轮仍按分数留下更高的那版，并换一个讲法，直到过线或满 3 轮。
   const followNote = Boolean(String(ctx.optimizeNote || "").trim());
-  const bestById = new Map(items.map(({ script }) => [script.index, script]));
-  const baselineById = new Map(bestById);
-  const candidateById = new Map();
-  const replacedIds = new Set();
-  let pending = [...items];
-  let attempts = 0;
-  let scoringOk = false;
-  let scoringError = "";
-
-  while (pending.length && attempts < MAX_OPTIMIZE_ROUNDS) {
-    attempts += 1;
-    publishOptimizeStatus(
-      `第 ${attempts}/${MAX_OPTIMIZE_ROUNDS} 轮：${optimizeAngleLabel(attempts)}…`
-    );
-    const roundItems = pending.map(({ script }) => {
-      const best = bestById.get(script.index) || script;
-      return {
-        script: best,
-        previousScore: best.viralScore,
-        previousReason: best.viralReason,
-      };
-    });
-
-    let nextScripts;
-    try {
-      nextScripts = await generateOptimizedScripts(
-        ctx,
-        roundItems,
-        roundItems.map((x) => x.script.index),
-        attempts
-      );
-    } catch (e) {
-      // 第一轮就失败则报错；后面换角度失败则保留目前分数最高的结果。
-      if (attempts === 1) throw e;
-      break;
-    }
-
-    let scored;
-    try {
-      scored = await scoreOptimizedScripts(ctx, nextScripts);
-      scoringOk = true;
-      scoringError = "";
-    } catch (e) {
-      scoringError = String(e?.message || e);
-      break;
-    }
-
-    for (const candidate of scored) {
-      const previous = bestById.get(candidate.index);
-      if (!previous) continue;
-      const picked = pickBetterScript(previous, candidate, {
-        requireHigherScore: !(followNote && attempts === 1),
-      });
-      bestById.set(candidate.index, picked.script || previous);
-      if (!picked.keptPrevious) replacedIds.add(candidate.index);
-      if (picked.candidateScore != null) {
-        const prevCandidate = candidateById.get(candidate.index);
-        if (prevCandidate == null || picked.candidateScore > prevCandidate) {
-          candidateById.set(candidate.index, picked.candidateScore);
-        }
-      }
-    }
-
-    pending = pending.filter(({ script }) => {
-      const best = bestById.get(script.index);
-      return (
-        !Number.isInteger(best?.viralScore) || best.viralScore < ctx.minViralScore
-      );
-    });
-  }
-
-  const scripts = indices
-    .map((index) => bestById.get(index))
-    .filter(Boolean);
-  const keptPrevious = items.filter(({ script }) => {
-    const before = baselineById.get(script.index)?.viralScore;
-    const after = bestById.get(script.index)?.viralScore;
-    return (
-      Number.isInteger(before) &&
-      Number.isInteger(after) &&
-      after <= before
-    );
-  }).length;
-
-  return {
-    scripts,
-    viralScoringOk: scoringOk,
-    viralScoringError: scoringOk ? "" : scoringError,
+  return runScriptOptimizeLoop({
+    items,
     minViralScore: ctx.minViralScore,
-    optimization: {
-      attempts,
-      keptPrevious,
-      results: items.map(({ script }) => {
-        const best = bestById.get(script.index);
-        const before = Number.isInteger(script.viralScore) ? script.viralScore : null;
-        const after = Number.isInteger(best?.viralScore) ? best.viralScore : null;
-        return {
-          index: script.index,
-          before,
-          after,
-          candidate: candidateById.has(script.index) ? candidateById.get(script.index) : null,
-          kept: !replacedIds.has(script.index),
-        };
+    followNote,
+    onStatus: publishOptimizeStatus,
+    rewrite: (roundItems, round) =>
+      rewriteOptimizedScripts({
+        complete: ({ messages, temperature }) =>
+          chatCompletions({
+            apiBaseUrl: ctx.check.apiBaseUrl || ctx.settings.apiBaseUrl,
+            apiKey: ctx.settings.apiKey,
+            model: ctx.settings.model,
+            messages,
+            temperature,
+            cache: { settings: ctx.settings, force: true },
+          }),
+        platform: ctx.page.platform,
+        niche: ctx.niche,
+        durationSec: ctx.check.durationSec,
+        minViralScore: ctx.minViralScore,
+        promptOverride: ctx.promptOverride,
+        optimizeNote: ctx.optimizeNote,
+        nichePractice: ctx.nichePractice,
+        settings: ctx.settings,
+        items: roundItems,
+        round,
       }),
-    },
-  };
+    score: (scripts) => scoreOptimizedScripts(ctx, scripts),
+  });
 }
 
 async function resolveAsrTabId(payload = {}) {

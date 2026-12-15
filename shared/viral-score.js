@@ -3,7 +3,7 @@ import { buildViralScorePrompt } from "./score-prompt.js";
 import { parseViralScoreOutput, mergeViralScores } from "./parse-score.js";
 import { parseGenerationOutput } from "./parse.js";
 
-const SCORE_SYSTEM =
+export const SCORE_SYSTEM =
   "你是短视频爆款概率评审助手。严格按用户要求的 JSON 格式输出，不要输出推理过程或 markdown。不像人话、把镜头指令写进口播、或同批只换了一个物件的，不要给到 50 分。";
 
 export async function scoreScriptsWithModel({

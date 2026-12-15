@@ -136,6 +136,25 @@ describe("favorite scripts sync", () => {
     await applyRemotePayload({ favoriteScripts: [{ id: "remote" }] }, storage);
     assert.equal(storage._data.favoriteScripts[0].id, "remote");
   });
+
+  it("keeps a phone deletion from coming back on the computer", async () => {
+    const storage = memStorage({
+      favoriteScripts: [{ id: "fav-1" }, { id: "fav-2" }],
+    });
+    const applied = await applyRemotePayload(
+      {
+        favoriteScripts: [{ id: "fav-2" }],
+        removedFavoriteIds: ["fav-1"],
+      },
+      storage
+    );
+    assert.equal(applied.preserved, false);
+    assert.deepEqual(
+      storage._data.favoriteScripts.map((item) => item.id),
+      ["fav-2"]
+    );
+    assert.deepEqual(storage._data.removedFavoriteIds, ["fav-1"]);
+  });
 });
 
 describe("login does not wipe a local prompt", () => {

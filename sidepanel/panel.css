@@ -274,16 +274,29 @@ label.field {
   letter-spacing: 0.01em;
 }
 
+.field-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.field-kind {
+  color: var(--accent);
+  font-weight: 650;
+}
+
 label.field > :is(input, textarea, select) {
   font: inherit;
   font-size: 13px;
   font-weight: 400;
   color: var(--fg);
   padding: 6px 8px;
-  border: 1px solid var(--line-strong);
+  border: 1.5px solid #b7aea3;
   border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
+  background: #fff;
   width: 100%;
+  box-shadow: inset 0 1px 2px rgba(26, 24, 22, 0.07);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
@@ -1813,6 +1826,49 @@ button.fav-open:active {
   overflow-wrap: anywhere;
 }
 
+#fav-dialog .sheet-body {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+
+#fav-dialog .fav-revise {
+  display: grid;
+  gap: 6px;
+  padding: 12px 12px 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+#fav-dialog .fav-revise textarea {
+  height: auto;
+  min-height: 72px;
+  max-height: 140px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  resize: vertical;
+  padding: 8px 10px;
+  font-weight: 450;
+  color: var(--fg);
+  background: #fff;
+}
+
+#fav-dialog #fav-revise-status {
+  margin: 0;
+  padding: 6px 12px 0;
+}
+
+#fav-dialog #fav-view {
+  height: auto;
+  min-height: 160px;
+  overflow: visible;
+}
+
+#fav-dialog #btn-fav-revise {
+  flex: 1 1 100%;
+}
+
 .fav-actions {
   display: grid;
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr);
@@ -1939,9 +1995,10 @@ button.fav-open:active {
   align-items: center;
   min-height: 32px;
   padding: 6px 12px;
-  border: 1px solid var(--line-strong);
+  border: 1.5px solid var(--accent);
   border-radius: 999px;
-  background: var(--surface);
+  background: #fff;
+  color: var(--accent);
   font-weight: 650;
   cursor: pointer;
 }
@@ -2027,17 +2084,19 @@ button.fav-open:active {
 }
 
 
-/* —— 选品使用说明：默认收起 —— */
-.pick-intro-fold {
+/* —— 可点开的行：浅底 + 右侧胶囊，和输入框分开 —— */
+.pick-intro-fold,
+.pick-criteria-fold {
   margin: 0;
-  border: 1px solid var(--line);
+  border: 0;
   border-radius: var(--radius);
-  background: var(--bg-elevated);
+  background: var(--accent-soft);
   overflow: hidden;
 }
 
-.pick-intro-fold > summary {
-  padding: 8px 10px;
+.pick-intro-fold > summary,
+.pick-criteria-fold > summary {
+  padding: 8px 8px 8px 10px;
   font-size: 12.5px;
   font-weight: 650;
   cursor: pointer;
@@ -2046,33 +2105,47 @@ button.fav-open:active {
   align-items: center;
   gap: 8px;
   color: var(--fg);
+  background: transparent;
 }
 
-.pick-intro-fold > summary::-webkit-details-marker {
+.pick-intro-fold > summary::-webkit-details-marker,
+.pick-criteria-fold > summary::-webkit-details-marker {
   display: none;
 }
 
-.pick-intro-fold-title {
+.pick-intro-fold-title,
+.pick-criteria-fold-title {
   flex: 0 0 auto;
 }
 
-.pick-intro-fold-meta {
+.pick-intro-fold-meta,
+.pick-criteria-fold-meta {
   flex: 1 1 auto;
   min-width: 0;
   font-size: 11.5px;
   font-weight: 500;
   color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.pick-intro-fold > summary::after {
+.pick-intro-fold > summary::after,
+.pick-criteria-fold > summary::after {
   content: "展开";
   margin-left: auto;
+  flex: none;
   font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
+  font-weight: 650;
+  color: var(--accent);
+  background: #fff;
+  border-radius: 999px;
+  padding: 2px 8px;
+  line-height: 1.4;
 }
 
-.pick-intro-fold[open] > summary::after {
+.pick-intro-fold[open] > summary::after,
+.pick-criteria-fold[open] > summary::after {
   content: "收起";
 }
 
@@ -2080,64 +2153,15 @@ button.fav-open:active {
   padding: 8px 10px 10px;
   display: grid;
   gap: 6px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid rgba(13, 122, 108, 0.16);
   color: var(--muted);
-}
-
-/* —— 选品打分标准：默认收起 —— */
-.pick-criteria-fold {
-  margin: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
-  overflow: hidden;
-}
-
-.pick-criteria-fold > summary {
-  padding: 8px 10px;
-  font-size: 12.5px;
-  font-weight: 650;
-  cursor: pointer;
-  list-style: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--fg);
-}
-
-.pick-criteria-fold > summary::-webkit-details-marker {
-  display: none;
-}
-
-.pick-criteria-fold-title {
-  flex: 0 0 auto;
-}
-
-.pick-criteria-fold-meta {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.pick-criteria-fold > summary::after {
-  content: "展开";
-  margin-left: auto;
-  font-size: 11px;
-  font-weight: 500;
-  color: var(--muted);
-}
-
-.pick-criteria-fold[open] > summary::after {
-  content: "收起";
 }
 
 .pick-criteria-fold-body {
-  padding: 0 10px 10px;
+  padding: 8px 10px 10px;
   display: grid;
   gap: 8px;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid rgba(13, 122, 108, 0.16);
 }
 
 .pick-criteria-fold .pick-criteria-actions {
