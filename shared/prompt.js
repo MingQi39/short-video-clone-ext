@@ -2,6 +2,10 @@ import { BUILTIN_PROMPT } from "./builtin-prompt.js";
 import { formatCommentTreeForPrompt } from "./comments.js";
 import { EMPTY_NICHE_PRACTICE } from "./niche-research.js";
 import { spokenLengthBlock } from "./spoken-length.js";
+import {
+  extractOptimizeNoteChecks,
+  formatOptimizeChecksBlock,
+} from "./optimize-note.js";
 
 export const PROMPT_MODE_APPEND = "append";
 export const PROMPT_MODE_REPLACE = "replace";
@@ -174,15 +178,22 @@ const FACELESS_SWAPS = [
   ["一张对应平台画幅的封面。", "一张对应平台画幅的封面，画面里没有人。"],
 ];
 
-/** 侧栏「Prompt 微调」：用户这次真正要拍的内容，生成和重新生成都必须写进成片。 */
+/** 侧栏「Prompt 微调」：生成和重新生成都要落实。多数时候是改法，不是要原句抄进成片。 */
 export function formatUserShootBlock(promptOverride) {
   const tweak = String(promptOverride || "").trim();
   if (!tweak) return "";
-  return `## 本次实际拍摄（硬约束，优先于同赛道改写，也优先于「去掉一次性数字」）
-用户这次真正在拍的是下面这段。五条字幕文案、钩子、标题、描述、话题和封面主文案都要写进去，不要只留在拆解里。
-这是成片事实。重新生成时，原文如果漏了，这次补上，不算换题。
-输出格式、字段名、五条文案和封面提示词照旧保留。
-${tweak}`;
+  const checks = formatOptimizeChecksBlock(extractOptimizeNoteChecks(tweak));
+  return `## 本次实际拍摄（硬约束，优先于同赛道改写、标题先给情绪，也优先于「去掉一次性数字」）
+下面是用户这次的微调。它经常是改法，不是要原句抄进成片的事实。不要把「我希望」「或者什么的」「我就是给个例子」「这也不对」写进五条字幕文案、钩子、标题、描述或封面。
+
+五条都要落实，不要只留在拆解里：
+- 要改成什么：用户说「希望这条是…」「主要讲…」时，五条都按这个主题写。不要留着原视频的旧故事，只插入一两个新词。
+- 只是例子：用户说「可以以…为钩子」「或者什么的」「不是非要用」时，那个例子可以用，也可以换成更贴主题的钩子。不要写成已经发生很久的事实，也不要照抄例子里的说法。
+- 明确不要的：用户说「这不对」的那句不能再出现。刚发布的东西不能写成「出来那阵」「出来那会儿」。
+- 标题用字：用户点名标题要带的字，五条抖音标题和五条封面主文案都必须有，不能只写在正文里。这优先于「标题先给情绪」的句式。
+
+重新生成时，原文如果漏了这些，这次补上，不算换题。输出格式、字段名、五条文案和封面提示词照旧保留。
+${checks ? `${checks}\n` : ""}${tweak}`;
 }
 
 const USER_SHOOT_ANCHOR = "___USER_SHOOT_BLOCK___";

@@ -5,6 +5,7 @@ import {
   scriptMissesOptimizeNote,
 } from "../shared/optimize-note.js";
 import { buildRegenerateScriptPrompt } from "../shared/score-prompt.js";
+import { buildGenerationPrompt } from "../shared/prompt.js";
 
 const userNote =
   "我希望这条是AI相关的，可以以6.3astra这个新出的模型为钩子吸引人吧，或者什么的，我就是提供个思路；6.3astra出来那阵，这也不对啊，刚出来，而且我就是给你个例子，你也不是非要用啊，我感觉最好标题要带上AI两个字，主要就将女性成长+AI";
@@ -51,6 +52,27 @@ describe("scriptMissesOptimizeNote", () => {
       checks
     );
     assert.deepEqual(misses, []);
+  });
+});
+
+describe("Prompt 微调", () => {
+  it("puts the title word into the generation prompt as a hard check", () => {
+    const prompt = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "被夸努力", platform: "douyin" },
+      niche: "女性成长",
+      durationSec: 45,
+      playbookSummary: "",
+      promptOverride: userNote,
+    });
+    const noteAt = prompt.indexOf("标题要带上AI");
+    const formatAt = prompt.indexOf("## 输出格式");
+    assert.ok(noteAt !== -1 && formatAt !== -1 && noteAt < formatAt);
+    assert.match(prompt, /不是要原句抄进成片/);
+    assert.match(prompt, /五条抖音标题和五条封面主文案都必须有/);
+    assert.match(prompt, /抖音标题和封面主文案都要有「AI」/);
+    assert.match(prompt, /不能再出现「6\.3astra出来那阵」/);
+    assert.match(prompt, /优先于这些句式，五条抖音标题和封面主文案都要有/);
   });
 });
 

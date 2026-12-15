@@ -9,6 +9,7 @@ import { pickScriptFromModelOutput } from "./viral-score.js";
 import { fillMissingFields, pickBetterScript } from "./optimize-best.js";
 import {
   extractOptimizeNoteChecks,
+  mergeOptimizeNoteChecks,
   scriptMissesOptimizeNote,
 } from "./optimize-note.js";
 
@@ -112,6 +113,7 @@ export async function runScriptOptimizeLoop({
   minViralScore,
   followNote = false,
   optimizeNote = "",
+  shootNote = "",
   rewrite,
   score,
   onStatus,
@@ -119,7 +121,10 @@ export async function runScriptOptimizeLoop({
   const list = (Array.isArray(items) ? items : []).filter((item) => item?.script);
   if (!list.length) throw new Error("请选择要优化的文案");
 
-  const checks = extractOptimizeNoteChecks(optimizeNote);
+  const checks = mergeOptimizeNoteChecks(
+    extractOptimizeNoteChecks(optimizeNote),
+    extractOptimizeNoteChecks(shootNote)
+  );
   const bestById = new Map(list.map(({ script }) => [script.index, script]));
   const baselineById = new Map(bestById);
   const candidateById = new Map();
@@ -179,8 +184,9 @@ export async function runScriptOptimizeLoop({
       for (const candidate of scored) {
         const previous = bestById.get(candidate.index);
         if (!previous) continue;
+        const previousMisses = scriptMissesOptimizeNote(previous, checks);
         const picked = pickBetterScript(previous, candidate, {
-          requireHigherScore: !(followNote && attempts === 1),
+          requireHigherScore: !(followNote && attempts === 1) && !previousMisses.length,
         });
         bestById.set(candidate.index, picked.script || previous);
         if (!picked.keptPrevious) {

@@ -94,6 +94,60 @@ ${lines.join("\n")}
 对不上就整条重写。不要把旧故事留下，只在里面嵌这几个词。`;
 }
 
+export function mergeOptimizeNoteChecks(...list) {
+  const titleMustInclude = [];
+  const themeMustInclude = [];
+  const bannedPhrases = [];
+  for (const checks of list) {
+    titleMustInclude.push(...(checks?.titleMustInclude || []));
+    themeMustInclude.push(...(checks?.themeMustInclude || []));
+    bannedPhrases.push(...(checks?.bannedPhrases || []));
+  }
+  const titles = dedupe(titleMustInclude);
+  const themes = dedupe(themeMustInclude);
+  const required = [...titles, ...themes];
+  return {
+    titleMustInclude: titles,
+    themeMustInclude: themes,
+    bannedPhrases: dedupe(bannedPhrases).filter(
+      (phrase) => !required.some((token) => sameToken(token, phrase))
+    ),
+  };
+}
+
+export function collectScriptNoteMisses(scripts, checks) {
+  const out = [];
+  for (const script of scripts || []) {
+    const misses = scriptMissesOptimizeNote(script, checks);
+    if (misses.length) out.push({ index: script.index, misses });
+  }
+  return out;
+}
+
+export function noteMissCount(rows) {
+  return (rows || []).reduce((sum, row) => sum + (row.misses?.length || 0), 0);
+}
+
+/** 生成稿没按 Prompt 微调写上标题用字时，整份再改一版。 */
+export function buildShootCompliancePrompt({ raw, note, misses }) {
+  const checks = formatOptimizeChecksBlock(extractOptimizeNoteChecks(note));
+  const lines = (misses || [])
+    .map((row) => `- 文案 ${row.index}：${row.misses.join("；")}`)
+    .join("\n");
+  return `下面这份成稿没有落实 Prompt 微调。请输出改完的完整成稿，字段名、文案序号、生图提示词结构都保留。
+
+微调是改法，不是要原句抄进标题或口播。
+${checks}
+
+还没过的：
+${lines}
+
+五条抖音标题和五条封面主文案都要带上点名的字。口播按主题重写，不要留着旧故事只插一个词。被否定的说法不要出现。
+
+成稿：
+${String(raw || "").trim()}`;
+}
+
 export function formatNoteMissBlock(misses) {
   const lines = (Array.isArray(misses) ? misses : []).map((line) => String(line || "").trim()).filter(Boolean);
   if (!lines.length) return "";

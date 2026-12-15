@@ -295,6 +295,7 @@ describe("prompt tweak and format repair", () => {
     assert.ok(shootAt < formatAt);
     assert.match(p, /本次实际拍摄/);
     assert.match(p, /五条字幕文案/);
+    assert.match(p, /标题先给情绪/);
     assert.match(p, /生图提示词/);
     assert.match(p, /横版生图提示词/);
     assert.match(p, /橙子气泡/);

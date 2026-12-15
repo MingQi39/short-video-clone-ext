@@ -9,6 +9,12 @@ import {
 } from "../shared/settings.js";
 import { buildFormatRepairPrompt, buildGenerationPrompt } from "../shared/prompt.js";
 import { polishCompleteRaw } from "../shared/deai-pass.js";
+import {
+  buildShootCompliancePrompt,
+  collectScriptNoteMisses,
+  extractOptimizeNoteChecks,
+  noteMissCount,
+} from "../shared/optimize-note.js";
 import { spokenLengthPhrase } from "../shared/spoken-length.js";
 import { formatNicheBriefForPrompt } from "../shared/niche-research.js";
 import { ensureNicheBrief, loadNicheBrief } from "./niche-learn.js";
@@ -549,6 +555,71 @@ async function learnNicheForGenerate(settings, niche, apiBaseUrl) {
   }
 }
 
+function shootRepairKeepsScripts(before, after) {
+  if (!after?.scripts?.length || after.scripts.length < (before?.scripts || []).length) return false;
+  for (const prev of before?.scripts || []) {
+    const next = after.scripts.find((script) => script.index === prev.index);
+    if (!next) return false;
+    if (String(prev.subtitleScript || "").trim() && !String(next.subtitleScript || "").trim()) return false;
+    if (String(prev.coverPrompt || "").trim() && !String(next.coverPrompt || "").trim()) return false;
+    if (String(prev.coverPromptWide || "").trim() && !String(next.coverPromptWide || "").trim()) return false;
+  }
+  return true;
+}
+
+/** 生成稿的标题没带上微调点名的字时，最多再改两版。改坏了就留上一版。 */
+async function enforceShootCompliance(parsed, { settings, apiBaseUrl, promptOverride }) {
+  const checks = extractOptimizeNoteChecks(promptOverride);
+  if (!checks.titleMustInclude.length && !checks.themeMustInclude.length && !checks.bannedPhrases.length) {
+    return parsed;
+  }
+  let current = parsed;
+  for (let round = 0; round < 2; round += 1) {
+    const misses = collectScriptNoteMisses(current.scripts, checks);
+    if (!misses.length) return current;
+    publishNicheStatus(round === 0 ? "标题还没按微调写上，正在改…" : "标题还是没带上，再改一版…");
+    try {
+      const fixedRaw = await chatCompletions({
+        apiBaseUrl,
+        apiKey: settings.apiKey,
+        model: settings.model,
+        messages: [
+          {
+            role: "system",
+            content:
+              "你按 Prompt 微调改短视频成稿。点名的标题用字必须出现在每一条抖音标题和封面主文案里。不要输出解释。",
+          },
+          {
+            role: "user",
+            content: buildShootCompliancePrompt({
+              raw: current.rawModelOutput || "",
+              note: promptOverride,
+              misses,
+            }),
+          },
+        ],
+        temperature: 0.4,
+        cache: { settings, force: true },
+      });
+      const next = parseGenerationOutput(fixedRaw);
+      if (!shootRepairKeepsScripts(current, next)) break;
+      const nextMisses = collectScriptNoteMisses(next.scripts, checks);
+      if (noteMissCount(nextMisses) >= noteMissCount(misses)) break;
+      current = {
+        ...current,
+        ...next,
+        shootRepaired: true,
+        formatRepaired: current.formatRepaired,
+        formatRepairFailed: current.formatRepairFailed,
+        deaiPolished: current.deaiPolished,
+      };
+    } catch {
+      break;
+    }
+  }
+  return current;
+}
+
 async function handleGenerate(payload) {
   const settings = await getSettings();
   const niche = (payload.niche || settings.defaultNiche || "").trim();
@@ -601,7 +672,7 @@ async function handleGenerate(payload) {
       {
         role: "system",
         content:
-          `你是短视频爆款分析与文案改写助手，严格按用户要求的中文结构输出。口播要像人说话，不要把镜头指令写进字幕和钩子。五条不要同一个句式。每条字幕文案要写到${spokenLengthPhrase(check.durationSec)}（只数汉字和数字），短了不算写完。`,
+          `你是短视频爆款分析与文案改写助手，严格按用户要求的中文结构输出。口播要像人说话，不要把镜头指令写进字幕和钩子。五条不要同一个句式。每条字幕文案要写到${spokenLengthPhrase(check.durationSec)}（只数汉字和数字），短了不算写完。Prompt 微调是改法不是台词：点名标题要带的字，五条抖音标题和封面主文案都必须有，这优先于情绪标题句式。`,
       },
       { role: "user", content: prompt },
     ],
@@ -626,6 +697,7 @@ async function handleGenerate(payload) {
       raw: sourceRaw,
       durationSec: check.durationSec,
       niche,
+      optimizeNote: payload.promptOverride,
       complete: ({ messages, temperature }) =>
         chatCompletions({
           apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
@@ -646,6 +718,14 @@ async function handleGenerate(payload) {
         formatRepairFailed: parsed.formatRepairFailed,
       };
     }
+  }
+
+  if (parsed.scripts?.length) {
+    parsed = await enforceShootCompliance(parsed, {
+      settings,
+      apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
+      promptOverride: payload.promptOverride,
+    });
   }
 
   if (parsed.scripts?.length) {
@@ -827,6 +907,7 @@ async function handleRegenerateScripts(payload) {
           minViralScore: ctx.minViralScore,
           followNote,
           optimizeNote: ctx.optimizeNote,
+          shootNote: ctx.promptOverride,
           onStatus: (text) => {
             if (total === 1) publishOptimizeStatus(text);
           },
