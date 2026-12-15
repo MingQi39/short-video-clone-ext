@@ -262,6 +262,47 @@ export function applyVlogVoice(prompt, niche) {
   return `${out}\n\n${VLOG_VOICE_BLOCK}`;
 }
 
+/** 带货讲品才用。饮品制作、生活 vlog、职场干货不算。 */
+export function isProductPitchNiche(niche) {
+  const s = String(niche || "").trim();
+  if (!s) return false;
+  return /带货|讲品|挂车|卖货|橱窗/.test(s);
+}
+
+const PRODUCT_PITCH_BLOCK = `## 带货讲品的框架（只有卖货才用）
+这段只给带货讲品。生活 vlog、教程、测评、干货不要学。带货不用写一篇完整文案，一条片子按这个框架讲完。
+
+少去圈人群。不要用「如果你跟我一样，秋冬天懒得擦身体乳」这种开头把人圈进来。封面也不要用场景加人群。封面写这一个卖点，或者没买之前损失的那笔钱。
+
+一个产品可以有 3 到 5 个卖点，一条只讲一个。五条可以各挑一个不同的卖点，但每一条里面只放大一个。卖点必须来自材料里这个东西的具体设计或用起来的手感，例如多一个口、擦得又快又薄又均匀、摸上去很软。没有的功效、价格、销量不要编。
+
+每一条口播按这个顺序讲，不要写成清单：
+- 先抛这一个卖点
+- 再讲为什么买它、用下来的感受
+- 把这个优点再放大一次
+- 从这个优点长出一个额外的价值，不要另起一个卖点
+- 最后讲没买它之前损失掉的钱，和因此扔掉、重新买的东西
+
+标题仍然可以带情绪，但要落在这一个卖点或这笔损失上，不要改回圈人群。`;
+
+/** 仅带货讲品赛道插入卖货框架。其他赛道的提示词里不出现这些句子。 */
+export function applyProductPitchVoice(prompt, niche) {
+  if (!isProductPitchNiche(niche)) return prompt;
+  const out = String(prompt || "");
+  if (out.includes("## 带货讲品的框架")) return out;
+  const block = `${PRODUCT_PITCH_BLOCK}\n\n`;
+  const markers = ["## 标题先给情绪", "## 待优化", "## 输出格式", "## 爆款拆解"];
+  for (const marker of markers) {
+    const idx = out.indexOf(marker);
+    if (idx !== -1) return `${out.slice(0, idx)}${block}${out.slice(idx)}`;
+  }
+  return `${out}\n\n${PRODUCT_PITCH_BLOCK}`;
+}
+
+export function applySpokenNiche(prompt, niche) {
+  return applyProductPitchVoice(applyVlogVoice(prompt, niche), niche);
+}
+
 /** 不露脸赛道：拿掉「我出镜」规则，成片文案和封面都不写人。 */
 export function applyFacelessNiche(prompt, niche) {
   if (!isFacelessNiche(niche)) return prompt;
@@ -290,7 +331,7 @@ export function buildGenerationPrompt({
   nichePractice = "",
   promptOverride,
 }) {
-  const template = applyVlogVoice(applyFacelessNiche(resolvePromptTemplate(settings), niche), niche);
+  const template = applySpokenNiche(applyFacelessNiche(resolvePromptTemplate(settings), niche), niche);
   const comments = Array.isArray(page.hotComments)
     ? formatCommentTreeForPrompt(page.hotComments)
     : String(page.hotComments || "");
@@ -411,7 +452,7 @@ ___SPOKEN_LENGTH_BLOCK___
 按同样字段继续写完 ## 文案 2、## 文案 3、## 文案 4、## 文案 5。`;
   return injectSpokenLengthBlock(
     injectUserShootBlock(
-      injectCreatorSupplement(applyVlogVoice(applyFacelessNiche(prompt, niche), niche), settings),
+      injectCreatorSupplement(applySpokenNiche(applyFacelessNiche(prompt, niche), niche), settings),
       promptOverride
     ),
     durationSec

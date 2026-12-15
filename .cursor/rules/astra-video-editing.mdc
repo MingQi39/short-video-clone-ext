@@ -1,0 +1,17 @@
+---
+description: 桌拍零食带货 / 女性成长口播 使用 Astra 剪辑时的资源与 Skill 入口
+globs:
+  - docs/astra-editing-pack/**
+alwaysApply: false
+---
+
+# Astra 剪辑（本仓库）
+
+两条业务线：
+
+1. **桌拍零食带货** → skill `snack-desk-astra-edit`，prompt `docs/astra-editing-pack/prompts/snack-desk-astra.md`
+2. **女性成长口播** → skill `female-growth-talking-head-astra`，prompt `docs/astra-editing-pack/prompts/female-growth-talking-head.md`
+
+长素材必须先 `astra-video-rough-cut-budget-guard`。口播精剪可配合 `docs/astra-editing-pack/repos/video-skills`。
+
+资源清单见 `docs/astra-editing-pack/README.md`。

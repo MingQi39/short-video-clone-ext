@@ -200,6 +200,22 @@ describe("buildRegenerateScriptPrompt", () => {
     });
     assert.match(vlog, /本来只是普通出门/);
     assert.doesNotMatch(drink, /本来只是普通出门/);
+    assert.doesNotMatch(drink, /带货讲品的框架/);
+  });
+
+  it("uses the one-selling-point frame only when rewriting a product video", () => {
+    const pitch = buildRegenerateScriptPrompt({
+      platform: "douyin",
+      niche: "带货",
+      durationSec: 45,
+      script,
+      previousScore: 52,
+      previousReason: "卖点太散",
+      minViralScore: 60,
+    });
+    assert.match(pitch, /一条只讲一个/);
+    assert.match(pitch, /少去圈人群/);
+    assert.doesNotMatch(pitch, /生活 vlog 的口气/);
   });
 
   it("asks a passing script to beat its current score", () => {

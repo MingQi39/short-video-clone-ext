@@ -1,6 +1,6 @@
 import {
   applyFacelessNiche,
-  applyVlogVoice,
+  applySpokenNiche,
   fillPrompt,
   injectCreatorSupplement,
   injectUserShootBlock,
@@ -333,7 +333,7 @@ export function buildRegenerateScriptPrompt({
     withOptimizeAngle(
     withOptimizeNote(
     withNichePractice(
-      applyVlogVoice(applyFacelessNiche(
+      applySpokenNiche(applyFacelessNiche(
       fillPrompt(REGEN_TEMPLATE, {
         平台: platform || "unknown",
         赛道: niche || "",
@@ -408,7 +408,7 @@ export function buildBatchOptimizeScriptsPrompt({
     withOptimizeAngle(
     withOptimizeNote(
     withNichePractice(
-      applyVlogVoice(applyFacelessNiche(
+      applySpokenNiche(applyFacelessNiche(
       fillPrompt(BATCH_OPT_TEMPLATE, {
         平台: platform || "unknown",
         赛道: niche || "",

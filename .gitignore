@@ -10,3 +10,7 @@ server/data/
 
 .worktrees/
 shared/local-defaults.js
+
+# Astra 资源包：子仓库本地克隆，见 docs/astra-editing-pack/repos/README.md
+docs/astra-editing-pack/repos/*
+!docs/astra-editing-pack/repos/README.md

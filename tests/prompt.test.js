@@ -7,6 +7,7 @@ import {
   buildGenerationPrompt,
   buildFormatRepairPrompt,
   isLifeVlogNiche,
+  isProductPitchNiche,
 } from "../shared/prompt.js";
 import { BUILTIN_PROMPT } from "../shared/builtin-prompt.js";
 
@@ -369,6 +370,38 @@ describe("life vlog voice", () => {
     assert.doesNotMatch(drink, /生活 vlog 的口气/);
     assert.doesNotMatch(drink, /普通人的一天/);
     assert.doesNotMatch(drink, /今天这个vlog/);
+  });
+});
+
+describe("product pitch voice", () => {
+  it("adds the one-selling-point frame only for product videos", () => {
+    assert.equal(isProductPitchNiche("带货"), true);
+    assert.equal(isProductPitchNiche("讲品"), true);
+    assert.equal(isProductPitchNiche("饮品制作"), false);
+    assert.equal(isProductPitchNiche("日常vlog"), false);
+    assert.equal(isLifeVlogNiche("带货"), false);
+
+    const pitch = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "身体粉扑", platform: "douyin", scriptText: "擦得又快又均匀" },
+      niche: "带货",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.match(pitch, /带货讲品的框架/);
+    assert.match(pitch, /一条只讲一个/);
+    assert.match(pitch, /少去圈人群/);
+    assert.doesNotMatch(pitch, /生活 vlog 的口气/);
+
+    const drink = buildGenerationPrompt({
+      settings: { useBuiltinPrompt: true },
+      page: { title: "橙子气泡", platform: "douyin", scriptText: "橙片贴在杯壁上" },
+      niche: "饮品制作",
+      durationSec: 30,
+      playbookSummary: "",
+    });
+    assert.doesNotMatch(drink, /带货讲品的框架/);
+    assert.doesNotMatch(drink, /少去圈人群/);
   });
 });
 
