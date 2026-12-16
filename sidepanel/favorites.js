@@ -135,7 +135,15 @@ function openFavorite(id) {
   bindCover($("btn-fav-cover-wide"), item.script?.coverPromptWide, "横版");
   syncDialog();
   const dialog = $("fav-dialog");
+  const scroller = dialog?.querySelector(".sheet-body");
+  if (scroller) scroller.scrollTop = 0;
   if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
+  if (scroller) {
+    scroller.scrollTop = 0;
+    requestAnimationFrame(() => {
+      scroller.scrollTop = 0;
+    });
+  }
 }
 
 async function reload() {

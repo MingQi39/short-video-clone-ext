@@ -44,7 +44,7 @@ export const DEFAULT_SETTINGS = {
   authExpiresAt: null,
   authUserId: null,
   authUserName: "",
-  authUsernameRemember: "hmq",
+  authUsernameRemember: "",
   /** @deprecated 旧版 Bearer Token，仅兼容只读迁移 */
   syncToken: "",
   syncRevision: 0,

@@ -151,7 +151,7 @@ function fillForm(settings) {
     promptMode !== "replace" && storedPrompt.trim() === BUILTIN_PROMPT.trim() ? "" : storedPrompt;
   syncPromptModeUi();
   $("syncBaseUrl").value = settings.syncBaseUrl || DEFAULT_SYNC_BASE_URL;
-  $("authUsername").value = settings.authUsernameRemember || "hmq";
+  $("authUsername").value = String(settings.authUsernameRemember || "").trim();
   $("authPassword").value = "";
   renderAccountUi(settings);
   renderSyncMeta(settings);

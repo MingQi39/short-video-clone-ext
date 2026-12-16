@@ -29,6 +29,8 @@ describe("buildDeaiPassPrompt", () => {
     assert.match(prompt, /生图提示词是给画图模型的/);
     assert.match(prompt, /120到150个汉字/);
     assert.match(prompt, /橙片自己贴在杯壁上了/);
+    assert.match(prompt, /反向标题/);
+    assert.match(prompt, /点名转给谁/);
   });
 });
 

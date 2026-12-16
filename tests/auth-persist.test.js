@@ -42,14 +42,29 @@ describe("auth persist", () => {
     assert.equal(local._data.authUserName, "hmq");
   });
 
-  it("clears sync auth on logout patch", async () => {
+  it("clears sync auth on logout patch but keeps the last username", async () => {
     const sync = memStorage({
       authRefreshToken: "rt_old",
       authUserName: "hmq",
+      authUsernameRemember: "old-name",
     });
-    await mirrorAuthToSync({ authRefreshToken: "" }, sync);
+    await mirrorAuthToSync(
+      { authRefreshToken: "", authUsernameRemember: "hmq" },
+      sync
+    );
     assert.equal(await readPersistedAuth(sync), null);
     assert.equal(sync._data.authRefreshToken, undefined);
+    assert.equal(sync._data.authUserName, undefined);
+    assert.equal(sync._data.authUsernameRemember, "hmq");
     assert.equal(AUTH_PERSIST_KEYS.length >= 6, true);
+  });
+
+  it("restores the last username when the session is already logged out", async () => {
+    const local = memStorage();
+    const sync = memStorage({ authUsernameRemember: "hmq" });
+    const ok = await restoreAuthToLocal(local, sync);
+    assert.equal(ok, false);
+    assert.equal(local._data.authUsernameRemember, "hmq");
+    assert.equal(local._data.authRefreshToken, undefined);
   });
 });

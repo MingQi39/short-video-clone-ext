@@ -886,17 +886,29 @@ function openEditor({
     saveBtn.textContent = readonly ? "关闭" : "完成";
   }
 
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else dialog.setAttribute("open", "true");
+  if (typeof dialog.showModal === "function") {
+    if (!dialog.open) dialog.showModal();
+  } else if (!dialog.hasAttribute("open")) {
+    dialog.setAttribute("open", "true");
+  }
 
-  if (useCommentsView) {
-    view.focus();
-  } else if (!useMarkdownView) {
+  // 同一弹层换下一条时，滚动位置会留在上一条的底部
+  dialog.scrollTop = 0;
+  if (useCommentsView || useMarkdownView) {
+    pinScrollTop(view);
+    view.focus({ preventScroll: true });
+  } else {
     body.focus();
     body.setSelectionRange(body.value.length, body.value.length);
-  } else {
-    view.focus();
   }
+}
+
+function pinScrollTop(el) {
+  if (!el) return;
+  el.scrollTop = 0;
+  requestAnimationFrame(() => {
+    el.scrollTop = 0;
+  });
 }
 
 function closeEditor() {

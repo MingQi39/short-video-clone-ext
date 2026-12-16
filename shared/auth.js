@@ -38,6 +38,19 @@ export function isLoggedIn(settings) {
   return Boolean(String(settings?.authAccessToken || "").trim());
 }
 
+/** 上次成功登录的用户名。当前会话名优先于更早记住的名字。 */
+export function rememberedUsername(settings) {
+  return (
+    String(settings?.authUserName || "").trim() ||
+    String(settings?.authUsernameRemember || "").trim()
+  );
+}
+
+function rememberedUsernamePatch(settings) {
+  const name = rememberedUsername(settings);
+  return name ? { authUsernameRemember: name } : {};
+}
+
 /** 刷新 access token；失败时清空登录态 */
 export async function refreshSession(
   settings,
@@ -71,6 +84,7 @@ export async function refreshSession(
         authUserId: null,
         authUserName: "",
         syncEnabled: false,
+        ...rememberedUsernamePatch(settings),
       },
       storage
     );
@@ -181,6 +195,7 @@ export async function logoutAccount(storage = globalThis.chrome?.storage?.local)
       authUserId: null,
       authUserName: "",
       syncEnabled: false,
+      ...rememberedUsernamePatch(settings),
     },
     storage
   );
