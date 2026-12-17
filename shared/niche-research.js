@@ -1,6 +1,7 @@
 /** 赛道热门做法：先搜抖音/小红书，归纳后入库；同一赛道再用库存对照并更新。 */
 
-export const NICHE_RESEARCH_TTL_MS = 12 * 60 * 60 * 1000;
+/** 热门做法没必要每半天花一次模型费；手动“重新学习”仍可强制刷新。 */
+export const NICHE_RESEARCH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const EMPTY_NICHE_PRACTICE = "暂无赛道热门做法";
 export const NICHE_RESEARCH_STORAGE_KEY = "nicheResearch";
 

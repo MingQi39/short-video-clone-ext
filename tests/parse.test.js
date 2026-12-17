@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { needsFormatRepair, parseGenerationOutput } from "../shared/parse.js";
-import { buildChatCompletionsUrl } from "../shared/llm.js";
+import { buildChatCompletionsUrl, buildChatRequestBody } from "../shared/llm.js";
 
 const SAMPLE = `## 爆款拆解
 因为开头反差强。
@@ -119,15 +119,26 @@ describe("parseGenerationOutput", () => {
     assert.equal(r.scripts[0].hook, "你好");
   });
 
-  it("asks to repair when scripts or cover prompts are missing", () => {
+  it("asks to repair only when structured scripts are missing", () => {
     assert.equal(needsFormatRepair(parseGenerationOutput("# 标题优化\n3选1")), true);
     assert.equal(
       needsFormatRepair(
         parseGenerationOutput("## 文案 1\n字幕文案：只有口播\n抖音标题：题")
       ),
-      true
+      false
     );
     assert.equal(needsFormatRepair(parseGenerationOutput(SAMPLE)), false);
+  });
+
+  it("fills cover prompts locally without another model call", () => {
+    const r = parseGenerationOutput(
+      "## 文案 1\n字幕文案：口播\n抖音标题：标题\n封面主文案：熬夜的人先看这杯",
+      { platform: "xhs", niche: "不露脸饮品" }
+    );
+    assert.match(r.scripts[0].coverPrompt, /3:4/);
+    assert.match(r.scripts[0].coverPrompt, /熬夜的人先看这杯/);
+    assert.match(r.scripts[0].coverPrompt, /不要增加人物/);
+    assert.match(r.scripts[0].coverPromptWide, /16:9/);
   });
 
   it("keeps the old cover headline label", () => {
@@ -136,6 +147,28 @@ describe("parseGenerationOutput", () => {
 `;
     const r = parseGenerationOutput(raw);
     assert.equal(r.scripts[0].coverHeadline, "3块奶茶");
+  });
+});
+
+describe("buildChatRequestBody", () => {
+  it("turns off DeepSeek thinking so reasoning tokens are not billed", () => {
+    const body = buildChatRequestBody({
+      model: "deepseek-flash",
+      messages: [{ role: "user", content: "写一条口播" }],
+      temperature: 0.8,
+      maxTokens: 3000,
+    });
+    assert.deepEqual(body.thinking, { type: "disabled" });
+    assert.equal(body.max_tokens, 3000);
+  });
+
+  it("leaves other providers unchanged", () => {
+    const body = buildChatRequestBody({
+      model: "gpt-4o-mini",
+      messages: [],
+      temperature: 0.2,
+    });
+    assert.equal(body.thinking, undefined);
   });
 });
 

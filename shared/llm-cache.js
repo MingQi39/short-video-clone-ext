@@ -24,11 +24,12 @@ export async function sha256Hex(text) {
   return createHash("sha256").update(raw, "utf8").digest("hex");
 }
 
-/** 同一模型 + 温度 + 完整 messages 命中同一条缓存 */
-export async function llmCacheKey({ model, temperature = 0.8, messages } = {}) {
+/** 同一模型 + 温度 + 输出上限 + 完整 messages 命中同一条缓存 */
+export async function llmCacheKey({ model, temperature = 0.8, maxTokens, messages } = {}) {
   const normalized = {
     model: String(model || "").trim(),
     temperature: Number(temperature),
+    maxTokens: Number(maxTokens) || 0,
     messages: (messages || []).map((m) => ({
       role: String(m?.role || ""),
       content: String(m?.content || ""),

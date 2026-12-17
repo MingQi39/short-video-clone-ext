@@ -40,9 +40,9 @@ describe("choosePolishedRaw", () => {
     assert.match(choosePolishedRaw(before, after), /没按，也没扶/);
   });
 
-  it("falls back when the polish drops a cover prompt or a script", () => {
+  it("accepts locally fillable cover prompts but falls back when scripts disappear", () => {
     const droppedCover = before.replace(/生图提示词：[\s\S]*横版生图提示词：[\s\S]*$/, "生图提示词：\n");
-    assert.equal(choosePolishedRaw(before, droppedCover), before);
+    assert.equal(choosePolishedRaw(before, droppedCover), droppedCover);
     assert.equal(choosePolishedRaw(before, "改坏了，没有字段"), before);
   });
 });

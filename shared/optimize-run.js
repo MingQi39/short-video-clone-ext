@@ -1,5 +1,4 @@
 import { parseGenerationOutput } from "./parse.js";
-import { polishCompleteRaw } from "./deai-pass.js";
 import {
   buildBatchOptimizeScriptsPrompt,
   buildRegenerateScriptPrompt,
@@ -16,7 +15,7 @@ import {
 export const OPTIMIZE_SYSTEM =
   "你是短视频文案优化助手：根据评审扣分原因针对性补强，严格按用户要求的字段名与结构输出，不要输出推理过程。把文案改成能念的人话，不要把评审词和镜头指令写进去。一次改多条时，不要收成同一个句式。用户写了这次怎么改时，那是改法不是台词：按主题重写，不要把说明原句或被否定的例子抄进成稿，也不要只在旧故事里嵌几个新词。";
 
-export const MAX_OPTIMIZE_ROUNDS = 3;
+export const MAX_OPTIMIZE_ROUNDS = 2;
 
 export function optimizeTemperature(round) {
   if (round <= 1) return 0.7;
@@ -88,9 +87,8 @@ export async function rewriteOptimizedScripts({
     temperature: optimizeTemperature(round),
     round,
   });
-  const spokenRaw = await polishCompleteRaw({ complete, raw, durationSec, niche, optimizeNote });
 
-  const parsed = parseGenerationOutput(spokenRaw);
+  const parsed = parseGenerationOutput(raw, { platform, niche });
   const keepGaps = !String(optimizeNote || "").trim();
   const out = [];
   for (const item of list) {
@@ -106,7 +104,7 @@ export async function rewriteOptimizedScripts({
 
 /**
  * 和创作页同一套：写了修改说明时，第一轮有正文就换上；
- * 之后每轮只留分数更高的，不过线就换讲法，最多 3 轮。
+ * 之后只再留一轮分数更高的。不过线就停，避免一次点选打出很多轮模型。
  */
 export async function runScriptOptimizeLoop({
   items,

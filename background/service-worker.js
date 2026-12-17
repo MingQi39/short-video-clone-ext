@@ -8,7 +8,6 @@ import {
   resolveApiBaseUrl,
 } from "../shared/settings.js";
 import { buildFormatRepairPrompt, buildGenerationPrompt } from "../shared/prompt.js";
-import { polishCompleteRaw } from "../shared/deai-pass.js";
 import {
   buildShootCompliancePrompt,
   collectScriptNoteMisses,
@@ -33,7 +32,6 @@ import { extractReusableKnowledge } from "../shared/analysis.js";
 import { attachViralScores, scoreScriptsWithModel } from "../shared/viral-score.js";
 import { mergeViralScores } from "../shared/parse-score.js";
 import {
-  mergeParallelOptimizeResults,
   rewriteOptimizedScripts,
   runScriptOptimizeLoop,
 } from "../shared/optimize-run.js";
@@ -494,7 +492,7 @@ async function repairUnstructuredOutput({
       temperature: 0.3,
       cache: { settings },
     });
-    const repaired = parseGenerationOutput(repairRaw);
+    const repaired = parseGenerationOutput(repairRaw, { platform, niche });
     if (!repaired.scripts?.length) {
       return { ...parsed, formatRepairFailed: true };
     }
@@ -568,13 +566,13 @@ function shootRepairKeepsScripts(before, after) {
 }
 
 /** 生成稿的标题没带上微调点名的字时，最多再改两版。改坏了就留上一版。 */
-async function enforceShootCompliance(parsed, { settings, apiBaseUrl, promptOverride }) {
+async function enforceShootCompliance(parsed, { settings, apiBaseUrl, promptOverride, platform, niche }) {
   const checks = extractOptimizeNoteChecks(promptOverride);
   if (!checks.titleMustInclude.length && !checks.themeMustInclude.length && !checks.bannedPhrases.length) {
     return parsed;
   }
   let current = parsed;
-  for (let round = 0; round < 2; round += 1) {
+  for (let round = 0; round < 1; round += 1) {
     const misses = collectScriptNoteMisses(current.scripts, checks);
     if (!misses.length) return current;
     publishNicheStatus(round === 0 ? "标题还没按微调写上，正在改…" : "标题还是没带上，再改一版…");
@@ -601,7 +599,7 @@ async function enforceShootCompliance(parsed, { settings, apiBaseUrl, promptOver
         temperature: 0.4,
         cache: { settings, force: true },
       });
-      const next = parseGenerationOutput(fixedRaw);
+      const next = parseGenerationOutput(fixedRaw, { platform, niche });
       if (!shootRepairKeepsScripts(current, next)) break;
       const nextMisses = collectScriptNoteMisses(next.scripts, checks);
       if (noteMissCount(nextMisses) >= noteMissCount(misses)) break;
@@ -683,48 +681,20 @@ async function handleGenerate(payload) {
     settings,
     apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
     raw,
-    parsed: parseGenerationOutput(raw),
+    parsed: parseGenerationOutput(raw, { platform: page.platform, niche }),
     platform: page.platform,
     niche,
     durationSec: check.durationSec,
     promptOverride: payload.promptOverride,
   });
 
-  if (parsed.scripts?.length && !needsFormatRepair(parsed)) {
-    publishNicheStatus("正在去掉工整和空话…");
-    const sourceRaw = parsed.rawModelOutput || raw;
-    const polishedRaw = await polishCompleteRaw({
-      raw: sourceRaw,
-      durationSec: check.durationSec,
-      niche,
-      optimizeNote: payload.promptOverride,
-      complete: ({ messages, temperature }) =>
-        chatCompletions({
-          apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
-          apiKey: settings.apiKey,
-          model: settings.model,
-          messages,
-          temperature,
-          cache: { settings },
-        }),
-    });
-    if (polishedRaw && polishedRaw !== sourceRaw) {
-      const next = parseGenerationOutput(polishedRaw);
-      parsed = {
-        ...parsed,
-        ...next,
-        deaiPolished: true,
-        formatRepaired: parsed.formatRepaired,
-        formatRepairFailed: parsed.formatRepairFailed,
-      };
-    }
-  }
-
   if (parsed.scripts?.length) {
     parsed = await enforceShootCompliance(parsed, {
       settings,
       apiBaseUrl: check.apiBaseUrl || settings.apiBaseUrl,
       promptOverride: payload.promptOverride,
+      platform: page.platform,
+      niche,
     });
   }
 
@@ -887,66 +857,19 @@ async function handleRegenerateScripts(payload) {
 
   // 没写修改说明时，只接受分数严格更高的版本。
   // 写了说明时，第一轮只要新稿有正文就换上，免得「不要有过节」被分数门退回原文。
-  // 之后每轮仍按分数留下更高的那版，并换一个讲法，直到过线或满 3 轮。
-  // 多条分开跑：每一条自己的改写和打分结束就先通知界面，不必等最慢的那条。
+  // 不过线最多再写一轮。
+  // 多条合在一轮里写和评。原来逐条并发会把 N 条放大成 N×2×轮数次模型调用。
   const followNote = Boolean(String(ctx.optimizeNote || "").trim());
-  const total = items.length;
-  let finished = 0;
-  const publishFinished = (lead, extra) => {
-    finished += 1;
-    if (total <= 1) return;
-    const left = total - finished;
-    publishOptimizeStatus(left ? `${lead}，还有 ${left} 条在写` : lead, extra);
-  };
-
-  const outcomes = await Promise.all(
-    items.map(async (item) => {
-      try {
-        const result = await runScriptOptimizeLoop({
-          items: [item],
-          minViralScore: ctx.minViralScore,
-          followNote,
-          optimizeNote: ctx.optimizeNote,
-          shootNote: ctx.promptOverride,
-          onStatus: (text) => {
-            if (total === 1) publishOptimizeStatus(text);
-          },
-          rewrite: rewriteForContext(ctx),
-          score: (scripts) => scoreOptimizedScripts(ctx, scripts),
-        });
-        publishFinished(`文案 ${item.script.index} 已改完`, {
-          items: [
-            {
-              script: result.scripts?.[0] || item.script,
-              result: result.optimization?.results?.[0],
-            },
-          ],
-        });
-        return { ok: true, result };
-      } catch (error) {
-        const message = String(error?.message || error);
-        const before = Number.isInteger(item.script.viralScore) ? item.script.viralScore : null;
-        publishFinished(`文案 ${item.script.index} 改写失败`, {
-          items: [
-            {
-              script: item.script,
-              result: {
-                index: item.script.index,
-                before,
-                after: before,
-                candidate: null,
-                kept: true,
-                error: message,
-              },
-            },
-          ],
-        });
-        return { ok: false, error: message, script: item.script };
-      }
-    })
-  );
-
-  return mergeParallelOptimizeResults(outcomes, ctx.minViralScore);
+  return runScriptOptimizeLoop({
+    items,
+    minViralScore: ctx.minViralScore,
+    followNote,
+    optimizeNote: ctx.optimizeNote,
+    shootNote: ctx.promptOverride,
+    onStatus: publishOptimizeStatus,
+    rewrite: rewriteForContext(ctx),
+    score: (scripts) => scoreOptimizedScripts(ctx, scripts),
+  });
 }
 
 async function resolveAsrTabId(payload = {}) {

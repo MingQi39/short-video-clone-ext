@@ -234,7 +234,7 @@ async function reviseCurrentFavorite() {
   if (button) button.disabled = true;
   if (noteEl) noteEl.disabled = true;
   if (button) button.textContent = "正在改写并打分…";
-  setReviseStatus("第 1/3 轮：按扣分原因重写…", "busy");
+  setReviseStatus("第 1/2 轮：按扣分原因重写…", "busy");
   try {
     const res = await chrome.runtime.sendMessage({
       type: MSG.REGENERATE_SCRIPTS,

@@ -84,6 +84,65 @@ function hasAnyField(fields) {
   return Object.values(fields).some((v) => String(v || "").trim());
 }
 
+function coverAspect(platform) {
+  const p = String(platform || "").toLowerCase();
+  return p === "xhs" || p === "xiaohongshu" || p === "小红书" ? "3:4" : "9:16";
+}
+
+function localCoverPrompts(script, { platform, niche } = {}) {
+  const headline =
+    String(script?.coverHeadline || script?.douyinTitle || "这条视频的重点")
+      .replace(/[「」]/g, "")
+      .trim()
+      .slice(0, 24);
+  const aspect = coverAspect(platform);
+  const faceless = /不露脸|无露脸|不出镜/.test(String(niche || ""));
+  if (faceless) {
+    return {
+      coverPrompt: `一张${aspect}竖版封面，使用我的原图，保持原物件和拍摄现场。
+
+主体放在画面下半，保留上方留白。不要增加人物，不要换背景。
+
+上方只写「${headline}」，用大号粗黑体，可以折成两行。不要再写第二句。
+
+不要水印，不要播放按钮，不要别的文字。不要棚拍，不要精修摆拍，不要广告感。`,
+      coverPromptWide: `一张16:9横版封面，使用我的原图，保持原物件和拍摄现场。
+
+主体放在画面左侧，右侧留白。不要增加人物，不要换背景。
+
+右侧只写「${headline}」，用大号粗黑体，可以折成两行。不要再写第二句。
+
+不要水印，不要播放按钮，不要别的文字。不要棚拍，不要精修摆拍，不要广告感。`,
+    };
+  }
+  return {
+    coverPrompt: `一张${aspect}竖版封面，使用我的照片，保持我的脸。
+
+我半身在画面下半，正视镜头，用自然表情和手势指向上方留白。不要改我的脸、发型和衣服，不要换背景。
+
+上方只写「${headline}」，用大号粗黑体，可以折成两行。不要再写第二句。
+
+不要水印，不要播放按钮，不要别的文字。不要磨皮，不要棚拍，不要精修摆拍，不要广告感。`,
+    coverPromptWide: `一张16:9横版封面，使用我的照片，保持我的脸。
+
+我半身在画面左侧，正视镜头，用自然表情和手势指向右侧留白。不要改我的脸、发型和衣服，不要换背景。
+
+右侧只写「${headline}」，用大号粗黑体，可以折成两行。不要再写第二句。
+
+不要水印，不要播放按钮，不要别的文字。不要磨皮，不要棚拍，不要精修摆拍，不要广告感。`,
+  };
+}
+
+export function fillLocalCoverPrompts(script, options = {}) {
+  const generated = localCoverPrompts(script, options);
+  return {
+    ...script,
+    coverSubline: String(script?.coverSubline || "").trim() || "无",
+    coverPrompt: String(script?.coverPrompt || "").trim() || generated.coverPrompt,
+    coverPromptWide: String(script?.coverPromptWide || "").trim() || generated.coverPromptWide,
+  };
+}
+
 function extractScriptBlocks(text) {
   const blocks = [];
   // ## 文案1 / ## 文案 1 / ### 文案一 / **文案 1**
@@ -99,7 +158,7 @@ function extractScriptBlocks(text) {
   return blocks;
 }
 
-export function parseGenerationOutput(raw) {
+export function parseGenerationOutput(raw, options = {}) {
   const text = String(raw || "");
   const analysisMatch = text.match(
     /(?:#{1,3}\s*)?爆款拆解\s*([\s\S]*?)(?=(?:#{1,3}\s*)?文案\s*[1-5一二三四五]|$)/
@@ -116,7 +175,7 @@ export function parseGenerationOutput(raw) {
       const body = String(block.body || "").trim();
       if (body) fields = { ...emptyFields(), subtitleScript: body };
     }
-    scripts.push({ index: block.index, ...fields });
+    scripts.push(fillLocalCoverPrompts({ index: block.index, ...fields }, options));
   }
 
   scripts.sort((a, b) => a.index - b.index);
@@ -128,16 +187,8 @@ export function parseGenerationOutput(raw) {
   };
 }
 
-function hasCoverPrompt(script) {
-  return Boolean(
-    String(script?.coverPrompt || "").trim() ||
-      String(script?.coverPromptWide || "").trim()
-  );
-}
-
-/** 没有文案，或五条都没有封面提示词时，评分和复制按钮都挂不上去 */
+/** 封面提示词由本地补齐；只有完全没有结构化文案时才需要再调模型修格式。 */
 export function needsFormatRepair(parsed) {
   const scripts = Array.isArray(parsed?.scripts) ? parsed.scripts : [];
-  if (!scripts.length) return true;
-  return scripts.every((script) => !hasCoverPrompt(script));
+  return !scripts.length;
 }

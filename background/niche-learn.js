@@ -173,6 +173,7 @@ export async function ensureNicheBrief({
             content: buildNicheResearchPrompt({ niche: name, prior, samples }),
           },
         ],
+        maxTokens: 1800,
         cache: { settings },
       });
     },

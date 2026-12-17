@@ -61,7 +61,7 @@ describe("runScriptOptimizeLoop", () => {
           viralReason: "还差一口",
         })),
     });
-    assert.equal(round, 3);
+    assert.equal(round, 2);
     assert.equal(result.scripts[0].subtitleScript, "第2稿口播");
     assert.equal(result.scripts[0].viralScore, 70);
     assert.equal(result.optimization.results[0].candidate, 70);
@@ -214,15 +214,7 @@ describe("rewriteOptimizedScripts", () => {
     let prompt = "";
     const scripts = await rewriteOptimizedScripts({
       complete: async ({ messages, temperature }) => {
-        const text = messages.map((message) => message.content).join("\n");
-        if (text.includes("破工整")) {
-          assert.equal(temperature, 0.3);
-          return `## 文案 1
-字幕文案：晚饭只做两道菜，第三天就不想再点外卖
-反差钩子：少做一道，反而吃完了
-抖音标题：晚饭只做两道菜`;
-        }
-        prompt = text;
+        prompt = messages.map((message) => message.content).join("\n");
         assert.equal(temperature, 0.7);
         return `## 文案 1
 字幕文案：晚饭只做两道菜，第三天就不想再点外卖

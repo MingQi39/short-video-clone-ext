@@ -48,10 +48,6 @@ function formatScriptBlock(s) {
     `抖音标题：${s.douyinTitle || ""}`,
     `抖音描述：${s.douyinDescription || ""}`,
     `抖音话题：${s.douyinTopics || ""}`,
-    `封面主文案：${s.coverHeadline || ""}`,
-    `封面副文案：${s.coverSubline || ""}`,
-    `生图提示词：${s.coverPrompt || ""}`,
-    `横版生图提示词：${s.coverPromptWide || ""}`,
   ];
   return lines.join("\n");
 }
@@ -184,7 +180,9 @@ ${OPTIMIZE_RULES}
 
 只写「封面主文案」。
 
-不要水印，不要别的文字。`;
+不要水印，不要别的文字。
+
+成本规则（优先于上面的旧格式示例）：只输出到「封面副文案：无」为止，不要输出两种生图提示词，插件会在本地补齐。`;
 
 function batchOpening(count, items, minViralScore) {
   const n = String(count);
@@ -235,7 +233,9 @@ ${OPTIMIZE_RULES}
 
 只写「封面主文案」。
 
-不要水印，不要别的文字。`;
+不要水印，不要别的文字。
+
+成本规则（优先于上面的旧格式示例）：每条只输出到「封面副文案：无」为止，不要输出两种生图提示词，插件会在本地补齐。`;
 
 function withNichePractice(text, nichePractice) {
   const block = String(nichePractice || "").trim();

@@ -161,7 +161,7 @@ describe("resolveNicheBrief", () => {
     let saved = null;
     const prior = {
       summary: "## 标题\n上一版句式：数字加结果",
-      updatedAt: "2026-12-10T00:00:00.000Z",
+      updatedAt: "2026-12-01T00:00:00.000Z",
       searchCount: 2,
       samples: [],
     };

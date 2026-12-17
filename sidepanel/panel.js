@@ -1444,7 +1444,7 @@ function scriptCardHtml(s, minScore, displayRank) {
             hasScore
               ? `<button type="button" class="script-card-regen script-row-regen ${optimizing ? "is-busy" : ""}" data-index="${s.index}" title="${escapeHtml(
                   fail
-                    ? `未达 ${minScore} 分。先重写一次，不过线就换角度再试，最多 3 轮，留下分数最高的`
+                    ? `未达 ${minScore} 分。先重写一次，不过线再换个角度，最多 2 轮，留下分数更高的`
                     : `已达 ${minScore} 分。再写一版，分数更高才换上`
                 )}" aria-label="重新生成文案 ${s.index}" ${runLocked ? "disabled" : ""}>↻</button>`
               : ""
@@ -1777,7 +1777,7 @@ async function optimizeScripts(indices) {
     message:
       unique.length > 1
         ? `正在分别改写 ${unique.length} 条，完成一条就先显示`
-        : "第 1/3 轮：按扣分原因重写…",
+        : "第 1/2 轮：按扣分原因重写…",
     ok: true,
   };
   renderResult(lastGenerateResult);

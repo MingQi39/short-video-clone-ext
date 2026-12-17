@@ -462,7 +462,9 @@ ___SPOKEN_LENGTH_BLOCK___
 
 不要水印，不要别的文字。
 
-按同样字段继续写完 ## 文案 2、## 文案 3、## 文案 4、## 文案 5。`;
+按同样字段继续写完 ## 文案 2、## 文案 3、## 文案 4、## 文案 5。
+
+成本规则（优先于上面的旧格式示例）：每条只输出到「封面副文案：无」为止，不要输出两种生图提示词，插件会在本地补齐。`;
   return injectSpokenLengthBlock(
     injectUserShootBlock(
       injectCreatorSupplement(applySpokenNiche(applyFacelessNiche(prompt, niche), niche), settings),

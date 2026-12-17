@@ -39,6 +39,7 @@ export async function scoreScriptsWithModel({
     signal,
     // 评分需要稳定可复现，避免同一文案每次分数大幅漂移
     temperature: 0.1,
+    maxTokens: 1200,
     cache: settings ? { settings, meta: scoreCacheMeta } : undefined,
   });
 

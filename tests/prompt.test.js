@@ -251,17 +251,14 @@ describe("builtin prompt reusable knowledge", () => {
     assert.match(BUILTIN_PROMPT, /可复用经验/);
     assert.match(BUILTIN_PROMPT, /失效边界/);
     assert.match(BUILTIN_PROMPT, /生图提示词/);
-    assert.match(BUILTIN_PROMPT, /即梦/);
+    assert.match(BUILTIN_PROMPT, /封面提示词由插件补/);
     assert.match(BUILTIN_PROMPT, /8 到 16 个字/);
     assert.match(BUILTIN_PROMPT, /数字加痛点/);
     assert.match(BUILTIN_PROMPT, /利益加结果/);
     assert.match(BUILTIN_PROMPT, /场景加人群/);
     assert.match(BUILTIN_PROMPT, /面试官怕你问的三个问题/);
-    assert.match(BUILTIN_PROMPT, /不要水印/);
-    assert.match(BUILTIN_PROMPT, /使用我的照片，保持我的脸/);
-    assert.match(BUILTIN_PROMPT, /不要写背景/);
+    assert.match(BUILTIN_PROMPT, /不要输出「生图提示词」/);
     assert.match(BUILTIN_PROMPT, /横版生图提示词/);
-    assert.match(BUILTIN_PROMPT, /16:9/);
     assert.match(BUILTIN_PROMPT, /我的实测/);
     assert.match(BUILTIN_PROMPT, /优先沿用/);
     assert.match(BUILTIN_PROMPT, /改进建议/);
@@ -277,7 +274,6 @@ describe("builtin prompt reusable knowledge", () => {
     assert.match(BUILTIN_PROMPT, /劝你冬天别买这款保温杯/);
     assert.match(BUILTIN_PROMPT, /可以转给总说你房间乱的室友/);
     assert.match(BUILTIN_PROMPT, /不要编架/);
-    assert.match(BUILTIN_PROMPT, /不要磨皮/);
     assert.doesNotMatch(BUILTIN_PROMPT, /一位约28岁的中国女性，白衬衫，半身/);
   });
 });
@@ -341,7 +337,8 @@ describe("prompt tweak and format repair", () => {
     assert.match(p, /标题优化/);
     assert.match(p, /能直接念的人话/);
     assert.match(p, /240到300个汉字/);
-    assert.match(p, /使用我的照片，保持我的脸/);
+    assert.match(p, /插件会在本地补齐/);
+    assert.match(p, /不要输出两种生图提示词/);
     assert.doesNotMatch(p, /___USER_SHOOT_BLOCK___/);
     assert.doesNotMatch(p, /本次实际拍摄/);
   });
@@ -422,8 +419,8 @@ describe("faceless niche", () => {
     });
     assert.match(p, /赛道画面/);
     assert.match(p, /禁止「有人」/);
-    assert.match(p, /画面里没有人/);
-    assert.match(p, /怕苦的人也能喝完这一杯/);
+    assert.match(p, /没有出镜的人/);
+    assert.match(p, /封面主文案/);
     assert.match(p, /douyin/);
     assert.doesNotMatch(p, /使用我的照片，保持我的脸/);
     assert.doesNotMatch(p, /我怎么出镜/);
@@ -438,7 +435,8 @@ describe("faceless niche", () => {
       durationSec: 30,
       playbookSummary: "",
     });
-    assert.match(p, /使用我的照片，保持我的脸/);
+    assert.match(p, /封面提示词由插件补/);
+    assert.match(p, /不要输出「生图提示词」/);
     assert.doesNotMatch(p, /## 赛道画面/);
   });
 

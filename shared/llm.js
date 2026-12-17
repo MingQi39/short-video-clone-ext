@@ -10,6 +10,16 @@ export function buildChatCompletionsUrl(apiBaseUrl) {
   return `${base}/chat/completions`;
 }
 
+/** DeepSeek 默认思考，思考 token 按输出计费。文案生成关掉。 */
+export function buildChatRequestBody({ model, messages, temperature, maxTokens }) {
+  const body = { model, messages, temperature };
+  if (Number.isInteger(maxTokens) && maxTokens > 0) body.max_tokens = maxTokens;
+  if (String(model || "").toLowerCase().startsWith("deepseek")) {
+    body.thinking = { type: "disabled" };
+  }
+  return body;
+}
+
 /**
  * @param {object} params
  * @param {object} [params.cache] - `{ settings, force?, meta? }` 开启本机/云端 LLM 结果缓存
@@ -21,10 +31,11 @@ export async function chatCompletions({
   messages,
   signal,
   temperature = 0.8,
+  maxTokens = 12000,
   cache,
 }) {
   const cacheKey = cache?.settings
-    ? await llmCacheKey({ model, temperature, messages })
+    ? await llmCacheKey({ model, temperature, maxTokens, messages })
     : "";
   if (cacheKey && cache?.settings && !cache.force) {
     const hit = await resolveLlmCache(cacheKey, cache.settings);
@@ -44,7 +55,7 @@ export async function chatCompletions({
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`,
     },
-    body: JSON.stringify({ model, messages, temperature }),
+    body: JSON.stringify(buildChatRequestBody({ model, messages, temperature, maxTokens })),
     signal,
   });
   if (!res.ok) {
@@ -54,6 +65,9 @@ export async function chatCompletions({
   const data = await res.json();
   const content = data?.choices?.[0]?.message?.content;
   if (!content) throw new Error("API 返回缺少 choices[0].message.content");
+  if (cache?.meta && typeof cache.meta === "object" && data?.usage) {
+    cache.meta.usage = data.usage;
+  }
 
   if (cacheKey && cache?.settings) {
     await persistLlmCache(cacheKey, { text: content }, cache.settings);
