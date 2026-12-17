@@ -96,8 +96,13 @@ export async function mirrorAuthToSync(
   }
 
   const patch = pickAuthPatch(partial);
-  if (!patch) return;
-  await syncStorage.set(patch);
+  if (patch) {
+    await syncStorage.set(patch);
+    return;
+  }
+
+  const remembered = rememberPatch(partial);
+  if (remembered && syncStorage.set) await syncStorage.set(remembered);
 }
 
 export function isAuthPatch(partial) {

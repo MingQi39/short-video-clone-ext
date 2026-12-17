@@ -58,6 +58,7 @@ import {
   commentTreeToText,
   formatCommentTreeForPrompt,
 } from "../shared/comments.js";
+import { createGenerateFlights } from "../shared/generate-flight.js";
 
 const $ = (id) => document.getElementById(id);
 const statusEl = $("status");
@@ -109,8 +110,13 @@ let minViralScoreUserSet = false;
 let publishedWorks = [];
 /** 已收藏的生成文案 */
 let favoriteScripts = [];
-/** 生成/ASR 进行中时勿被 tab 同步误解开 disabled */
-let generateInFlight = false;
+/**
+ * 分析生成按发起时的页面加锁。
+ * 切到别的作品后，新页面的按钮要能点；旧任务结束时写回原来那一页。
+ */
+const generateFlights = createGenerateFlights();
+/** 切走之后才跑完的生成结果。写缓存和切页保存会抢同一页，这里先记在内存里。 */
+const parkedGenerations = new Map();
 let asrInFlight = false;
 
 const FIELD_MAP = {
@@ -204,7 +210,9 @@ function showAsrProgress(view) {
 }
 
 chrome.runtime.onMessage.addListener((msg) => {
-  if (msg?.type === MSG.NICHE_RESEARCH_STATUS && msg.text) setStatus(msg.text);
+  if (msg?.type === MSG.NICHE_RESEARCH_STATUS && msg.text && generateFlights.isLocked(currentPageKey)) {
+    setStatus(msg.text);
+  }
   if (msg?.type === MSG.ASR_PROGRESS) showAsrProgress(msg);
   if (msg?.type === MSG.OPTIMIZE_STATUS && optimizeRun?.phase === "running") {
     if (Array.isArray(msg.items) && msg.items.length) {
@@ -399,6 +407,18 @@ async function persistNow() {
     } catch {
       /* 读缓存失败时仍保存当前工作区 */
     }
+    try {
+      // 切页和生成收尾会同时写同一页。写之前再并一次，避免把刚写回的拆解盖掉。
+      const latest = await loadBestCachedPage(
+        lastUrl,
+        undefined,
+        workspace.contentId || ""
+      );
+      workspace = mergeWorkspaceKeepGeneration(latest?.workspace, workspace);
+    } catch {
+      /* 再用刚才合并好的工作区 */
+    }
+    workspace = mergeParkedGeneration(lastUrl, workspace.contentId || "", workspace);
     jobs.push(saveCachedPage(lastUrl, workspace));
   }
   return Promise.all(jobs)
@@ -557,11 +577,60 @@ async function getActiveTabInfo() {
   return null;
 }
 
-function releaseToolbarLocks() {
+function syncGenerateButton() {
   const gen = $("btn-generate");
+  if (!gen) return;
+  const busy = generateFlights.isLocked(currentPageKey);
+  gen.disabled = busy;
+  if (busy) gen.setAttribute("aria-busy", "true");
+  else gen.removeAttribute("aria-busy");
+}
+
+function releaseToolbarLocks() {
+  syncGenerateButton();
   const asr = $("btn-asr");
-  if (gen && !generateInFlight) gen.disabled = false;
   if (asr && !asrInFlight) asr.disabled = false;
+}
+
+function showGenerateStillRunning() {
+  if (!generateFlights.isLocked(currentPageKey) || !statusEl) return;
+  statusEl.textContent = "这条还在生成，完成后会显示在这里。";
+  statusEl.className = "";
+  statusEl.id = "status";
+}
+
+function parkGeneration(flight, patch) {
+  if (!flight?.pageKey) return;
+  parkedGenerations.set(flight.pageKey, patch);
+}
+
+function mergeParkedGeneration(url, contentId, workspace, pageKey = "") {
+  const key = pageKey || pageKeyFor(url, contentId);
+  const parked = key ? parkedGenerations.get(key) : null;
+  if (!parked) return workspace;
+  const next = { ...(workspace || {}), ...parked };
+  return generationScore(next) >= generationScore(workspace) ? next : workspace;
+}
+
+function applyParkedGeneration(pageKey) {
+  const parked = pageKey ? parkedGenerations.get(pageKey) : null;
+  if (!parked) return false;
+  if (parked.generateResult) {
+    const currentScore = generationScore({
+      generateResult: lastGenerateResult,
+      analysisText: lastAnalysisText,
+      rawOutput: lastRawOutput,
+    });
+    if (generationScore(parked) <= currentScore) return false;
+    applyGenerateSuccess(parked.generateResult);
+    return true;
+  }
+  if (!parked.statusText || !statusEl || generateFlights.isLocked(pageKey)) return false;
+  statusEl.textContent = parked.statusText;
+  statusEl.className = parked.statusKind || "";
+  statusEl.id = "status";
+  if (parked.statusKind) statusEl.classList.add(parked.statusKind);
+  return true;
 }
 
 function pageKeyFor(url, contentId = "") {
@@ -591,10 +660,12 @@ async function switchToActiveUrl(active) {
     lastUrl = active.url || lastUrl;
     lastPlatform = active.platform || lastPlatform;
     if (liveContentId) lastContentId = liveContentId;
+    syncGenerateButton();
     return false;
   }
 
-  releaseToolbarLocks();
+  // 先换页面身份，进行中的生成就不会画到新页面上。按钮等作品区换完再放开。
+  currentPageKey = nextKey;
 
   if (lastUrl && (pageRead || hasPageContent())) {
     await persistNow();
@@ -622,7 +693,10 @@ async function switchToActiveUrl(active) {
   if (!lastGenerateResult?.scripts?.length && (lastUrl || lastDraftId)) {
     await restoreGenerationFromPlaybook();
   }
+  applyParkedGeneration(nextKey);
   await persistNow();
+  showGenerateStillRunning();
+  releaseToolbarLocks();
   return true;
 }
 
@@ -2177,6 +2251,83 @@ $("btn-asr").addEventListener("click", async (ev) => {
   await runAsr({ force: Boolean(ev.altKey) });
 });
 
+function describeGenerateOutcome(result) {
+  let doneMsg = `生成完成（时长 ${result.durationSec}s）`;
+  if (result.nicheResearch?.note) doneMsg += `；${result.nicheResearch.note}`;
+  if (result.generationCached || result.scoreCached) {
+    const parts = [];
+    if (result.generationCached) {
+      parts.push(
+        result.generationCacheSource === "cloud"
+          ? "拆解/文案已复用云端缓存"
+          : "拆解/文案已复用本地缓存"
+      );
+    }
+    if (result.scoreCached) {
+      parts.push(
+        result.scoreCacheSource === "cloud"
+          ? "评分已复用云端缓存"
+          : "评分已复用本地缓存"
+      );
+    }
+    if (parts.length) doneMsg += `；${parts.join("，")}（未重复调用模型）`;
+  }
+  if (result.formatRepaired) {
+    doneMsg += "；已把跑偏的原文整理回带封面提示词的文案";
+  } else if (result.formatRepairFailed && result.scripts?.length) {
+    doneMsg += "；封面提示词仍没有解析出来";
+  }
+  let kind = "ok";
+  if (result.scripts?.length) {
+    if (result.viralScoringOk === false) {
+      doneMsg += `；爆款评分失败：${result.viralScoringError || "请稍后重试"}`;
+      kind = "error";
+    } else if (result.viralScoringOk) {
+      doneMsg += "；已为文案预测爆款概率";
+    }
+  } else {
+    doneMsg += "；模型没有按文案结构输出，评分和封面提示词没有生成";
+    kind = "error";
+  }
+  return { text: doneMsg, kind };
+}
+
+function applyGenerateSuccess(result) {
+  lastDraftId = result.draftId;
+  lastDraftConfirmed = false;
+  optimizeRun = null;
+  optimizeMarks = new Map();
+  pickedScriptIndices = null;
+  updatePlaybookDraftCallout();
+  if (result?.minViralScore != null && $("field-min-viral-score")) {
+    $("field-min-viral-score").value = String(result.minViralScore);
+  }
+  renderResult(result);
+  const outcome = describeGenerateOutcome(result);
+  setStatus(outcome.text, outcome.kind);
+  return outcome;
+}
+
+/** 用户已经切走时，把生成结果写回发起那一页的缓存，不覆盖当前页面。 */
+async function rememberGenerateOnPage(flight, patch) {
+  if (!flight?.url) return;
+  let workspace = {
+    url: flight.url,
+    contentId: flight.contentId || "",
+    pageRead: true,
+  };
+  try {
+    const cached = await loadBestCachedPage(flight.url, undefined, flight.contentId || "");
+    if (cached?.workspace) workspace = { ...cached.workspace };
+  } catch {
+    /* 没有旧缓存时只留下这次生成结果 */
+  }
+  if (flight.contentId) workspace.contentId = flight.contentId;
+  workspace.url = flight.url;
+  Object.assign(workspace, patch);
+  await saveCachedPage(flight.url, workspace);
+}
+
 $("btn-generate").addEventListener("click", async () => {
   const niche = $("field-niche").value.trim();
   const dur = normalizeDurationSec($("field-duration").value);
@@ -2210,9 +2361,16 @@ $("btn-generate").addEventListener("click", async () => {
     return;
   }
 
+  const flightKey =
+    currentPageKey || pageKeyFor(page.url || lastUrl, page.contentId || lastContentId);
+  if (!currentPageKey && flightKey) currentPageKey = flightKey;
+  if (flightKey) parkedGenerations.delete(flightKey);
+  const flight = generateFlights.start(flightKey, {
+    url: page.url || lastUrl,
+    contentId: page.contentId || lastContentId,
+  });
+  syncGenerateButton();
   setStatus("正在对照抖音、小红书学习这个赛道，学完再写文案…");
-  generateInFlight = true;
-  $("btn-generate").disabled = true;
   try {
     const res = await chrome.runtime.sendMessage({
       type: MSG.GENERATE,
@@ -2227,64 +2385,41 @@ $("btn-generate").addEventListener("click", async () => {
       },
     });
     if (!res?.ok) throw new Error(res?.error || "生成失败");
-    lastDraftId = res.result.draftId;
-    lastDraftConfirmed = false;
-    optimizeRun = null;
-    optimizeMarks = new Map();
-    pickedScriptIndices = null;
-    updatePlaybookDraftCallout();
-    if (res.result?.minViralScore != null && $("field-min-viral-score")) {
-      $("field-min-viral-score").value = String(res.result.minViralScore);
-    }
-    renderResult(res.result);
-    let doneMsg = `生成完成（时长 ${res.result.durationSec}s）`;
-    if (res.result.nicheResearch?.note) doneMsg += `；${res.result.nicheResearch.note}`;
-    if (res.result.generationCached || res.result.scoreCached) {
-      const parts = [];
-      if (res.result.generationCached) {
-        parts.push(
-          res.result.generationCacheSource === "cloud"
-            ? "拆解/文案已复用云端缓存"
-            : "拆解/文案已复用本地缓存"
-        );
-      }
-      if (res.result.scoreCached) {
-        parts.push(
-          res.result.scoreCacheSource === "cloud"
-            ? "评分已复用云端缓存"
-            : "评分已复用本地缓存"
-        );
-      }
-      if (parts.length) doneMsg += `；${parts.join("，")}（未重复调用模型）`;
-    }
-    if (res.result.formatRepaired) {
-      doneMsg += "；已把跑偏的原文整理回带封面提示词的文案";
-    } else if (res.result.formatRepairFailed && res.result.scripts?.length) {
-      doneMsg += "；封面提示词仍没有解析出来";
-    }
-    if (res.result.scripts?.length) {
-      if (res.result.viralScoringOk === false) {
-        doneMsg += `；爆款评分失败：${res.result.viralScoringError || "请稍后重试"}`;
-        setStatus(doneMsg, "error");
-      } else if (res.result.viralScoringOk) {
-        doneMsg += "；已为文案预测爆款概率";
-        setStatus(doneMsg, "ok");
-      } else {
-        setStatus(doneMsg, "ok");
-      }
+    if (generateFlights.isCurrent(flight, currentPageKey)) {
+      applyGenerateSuccess(res.result);
+      await persistNow();
     } else {
-      doneMsg += "；模型没有按文案结构输出，评分和封面提示词没有生成";
-      setStatus(doneMsg, "error");
+      const outcome = describeGenerateOutcome(res.result);
+      const patch = {
+        draftId: res.result.draftId || null,
+        draftConfirmed: false,
+        analysisText: res.result.analysis || res.result.rawModelOutput || "",
+        rawOutput: res.result.rawModelOutput || "",
+        generateResult: res.result,
+        statusText: outcome.text,
+        statusKind: outcome.kind,
+      };
+      parkGeneration(flight, patch);
+      await rememberGenerateOnPage(flight, patch);
     }
-    await persistNow();
     maybePushCloudSync();
   } catch (e) {
-    setStatus(String(e?.message || e), "error");
+    const message = String(e?.message || e);
+    if (generateFlights.isCurrent(flight, currentPageKey)) {
+      setStatus(message, "error");
+    } else {
+      const patch = { statusText: message, statusKind: "error" };
+      parkGeneration(flight, patch);
+      await rememberGenerateOnPage(flight, patch).catch(() => {});
+    }
   } finally {
-    generateInFlight = false;
-    $("btn-generate").disabled = false;
-    restorePromptOverride();
-    syncPreview("prompt-override", keptPromptOverride, "未使用");
+    const stillOnPage = currentPageKey === flight.pageKey;
+    generateFlights.finish(flight);
+    syncGenerateButton();
+    if (stillOnPage) {
+      restorePromptOverride();
+      syncPreview("prompt-override", keptPromptOverride, "未使用");
+    }
   }
 });
 

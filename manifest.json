@@ -1,8 +1,9 @@
 {
   "manifest_version": 3,
   "name": "短视频爆款工坊",
-  "version": "0.4.19",
+  "version": "0.4.20",
   "description": "读取抖音/小红书页文案，拆解爆款并按赛道与时长改写（账号登录云同步）",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArzthbhXtBLiFuOpgbIKTkgdbZqdNtnk0O2VgdQBy+tKoWmMyYQHUuX6vwr747O0/ZTXxy8x4wL07ucZ7bP4i9FxMr9aKIQtSzHx9lOWxBN7vfDQJ/N4zR1JX9XvsoURGCkT3lz2HU9ginky28/vBfdm/kuiSMQtNsA5l11IfFSF1YEyw5C4r6vRflJdB28OzZvuBBdz4GPOaYID6oFt2zbSx4L1uaJBGOpvv/IKjkt/5m4CT3e2xekrR9dAiNhydccbezFmyucHzk8pwH3YW5Ph49NTsqa5+bXAwPPRqLIl/MI1WZtR2Lx+ZyIcpZi6zJQnGsH2xbqY6pZQOh29QuQIDAQAB",
   "permissions": [
     "storage",
     "sidePanel",

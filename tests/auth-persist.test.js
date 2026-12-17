@@ -59,6 +59,13 @@ describe("auth persist", () => {
     assert.equal(AUTH_PERSIST_KEYS.length >= 6, true);
   });
 
+  it("keeps the last username in sync when there is no session", async () => {
+    const sync = memStorage();
+    await mirrorAuthToSync({ authUsernameRemember: "hmq" }, sync);
+    assert.equal(sync._data.authUsernameRemember, "hmq");
+    assert.equal(sync._data.authRefreshToken, undefined);
+  });
+
   it("restores the last username when the session is already logged out", async () => {
     const local = memStorage();
     const sync = memStorage({ authUsernameRemember: "hmq" });

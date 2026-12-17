@@ -20,6 +20,7 @@ import {
   logoutAccount,
   autoSyncIfLoggedIn,
   isLoggedIn,
+  rememberedUsername,
 } from "../shared/auth.js";
 
 const $ = (id) => document.getElementById(id);
@@ -151,7 +152,8 @@ function fillForm(settings) {
     promptMode !== "replace" && storedPrompt.trim() === BUILTIN_PROMPT.trim() ? "" : storedPrompt;
   syncPromptModeUi();
   $("syncBaseUrl").value = settings.syncBaseUrl || DEFAULT_SYNC_BASE_URL;
-  $("authUsername").value = String(settings.authUsernameRemember || "").trim();
+  const remembered = rememberedUsername(settings);
+  if (remembered) $("authUsername").value = remembered;
   $("authPassword").value = "";
   renderAccountUi(settings);
   renderSyncMeta(settings);
@@ -347,13 +349,21 @@ $("settings-form").addEventListener("submit", async (ev) => {
   }
 });
 
+$("authUsername").addEventListener("change", () => {
+  const name = $("authUsername").value.trim();
+  if (!name) return;
+  saveSettings({ authUsernameRemember: name }).catch(() => {});
+});
+
 $("btn-login").addEventListener("click", async () => {
   setAccountBusy(true);
   try {
     await saveSyncBaseUrlOnly();
     await persistCreatorFields();
+    const username = $("authUsername").value.trim();
+    if (username) await saveSettings({ authUsernameRemember: username });
     const r = await loginWithPassword({
-      username: $("authUsername").value.trim(),
+      username,
       password: $("authPassword").value,
       syncBaseUrl: $("syncBaseUrl").value.trim(),
     });
