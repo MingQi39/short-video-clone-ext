@@ -196,6 +196,35 @@ describe("login does not wipe a local prompt", () => {
     assert.equal(storage._data.promptMode, "replace");
   });
 
+  it("does not turn a confirmed playbook entry back into a cloud draft", async () => {
+    const storage = memStorage({
+      playbookEntries: [
+        {
+          id: "p1",
+          status: "confirmed",
+          confirmedAt: "2026-12-17T00:00:00.000Z",
+          analysisSummary: "本地已采纳",
+        },
+      ],
+    });
+    await applyRemotePayload(
+      {
+        playbookEntries: [
+          {
+            id: "p1",
+            status: "draft",
+            createdAt: "2026-12-16T00:00:00.000Z",
+            analysisSummary: "云端旧草稿",
+          },
+        ],
+      },
+      storage
+    );
+    assert.equal(storage._data.playbookEntries.length, 1);
+    assert.equal(storage._data.playbookEntries[0].status, "confirmed");
+    assert.equal(storage._data.playbookEntries[0].analysisSummary, "本地已采纳");
+  });
+
   it("keeps local-only list rows that the cloud snapshot does not have", async () => {
     const storage = memStorage({
       publishedWorks: [{ id: "local" }, { id: "shared" }],

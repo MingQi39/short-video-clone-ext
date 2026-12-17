@@ -20,6 +20,7 @@ import {
   listEntries,
   pickGenerationEntry,
   generationFromEntry,
+  confirmAnalysisEntry,
 } from "../shared/playbook.js";
 import { renderMarkdownLite } from "../shared/markdown-lite.js";
 import { autoSyncIfLoggedIn } from "../shared/auth.js";
@@ -65,6 +66,8 @@ const statusEl = $("status");
 let lastDraftId = null;
 /** 当前 draftId 是否已采纳进正式经验库 */
 let lastDraftConfirmed = false;
+let confirmBusy = false;
+let reconcileSeq = 0;
 let lastPlatform = "unknown";
 let lastUrl = "";
 let lastMediaUrl = "";
@@ -232,9 +235,34 @@ function updatePlaybookDraftCallout() {
   const el = $("playbook-draft-callout");
   const btn = $("btn-confirm-playbook");
   if (!el) return;
-  const pending = Boolean(lastDraftId && !lastDraftConfirmed);
+  const pending = Boolean(String(lastAnalysisText || "").trim() && !lastDraftConfirmed);
   el.hidden = !pending;
-  if (btn) btn.disabled = !pending;
+  if (btn) btn.disabled = confirmBusy || !pending;
+}
+
+/** 以经验库里的真实状态为准。本地记过「已采纳」但条目仍是草稿或已丢失时，按钮要能再点。 */
+async function reconcilePlaybookDraft() {
+  if (confirmBusy) return;
+  const seq = ++reconcileSeq;
+  const analysis = String(lastAnalysisText || "").trim();
+  if (!analysis) {
+    updatePlaybookDraftCallout();
+    return;
+  }
+  try {
+    const entries = await listEntries();
+    if (confirmBusy || seq !== reconcileSeq) return;
+    if (lastDraftId) {
+      const entry = entries.find((item) => item.id === lastDraftId);
+      lastDraftConfirmed = entry?.status === "confirmed";
+    } else {
+      lastDraftConfirmed = false;
+    }
+  } catch {
+    /* 读不到经验库时保留当前按钮状态 */
+  }
+  if (confirmBusy || seq !== reconcileSeq) return;
+  updatePlaybookDraftCallout();
 }
 
 function collectSessionSnapshot() {
@@ -1490,6 +1518,8 @@ function renderResult(result, { skipPersist = false } = {}) {
   if (!lastAnalysisText && lastRawOutput) {
     lastAnalysisText = lastRawOutput;
   }
+  updatePlaybookDraftCallout();
+  reconcilePlaybookDraft();
   const tile = $("analysis-tile");
   const preview = $("preview-analysis");
   if (tile && preview) {
@@ -2424,23 +2454,35 @@ $("btn-generate").addEventListener("click", async () => {
 });
 
 async function confirmPlaybookDraft() {
-  if (!lastDraftId || lastDraftConfirmed) return;
-  const btn = $("btn-confirm-playbook");
-  if (btn) btn.disabled = true;
+  if (confirmBusy) return;
+  if (!String(lastAnalysisText || "").trim()) return;
+  confirmBusy = true;
+  reconcileSeq += 1;
+  updatePlaybookDraftCallout();
   try {
-    const res = await chrome.runtime.sendMessage({
-      type: MSG.CONFIRM_PLAYBOOK,
-      payload: { draftId: lastDraftId },
+    const entry = await confirmAnalysisEntry({
+      draftId: lastDraftId,
+      niche: $("field-niche")?.value?.trim() || "",
+      source: {
+        platform: lastPlatform,
+        url: lastUrl,
+        title: $("field-title")?.value?.trim() || "",
+        contentId: lastContentId || "",
+      },
+      analysis: lastAnalysisText,
+      rawAnalysis: lastRawOutput || lastAnalysisText,
+      scripts: lastGenerateResult?.scripts || [],
     });
-    if (!res?.ok) throw new Error(res?.error || "采纳失败");
+    lastDraftId = entry.id;
     lastDraftConfirmed = true;
-    updatePlaybookDraftCallout();
     setStatus("已采纳：本条拆解经验会参与同赛道后续生成", "ok");
     await persistNow();
     maybePushCloudSync();
   } catch (e) {
-    if (btn) btn.disabled = false;
     setStatus(String(e?.message || e), "error");
+  } finally {
+    confirmBusy = false;
+    updatePlaybookDraftCallout();
   }
 }
 

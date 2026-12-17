@@ -460,6 +460,11 @@ label.field textarea {
   gap: 6px;
 }
 
+/* display:grid 会盖掉 hidden，卡片还在、按钮却是禁用的 */
+.playbook-callout[hidden] {
+  display: none !important;
+}
+
 .playbook-callout-text {
   margin: 0;
   font-size: 11.5px;

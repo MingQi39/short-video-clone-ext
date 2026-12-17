@@ -6,11 +6,13 @@ import {
   createDraftEntry,
   saveDraft,
   confirmEntry,
+  confirmAnalysisEntry,
   buildPlaybookSummary,
   listEntries,
   parseOwnNoteSummary,
   pickGenerationEntry,
   generationFromEntry,
+  sortPlaybookEntriesByTime,
   summarizeOwnNote,
   summarizeOwnNoteWithModel,
 } from "../shared/playbook.js";
@@ -58,6 +60,45 @@ describe("playbook", () => {
     await confirmEntry(draft.id, storage);
     summary = buildPlaybookSummary(await listEntries(storage), { niche: "饮品" });
     assert.match(summary, /反差钩子强/);
+  });
+
+  it("adopts the on-screen analysis when the saved draft is gone", async () => {
+    const entry = await confirmAnalysisEntry(
+      {
+        draftId: "missing",
+        niche: "饮品",
+        source: { platform: "douyin", url: "u", title: "熬夜追剧" },
+        analysis: "### 案例事实\n开头用熬夜追剧的具体场景把人留住。",
+        scripts: [{ index: 1, title: "一条" }],
+      },
+      storage
+    );
+    assert.equal(entry.status, "confirmed");
+    const saved = await listEntries(storage);
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].id, entry.id);
+    assert.equal(saved[0].status, "confirmed");
+    assert.equal(saved[0].niche, "饮品");
+    assert.equal(saved[0].scripts[0].title, "一条");
+    assert.match(saved[0].analysisSummary, /熬夜追剧|具体场景/);
+  });
+
+  it("confirms an existing draft instead of creating another", async () => {
+    const draft = createDraftEntry({
+      niche: "饮品",
+      source: { platform: "douyin", url: "u", title: "t" },
+      analysisSummary: "已有草稿",
+      patterns: [],
+      rawAnalysis: "raw",
+    });
+    await saveDraft(draft, storage);
+    const entry = await confirmAnalysisEntry(
+      { draftId: draft.id, analysis: "另一段拆解" },
+      storage
+    );
+    assert.equal(entry.id, draft.id);
+    assert.equal(entry.status, "confirmed");
+    assert.equal((await listEntries(storage)).length, 1);
   });
 
   it("does not treat a raw transcript as a reusable note", () => {
@@ -170,6 +211,19 @@ describe("playbook", () => {
 
   it("refuses an empty personal note", async () => {
     await assert.rejects(() => addOwnEntry({ note: "  " }, storage), /先写一点你自己的做法/);
+  });
+
+  it("sorts confirmed entries newest first", () => {
+    const entries = [
+      { id: "old", status: "confirmed", createdAt: "2026-12-11T10:00:00.000Z" },
+      { id: "new", status: "confirmed", createdAt: "2026-12-17T14:36:00.000Z" },
+      { id: "mid", status: "confirmed", createdAt: "2026-12-17T14:24:00.000Z" },
+    ];
+    const sorted = sortPlaybookEntriesByTime(entries);
+    assert.deepEqual(
+      sorted.map((e) => e.id),
+      ["new", "mid", "old"]
+    );
   });
 
   it("picks this note's generated scripts even when the page cache lost them", () => {

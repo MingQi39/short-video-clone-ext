@@ -1,5 +1,6 @@
 import { normalizePageCacheKey } from "./page-cache.js";
 import { parseGenerationOutput } from "./parse.js";
+import { extractReusableKnowledge } from "./analysis.js";
 
 const STORAGE_KEY = "playbookEntries";
 
@@ -153,6 +154,17 @@ export function isOwnEntry(entry) {
   return entry?.origin === "own" || entry?.source?.platform === "mine";
 }
 
+/** 与经验库卡片展示用的时间字段一致，用于倒序排序 */
+export function playbookListTime(entry) {
+  return String(entry?.createdAt || entry?.updatedAt || entry?.confirmedAt || "");
+}
+
+export function sortPlaybookEntriesByTime(entries) {
+  return [...(entries || [])].sort((a, b) =>
+    playbookListTime(b).localeCompare(playbookListTime(a))
+  );
+}
+
 function ownTitle(title, summary) {
   const given = String(title || "").trim();
   if (given) return given;
@@ -304,6 +316,29 @@ export async function confirmEntry(id, storage = globalThis.chrome?.storage?.loc
   };
   await writeAll(entries, storage);
   return entries[idx];
+}
+
+/** 按当前拆解采纳。草稿 id 丢了或对不上时，用屏幕上的拆解重新建一条再确认。 */
+export async function confirmAnalysisEntry(input, storage = globalThis.chrome?.storage?.local) {
+  const draftId = String(input?.draftId || "").trim();
+  const entries = await readAll(storage);
+  let entry = draftId ? entries.find((item) => item.id === draftId) : null;
+  if (entry?.status === "confirmed") return entry;
+  if (!entry) {
+    const analysisText = String(input?.analysis || input?.rawAnalysis || "").trim();
+    if (!analysisText) throw new Error("还没有可采纳的拆解");
+    const reusable = extractReusableKnowledge(analysisText);
+    entry = createDraftEntry({
+      niche: input?.niche || "",
+      source: input?.source || { platform: "unknown", url: "", title: "" },
+      analysisSummary: reusable.summary || analysisText.slice(0, 500),
+      patterns: reusable.patterns,
+      rawAnalysis: String(input?.rawAnalysis || analysisText),
+      scripts: Array.isArray(input?.scripts) ? input.scripts : [],
+    });
+    await saveDraft(entry, storage);
+  }
+  return confirmEntry(entry.id, storage);
 }
 
 export async function updateEntry(id, patch, storage = globalThis.chrome?.storage?.local) {

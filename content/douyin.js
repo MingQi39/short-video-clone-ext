@@ -1218,7 +1218,9 @@
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === "GET_DOUYIN_CONTENT_ID") {
       sendResponse({ ok: true, contentId: peekDouyinContentId() });
-      return true;
+      // 这里已经同步回复。return true 会让 Chrome 继续等异步 sendResponse，
+      // 通道随即关闭，控制台就会报 message channel closed。
+      return false;
     }
     if (msg?.type !== "EXTRACT_PAGE") return;
     extractDouyinPage()

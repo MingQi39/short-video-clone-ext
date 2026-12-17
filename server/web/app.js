@@ -274,6 +274,16 @@ function isOwn(entry) {
   return entry?.origin === "own" || entry?.source?.platform === "mine";
 }
 
+function playbookListTime(entry) {
+  return String(entry?.createdAt || entry?.updatedAt || entry?.confirmedAt || "");
+}
+
+function sortPlaybookEntriesByTime(entries) {
+  return [...(entries || [])].sort((a, b) =>
+    playbookListTime(b).localeCompare(playbookListTime(a))
+  );
+}
+
 function renderFavorites() {
   const filterValue = $("panel")?.querySelector("#filter")?.value || "";
   const items = favorites();
@@ -478,7 +488,9 @@ function playbookCard(entry) {
 
 function paintPlaybook(query) {
   const q = String(query || "").trim();
-  const all = playbookEntries().filter((entry) => !q || String(entry.niche || "").includes(q));
+  const all = sortPlaybookEntriesByTime(
+    playbookEntries().filter((entry) => !q || String(entry.niche || "").includes(q))
+  );
   const own = all.filter(isOwn);
   const confirmed = all.filter((entry) => !isOwn(entry));
   const count = $("panel").querySelector("#pb-count");

@@ -1,4 +1,11 @@
-import { addOwnEntry, listEntries, updateEntry, deleteEntry, isOwnEntry } from "../shared/playbook.js";
+import {
+  addOwnEntry,
+  listEntries,
+  updateEntry,
+  deleteEntry,
+  isOwnEntry,
+  sortPlaybookEntriesByTime,
+} from "../shared/playbook.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
 import { MSG } from "../shared/messages.js";
 
@@ -223,7 +230,9 @@ async function refresh() {
   const filter = filterEl.value.trim();
   const all = await listEntries();
   entryById.clear();
-  const visible = all.filter((e) => e.status === "confirmed" && matchNiche(e, filter));
+  const visible = sortPlaybookEntriesByTime(
+    all.filter((e) => e.status === "confirmed" && matchNiche(e, filter))
+  );
   renderList(
     ownEl,
     visible.filter((e) => isOwnEntry(e)),

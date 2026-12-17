@@ -139,6 +139,48 @@ function mergeList(localList, remoteList, remoteHasField) {
   return { list: [...remote, ...extras], preserved: true };
 }
 
+function preferPlaybookEntry(localItem, remoteItem) {
+  const localConfirmed = localItem?.status === "confirmed";
+  const remoteConfirmed = remoteItem?.status === "confirmed";
+  if (localConfirmed !== remoteConfirmed) return localConfirmed ? localItem : remoteItem;
+  const localTime = String(localItem?.confirmedAt || localItem?.createdAt || "");
+  const remoteTime = String(remoteItem?.confirmedAt || remoteItem?.createdAt || "");
+  if (localTime && remoteTime && localTime !== remoteTime) {
+    return localTime > remoteTime ? localItem : remoteItem;
+  }
+  return remoteItem;
+}
+
+/** 同一条经验：已采纳的不能被云端旧草稿盖回去。 */
+function mergePlaybookList(localList, remoteList, remoteHasField) {
+  const local = Array.isArray(localList) ? localList : [];
+  if (!remoteHasField) return { list: local, preserved: local.length > 0 };
+  const remote = Array.isArray(remoteList) ? remoteList : [];
+  if (!remote.length) return { list: local, preserved: local.length > 0 };
+  const localById = new Map();
+  for (const item of local) {
+    if (item && item.id != null) localById.set(String(item.id), item);
+  }
+  const seen = new Set();
+  let preserved = false;
+  const merged = remote.map((item) => {
+    if (!item || item.id == null) return item;
+    const id = String(item.id);
+    seen.add(id);
+    const localItem = localById.get(id);
+    if (!localItem) return item;
+    const next = preferPlaybookEntry(localItem, item);
+    if (next !== item) preserved = true;
+    return next;
+  });
+  for (const item of local) {
+    if (!item || item.id == null || seen.has(String(item.id))) continue;
+    merged.push(item);
+    preserved = true;
+  }
+  return { list: merged, preserved };
+}
+
 function mergeNicheResearch(localResearch, remoteResearch, remoteHasField) {
   const local =
     localResearch && typeof localResearch === "object" && !Array.isArray(localResearch)
@@ -311,7 +353,7 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
     if (local && key in local) localSettings[key] = local[key];
   }
   const mergedSettings = mergeSyncedSettings(localSettings, payload.settings || {});
-  const playbook = mergeList(
+  const playbook = mergePlaybookList(
     local?.[PLAYBOOK_KEY],
     payload.playbookEntries,
     Array.isArray(payload.playbookEntries)
