@@ -5,8 +5,8 @@ export const PROVIDERS = {
     label: "DeepSeek",
     apiBaseUrl: "https://api.deepseek.com/v1",
     models: [
-      { id: "deepseek-chat", label: "deepseek-chat（通用）" },
-      { id: "deepseek-reasoner", label: "deepseek-reasoner（推理）" },
+      { id: "deepseek-flash", label: "deepseek-flash（V4.1 Flash 1214）" },
+      { id: "deepseek-v4-pro", label: "deepseek-v4-pro（V4 Pro）" },
     ],
   },
   doubao: {
@@ -42,6 +42,13 @@ export const PROVIDERS = {
       { id: "moonshot-v1-128k", label: "moonshot-v1-128k" },
     ],
   },
+  quickrouter: {
+    id: "quickrouter",
+    label: "QuickRouter",
+    apiBaseUrl: "https://api.quickrouter.ai/v1",
+    models: [{ id: "gemini-4-neon", label: "Gemini 4 Neon" }],
+    note: "OpenAI 兼容入口。Gemini 4 Neon 也可走原生 generateContent。",
+  },
   custom: {
     id: "custom",
     label: "自定义（手动填 Base URL）",
@@ -75,5 +82,6 @@ export function inferProviderId(apiBaseUrl) {
   if (url.includes("volces.com") || url.includes("doubao")) return "doubao";
   if (url.includes("openai.com")) return "openai";
   if (url.includes("moonshot.cn")) return "moonshot";
+  if (url.includes("quickrouter.ai")) return "quickrouter";
   return "custom";
 }

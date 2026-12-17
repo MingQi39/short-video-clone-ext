@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS = {
   providerId: DEFAULT_PROVIDER_ID,
   apiBaseUrl: "",
   apiKey: "",
-  model: "deepseek-chat",
+  model: "deepseek-flash",
   // —— 口播 ASR（豆包语音）——
   asrApiKey: "",
   asrResourceId: DEFAULT_ASR_RESOURCE_ID,
@@ -104,10 +104,40 @@ function isBlank(v) {
   return v === undefined || v === null || String(v).trim() === "";
 }
 
+const CHAT_CHOICE_KEYS = ["providerId", "apiKey", "model"];
+/** 这个键不能随首次补种写入，否则已保存的旧模型不会被换掉。 */
+const SEED_SKIP = new Set(["chatDefaultsRevision"]);
+
+function chatOverrideRevision() {
+  const n = Number(LOCAL_DEFAULTS.chatDefaultsRevision);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * local-defaults 调高 chatDefaultsRevision 后，用其中的服务商、密钥和模型盖掉已保存的对话配置。
+ * 用户在设置里另存过对话模型后不再覆盖。
+ */
+export async function applyPendingChatDefaults(storage = globalThis.chrome?.storage?.local) {
+  const rev = chatOverrideRevision();
+  if (!rev || !storage?.get || !storage?.set) return null;
+  const data = await storage.get(["chatDefaultsRevision"]);
+  if (Number(data?.chatDefaultsRevision) >= rev) return null;
+  const patch = {};
+  for (const key of CHAT_CHOICE_KEYS) {
+    if (!isBlank(LOCAL_DEFAULTS[key])) patch[key] = LOCAL_DEFAULTS[key];
+  }
+  if (!Object.keys(patch).length) return null;
+  if (patch.providerId && patch.providerId !== "custom") {
+    patch.apiBaseUrl = getProvider(patch.providerId).apiBaseUrl;
+  }
+  await storage.set(patch);
+  return patch;
+}
+
 /** 首次安装或本地为空时，用 local-defaults 写入 storage（不覆盖已有非空值） */
 export async function seedLocalDefaults(storage = globalThis.chrome?.storage?.local) {
   if (!LOCAL_DEFAULTS || !Object.keys(LOCAL_DEFAULTS).length) return null;
-  const keys = Object.keys(LOCAL_DEFAULTS);
+  const keys = Object.keys(LOCAL_DEFAULTS).filter((k) => !SEED_SKIP.has(k));
   const data = await storage.get(keys);
   const patch = {};
   for (const k of keys) {
@@ -124,6 +154,7 @@ export async function getSettings(storage = globalThis.chrome?.storage?.local) {
   await restoreAuthToLocal(storage);
   // 每次读取前补种，避免 SW 冷启动时 storage 仍为空
   await seedLocalDefaults(storage);
+  await applyPendingChatDefaults(storage);
 
   const base = { ...DEFAULT_SETTINGS, ...LOCAL_DEFAULTS };
   const keys = Object.keys(base);
@@ -164,6 +195,9 @@ export async function saveSettings(partial, storage = globalThis.chrome?.storage
   }
   if (next.providerId && next.providerId !== "custom") {
     next.apiBaseUrl = getProvider(next.providerId).apiBaseUrl;
+  }
+  if (chatOverrideRevision() && CHAT_CHOICE_KEYS.some((k) => Object.prototype.hasOwnProperty.call(next, k))) {
+    next.chatDefaultsRevision = chatOverrideRevision();
   }
   await storage.set(next);
   if (isAuthPatch(next)) {

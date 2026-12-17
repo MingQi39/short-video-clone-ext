@@ -28,5 +28,14 @@ describe("providers", () => {
 
   it("infers provider from url", () => {
     assert.equal(inferProviderId("https://api.deepseek.com/v1"), "deepseek");
+    assert.equal(inferProviderId("https://api.quickrouter.ai/v1"), "quickrouter");
+  });
+
+  it("resolves quickrouter base url and gemini 4 neon", () => {
+    assert.equal(
+      resolveApiBaseUrl({ providerId: "quickrouter", apiBaseUrl: "" }),
+      "https://api.quickrouter.ai/v1"
+    );
+    assert.equal(getProvider("quickrouter").models[0].id, "gemini-4-neon");
   });
 });
