@@ -14,22 +14,21 @@ describe("web app paths", () => {
     assert.equal(webRedirectTarget("/app/", ""), null);
   });
 
-  it("serves the shell and allowlisted modules only", () => {
+  it("serves the built shell and hashed assets only", () => {
     assert.deepEqual(resolveWebPath("/app/"), { kind: "web", name: "index.html" });
-    assert.deepEqual(resolveWebPath("/app/app.js"), { kind: "web", name: "app.js" });
-    assert.deepEqual(resolveWebPath("/app/settings-edit.js"), { kind: "web", name: "settings-edit.js" });
-    assert.deepEqual(resolveWebPath("/app/session-policy.js"), { kind: "web", name: "session-policy.js" });
-    assert.deepEqual(resolveWebPath("/app/vendor/favorites.js"), {
-      kind: "vendor",
-      name: "favorites.js",
-    });
+    assert.deepEqual(resolveWebPath("/app/manifest.webmanifest"), { kind: "web", name: "manifest.webmanifest" });
+    assert.deepEqual(resolveWebPath("/app/assets/index-abc123.js"), { kind: "asset", name: "assets/index-abc123.js" });
+    assert.deepEqual(resolveWebPath("/app/app.js"), { missing: true });
+    assert.deepEqual(resolveWebPath("/app/settings-edit.js"), { missing: true });
+    assert.deepEqual(resolveWebPath("/app/vendor/desk-plan.js"), { missing: true });
     assert.deepEqual(resolveWebPath("/app/vendor/local-defaults.js"), { missing: true });
     assert.deepEqual(resolveWebPath("/app/vendor/../src/index.js"), { missing: true });
+    assert.deepEqual(resolveWebPath("/app/assets/../index.html"), { missing: true });
     assert.equal(resolveWebPath("/v1/snapshot"), null);
     assert.equal(VENDOR_FILES.has("local-defaults.js"), false);
   });
 
-  it("allowlisted modules exist beside the extension", async () => {
+  it("shared modules stay on disk and are bundled instead of served raw", async () => {
     for (const name of VENDOR_FILES) {
       await access(path.join(sharedDir, name));
     }
@@ -40,12 +39,19 @@ describe("web app paths", () => {
     assert.equal(await tryServeWebApp({ method: "GET" }, page, "/app/", ""), true);
     assert.equal(page.status, 200);
     assert.equal(page.headers["Cache-Control"], "no-store");
-    assert.match(page.body.toString("utf8"), /短视频爆款工坊/);
-    assert.match(page.body.toString("utf8"), /data-tab="pick"/);
+    const html = page.body.toString("utf8");
+    assert.match(html, /零食饮品桌拍/);
+    assert.match(html, /id="session-gate"/);
+    assert.match(html, /<script type="module"/);
 
+    const asset = html.match(/\.\/assets\/([A-Za-z0-9._-]+\.js)/);
+    assert.ok(asset, "built page should reference a hashed script");
     const script = mockRes();
-    assert.equal(await tryServeWebApp({ method: "GET" }, script, "/app/vendor/favorites.js", ""), true);
-    assert.match(script.body.toString("utf8"), /favoriteTitle/);
+    assert.equal(await tryServeWebApp({ method: "GET" }, script, `/app/assets/${asset[1]}`, ""), true);
+    assert.equal(script.status, 200);
+    assert.match(script.headers["Content-Type"], /javascript/);
+    assert.match(script.body.toString("utf8"), /知识/);
+    assert.match(script.body.toString("utf8"), /选品/);
 
     const secret = mockRes();
     assert.equal(await tryServeWebApp({ method: "GET" }, secret, "/app/vendor/local-defaults.js", ""), true);

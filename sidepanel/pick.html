@@ -2,17 +2,15 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>选品 · 短视频爆款工坊</title>
+  <title>选品 · 零食饮品桌拍</title>
   <link rel="stylesheet" href="panel.css" />
 </head>
 <body>
   <header class="app-header">
     <h1>选品</h1>
     <nav>
-      <a href="index.html">创作</a>
-      <a href="favorites.html">收藏</a>
-      <a href="data.html">数据</a>
-      <a href="playbook.html">经验库</a>
+      <a href="pick.html" aria-current="page">选品</a>
+      <a href="index.html">脚本</a>
       <a href="settings.html">设置</a>
     </nav>
   </header>
@@ -38,8 +36,11 @@
       </div>
       <form id="pick-form" class="stack">
         <label class="field">
-          <span class="field-caption">你的赛道 <span class="field-kind">输入</span></span>
-          <input id="pick-niche" type="text" placeholder="例如：不露脸居家好物" />
+          <span class="field-caption">品类</span>
+          <select id="pick-niche">
+            <option value="零食">零食</option>
+            <option value="饮品">饮品</option>
+          </select>
         </label>
         <details class="pick-criteria-fold" id="pick-criteria-fold">
           <summary>
@@ -47,7 +48,6 @@
             <span id="pick-criteria-summary" class="pick-criteria-fold-meta">已全选</span>
           </summary>
           <div class="pick-criteria-fold-body">
-            <p class="hint">勾选会自动记住；点「保存设置」也会收起面板。</p>
             <div class="pick-criteria-actions">
               <button type="button" id="pick-criteria-all">全选</button>
               <button type="button" id="pick-criteria-none">清空</button>
@@ -61,7 +61,6 @@
             添加截图
             <input id="pick-files" type="file" accept="image/*" multiple />
           </label>
-          <span class="hint">一次最多 6 张，jpg / png</span>
         </div>
         <div id="pick-thumbs" class="pick-thumbs"></div>
         <div class="pick-actions">
@@ -69,7 +68,7 @@
           <button type="button" id="pick-clear" disabled>清空截图</button>
         </div>
       </form>
-      <p id="pick-status" class="hint">用的是设置里的对话模型，这个模型要能看图。</p>
+      <p id="pick-status" class="hint"></p>
       <div id="pick-result"></div>
     </section>
   </main>

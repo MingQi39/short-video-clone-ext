@@ -23,7 +23,7 @@ const pick = await loadShared("pick-product.js");
 const llm = await loadShared("llm.js");
 const providers = await loadShared("providers.js");
 
-export async function runPickFromBody({ body, settings, today, complete }) {
+export async function runPickFromBody({ body, settings, today, complete, llmStore }) {
   const prefs = settings && typeof settings === "object" ? settings : {};
   let run = complete;
   if (!run) {
@@ -42,7 +42,9 @@ export async function runPickFromBody({ body, settings, today, complete }) {
         apiKey,
         model,
         temperature: 0.1,
+        maxTokens: 12000,
         messages,
+        cache: llmStore ? { store: llmStore } : undefined,
       });
   }
   try {

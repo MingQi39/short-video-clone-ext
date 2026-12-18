@@ -9,5 +9,4 @@ export const LOCAL_DEFAULTS = {
   model: "deepseek-flash",
   asrApiKey: "",
   asrResourceId: "volc.seedasr.auc",
-  asrAutoOnExtract: true,
 };

@@ -6,6 +6,7 @@ import {
   setLlmCache,
   resolveLlmCache,
 } from "../shared/llm-cache.js";
+import { chatCompletions } from "../shared/llm.js";
 
 function memoryStorage() {
   const bag = {};
@@ -50,6 +51,30 @@ describe("llmCacheKey", () => {
       messages: [{ role: "user", content: "b" }],
     });
     assert.notEqual(a, b);
+  });
+});
+
+describe("chat cache store", () => {
+  it("returns the stored reply and skips the model", async () => {
+    const text = await chatCompletions({
+      apiBaseUrl: "https://invalid.example",
+      apiKey: "x",
+      model: "deepseek-flash",
+      temperature: 0.2,
+      maxTokens: 1200,
+      messages: [{ role: "user", content: "同一段脚本" }],
+      cache: {
+        store: {
+          async get() {
+            return { text: "已缓存的回复" };
+          },
+          async put() {
+            throw new Error("不应该再写");
+          },
+        },
+      },
+    });
+    assert.equal(text, "已缓存的回复");
   });
 });
 

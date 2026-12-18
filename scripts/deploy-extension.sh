@@ -90,7 +90,7 @@ manifest.key = process.argv[3];
 fs.writeFileSync(file, JSON.stringify(manifest, null, 2) + "\n");
 ' "$STAGE/manifest.json" "$PUBLIC_BASE_URL/updates.xml" "$PUB_B64"
 
-cp -R "$ROOT/background" "$ROOT/content" "$ROOT/sidepanel" "$STAGE/"
+cp -R "$ROOT/background" "$ROOT/sidepanel" "$ROOT/content" "$STAGE/"
 mkdir -p "$STAGE/shared"
 cp "$ROOT"/shared/*.js "$STAGE/shared/"
 

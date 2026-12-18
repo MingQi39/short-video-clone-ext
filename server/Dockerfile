@@ -3,8 +3,9 @@ WORKDIR /app
 COPY server/package.json ./
 COPY server/src ./src
 COPY server/web ./web
-# 网页 vendor 只挂载 allowlist 中的纯函数模块（见 web-app.js）
+# 网页是 web/ 构建出的 server/web/dist。shared 仍给服务端接口用。
 COPY shared ./shared
+COPY knowledge ./knowledge
 ENV NODE_ENV=production
 ENV PORT=8787
 ENV DATA_DIR=/data

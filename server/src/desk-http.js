@@ -1,0 +1,83 @@
+import { loadKnowledgeCards } from "./knowledge-files.js";
+import { access } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+async function loadShared(name) {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(here, "../../shared", name),
+    path.resolve(here, "../shared", name),
+  ];
+  for (const file of candidates) {
+    try {
+      await access(file);
+      return import(pathToFileURL(file).href);
+    } catch {
+      /* 本地仓库在上两级，Docker 镜像在上一级 */
+    }
+  }
+  throw new Error(`找不到 shared/${name}`);
+}
+
+const desk = await loadShared("desk-plan.js");
+const knowledge = await loadShared("knowledge.js");
+const experience = await loadShared("experience.js");
+const llm = await loadShared("llm.js");
+const providers = await loadShared("providers.js");
+
+export async function runDeskFromBody({ body, settings, complete, llmStore }) {
+  const prefs = settings && typeof settings === "object" ? settings : {};
+  let run = complete;
+  if (!run) {
+    const apiBaseUrl = providers.resolveApiBaseUrl(prefs);
+    const apiKey = String(prefs.apiKey || "").trim();
+    const model = String(prefs.model || "").trim();
+    if (!apiBaseUrl || !apiKey || !model) {
+      return {
+        status: 400,
+        json: { ok: false, error: "请先在设置里填好对话模型和 API Key，并同步到云端" },
+      };
+    }
+    run = (messages) =>
+      llm.chatCompletions({
+        apiBaseUrl,
+        apiKey,
+        model,
+        temperature: 0.4,
+        maxTokens: 2000,
+        messages,
+        cache: llmStore ? { store: llmStore } : undefined,
+      });
+  }
+  try {
+    const category = body?.category || prefs.defaultNiche;
+    let known = String(body?.knowledge || "").trim();
+    if (!known) {
+      const hidden = new Set(Array.isArray(body?.hiddenKnowledge) ? body.hiddenKnowledge : []);
+      const cards = knowledge.selectKnowledgeCards(await loadKnowledgeCards(), {
+        category,
+        query: knowledge.knowledgeQuery(body),
+      }).filter((card) => !hidden.has(card.file));
+      const learned = experience.analysesAsCards(body?.analyses, { category });
+      const titles = new Set(cards.map((card) => card.title));
+      known = knowledge.buildKnowledgeBrief(cards.concat(learned.filter((card) => !titles.has(card.title))));
+    }
+    const result = await desk.createDeskPlan({
+      category,
+      name: body?.name,
+      sellingPoint: body?.sellingPoint,
+      durationSec: body?.durationSec ?? prefs.defaultDurationSec,
+      form: body?.form,
+      visibleFacts: body?.visibleFacts,
+      knowledge: known,
+      complete: run,
+    });
+    return { status: 200, json: { ok: true, result } };
+  } catch (error) {
+    if (error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT") {
+      return { status: 400, json: { ok: false, error: error.message } };
+    }
+    throw error;
+  }
+}

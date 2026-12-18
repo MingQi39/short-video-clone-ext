@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#eef5ff" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="桌拍" />
+    <title>零食饮品桌拍</title>
+    <style>#boot{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}</style>
+    <link rel="manifest" href="./manifest.webmanifest" />
+  </head>
+  <body>
+    <div id="boot">
+      <div id="login"></div>
+      <div id="app" hidden>
+        <p id="sync-meta"></p>
+        <div id="panel"></div>
+      </div>
+    </div>
+    <div id="root"></div>
+    <script id="session-gate">
+      (function () {
+        var raw = null;
+        try {
+          raw = JSON.parse(localStorage.getItem("sv-web-auth") || "null");
+        } catch (e) {
+          raw = null;
+        }
+        if (!raw || !raw.accessToken || !raw.refreshToken) return;
+        var login = document.getElementById("login");
+        var app = document.getElementById("app");
+        if (login) login.hidden = true;
+        if (app) app.hidden = false;
+        var meta = document.getElementById("sync-meta");
+        if (meta) meta.textContent = "正在同步";
+        var panel = document.getElementById("panel");
+        if (panel) panel.innerHTML = "正在同步";
+      })();
+    </script>
+    <script type="module" src="./src/main.jsx"></script>
+  </body>
+</html>

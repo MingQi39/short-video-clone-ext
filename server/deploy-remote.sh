@@ -15,6 +15,12 @@ SYNC_PORT="${SYNC_PORT:-8787}"
 SSH=(ssh -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20 "$SSH_HOST")
 SCP=(scp -i "$SSH_KEY" -o StrictHostKeyChecking=accept-new -o ConnectTimeout=20)
 
+echo "==> 构建网页前端"
+if [[ ! -d "$ROOT/web/node_modules" ]]; then
+  npm install --prefix "$ROOT/web"
+fi
+npm run build --prefix "$ROOT/web"
+
 echo "==> 检查 SSH: $SSH_HOST"
 "${SSH[@]}" 'echo ok; uname -a'
 
@@ -27,7 +33,8 @@ ENV_LOCAL="$(mktemp)"
 cleanup() { rm -rf "$STAGE"; rm -f "$ENV_LOCAL"; }
 trap cleanup EXIT
 
-mkdir -p "$STAGE/server" "$STAGE/shared"
+mkdir -p "$STAGE/server" "$STAGE/shared" "$STAGE/knowledge"
+cp -R "$ROOT/knowledge/." "$STAGE/knowledge/"
 cp "$ROOT/server/Dockerfile" "$ROOT/server/package.json" "$ROOT/server/.env.example" "$ROOT/server/README.md" "$STAGE/server/"
 cp -R "$ROOT/server/src" "$ROOT/server/web" "$STAGE/server/"
 # 服务端会按需加载 shared。用示例文件占位，不要把本机 local-defaults.js 打进镜像。
@@ -110,7 +117,7 @@ grep -E '^(SYNC_PORT|SYNC_TOKEN|DEFAULT_USERNAME)=' .env 2>/dev/null | sed 's/^/
 EOF
 
 echo
-echo "部署完成。扩展里："
+echo "部署完成。零食饮品桌拍："
 echo "  同步服务地址: https://ops.houmq.cn/sv-sync"
 echo "  手机网页: https://ops.houmq.cn/sv-sync/app"
 echo "  直连 IP: http://43.143.251.51:${SYNC_PORT}"

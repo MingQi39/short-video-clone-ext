@@ -9,8 +9,8 @@ const MAX_IMAGES = 6;
 /** 可选的打分标准。没勾的不进分数，也不会因此否决。 */
 export const PICK_CRITERIA = [
   { id: "niche", gate: "第一关", title: "先定在你的赛道里", max: 6, hint: "品不在你现在拍的赛道里就扣分" },
-  { id: "hook", gate: "第二关", title: "3秒里有钩子", max: 6, hint: "开场做不出冲突或情绪钩子就不过" },
-  { id: "angles", gate: "第二关", title: "至少 3 个故事角度", max: 6, hint: "能场景化、带情绪的讲法少于 3 个就不过" },
+  { id: "hook", gate: "第二关", title: "开头 3 秒有看得见的动作", max: 6, hint: "撕开、倒出、拉丝、冒气、掉渣、气泡这类动作做不出来就不过" },
+  { id: "angles", gate: "第二关", title: "至少 3 个桌拍特写", max: 6, hint: "包装、断面、入口或倒杯，能拍的特写少于 3 个就不过" },
   { id: "fit", gate: "第二关", title: "人群、货、内容放一起自然", max: 10, hint: "放进现有内容里别扭，直接放弃" },
   { id: "trend", gate: "第三关", title: "带货曲线向上", max: 8, hint: "曲线往下直接放弃，走平只给一半分" },
   { id: "positive", gate: "第三关", title: "好评率不低于 90%", max: 6, hint: "低于 90% 不过" },
@@ -133,7 +133,7 @@ const EXTRACT_PROMPT = `这几张图是同一个商品的选品截图。常见�
 - 关联直播才是直播。关联视频、图文、橱窗都不是直播。只有销量最高的那一行主要是直播，liveLedHint 才写 true，否则写 false。
 - sellerLevels 按从上到下写下等级徽章，例如 ["LV2","LV1","LV1","LV1"]。这页的 LV1、LV2 就是低等级，对应笔记里的 V0、V1。有 LV1 或 LV2（或 V0、V1）并且这一行写了本店销量（30+、100+、1千+ 都算），newbieCanSell 写 true。出单的全是 LV3 或更高才写 false。没有等级徽章才写 null。
 - LV1、LV2、LV3 只是带货等级，不是大达人。页面没写粉丝量特别大、头部、大达人，bigCreatorCarrying 写 false。
-- 内容页最上面那段口播文案是这个品的视频内容，写进 topVideoSummary。没有这段文案、也没有视频画面，才留 null，不要编。
+- 内容页最上面那段画面在做什么，写进 topVideoSummary，例如撕开、倒出、冒气、拉丝。没有画面描述才留 null，不要编。
 - 页面没写当天销量、近7天销量、上架天数、渠道百分比时，对应字段留 null。这不影响打分。
 - 底部「店铺热销」是这家店的其他商品，忽略，productCount 仍写 1。只有用户明显传了两个不同商品的详情，productCount 才大于 1。
 
@@ -177,8 +177,8 @@ ${JSON.stringify(facts)}
 
 只回答这些内容问题，看图，也看上面的事实：
 - nicheFit：这个品跟我的赛道 match（就是这一类）、adjacent（挨着、能硬塞）、off（完全另一摊）
-- hook3s：能不能在 3 秒里做出视觉冲突或情绪钩子
-- angles：至少写得出的场景化、情绪化讲法，字符串数组
+- hook3s：能不能在 3 秒里拍到撕开、倒出、拉丝、冒气、掉渣或气泡
+- angles：至少写得出的桌拍特写，字符串数组，例如包装、断面、液面、入口
 - fit：放进我现在的内容里 natural（自然）还是 unnatural（别扭，该放弃）
 - weirdVideo：高销量视频是不是稀奇古怪、和正常使用对不上。正常的吃法、喝法、做法不算稀奇古怪。事实里没有视频内容就填 false，不要编
 - seasonal：in（正当时令）、off（应季品但现在反季）、na（这个品不靠季节）
@@ -460,11 +460,11 @@ function scoreHook(judge) {
   return rule({
     id: "hook",
     gate: "第二关",
-    title: "3秒里有钩子",
+    title: "开头 3 秒有看得见的动作",
     max: 6,
     score: judge.hook3s ? 6 : 0,
     status: judge.hook3s ? "通过" : "不通过",
-    detail: judge.hookText || (judge.hook3s ? "开场能做出视觉冲突或情绪钩子。" : "3 秒内做不出视觉冲突，也没有情绪钩子。"),
+    detail: judge.hookText || (judge.hook3s ? "开场能拍到撕开、倒出、拉丝、冒气或掉渣。" : "开头 3 秒没有看得见的动作。"),
   });
 }
 
@@ -474,13 +474,13 @@ function scoreAngles(judge) {
   return rule({
     id: "angles",
     gate: "第二关",
-    title: "至少 3 个故事角度",
+    title: "至少 3 个桌拍特写",
     max: 6,
     score: ok ? 6 : 0,
     status: ok ? "通过" : "不通过",
     detail: ok
-      ? `可以讲的角度：${angles.join("；")}。`
-      : `现在只够 ${angles.length} 个角度${angles.length ? `（${angles.join("；")}）` : ""}。笔记要至少 3 个能场景化、带情绪的讲法。`,
+      ? `可以拍的特写：${angles.join("；")}。`
+      : `现在只够 ${angles.length} 个特写${angles.length ? `（${angles.join("；")}）` : ""}。至少要有 3 个能拍的桌拍画面。`,
   });
 }
 

@@ -24,8 +24,8 @@ const PHASE_LABEL = {
   extract: "正在抽取音轨",
   decode: "正在解码音频",
   submit: "正在提交识别",
-  recognize: "正在转写口播",
-  save: "正在写入口播",
+  recognize: "正在听口播",
+  save: "正在记下口播稿",
   done: "识别完成",
 };
 

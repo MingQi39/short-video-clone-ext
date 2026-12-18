@@ -74,7 +74,7 @@ $("pick-thumbs").addEventListener("click", (ev) => {
   if (!button) return;
   shots.splice(Number(button.dataset.remove), 1);
   renderThumbs();
-  setStatus(shots.length ? `已选 ${shots.length} 张。` : "用的是设置里的对话模型，这个模型要能看图。");
+  setStatus(shots.length ? `已选 ${shots.length} 张。` : "");
 });
 
 $("pick-clear").addEventListener("click", clearShots);
@@ -95,19 +95,19 @@ $("pick-form").addEventListener("submit", async (ev) => {
   button.disabled = true;
   $("pick-clear").disabled = true;
   $("pick-result").innerHTML = "";
-  setStatus("正在识图。数据缺了会停下来，不会硬打分。");
+  setStatus("正在识图。");
   try {
     const res = await chrome.runtime.sendMessage({
       type: MSG.PICK_PRODUCT,
       payload: {
         images: shots.map((shot) => shot.url),
-        niche: $("pick-niche").value.trim(),
+        niche: $("pick-niche").value === "饮品" ? "饮品" : "零食",
         criteria,
       },
     });
     if (!res?.ok) throw new Error(res?.error || "选品失败");
     $("pick-result").innerHTML = renderPickHtml(res.result);
-    setStatus(res.result?.status === "incomplete" ? "信息不够，先别打分。" : "打分完成。每一条都在下面。");
+    setStatus(res.result?.status === "incomplete" ? "信息不够，先别打分。" : "打分完成。");
   } catch (error) {
     setStatus(error.message || "选品失败");
   } finally {
@@ -159,6 +159,6 @@ $("pick-criteria-save").addEventListener("click", () => {
 });
 
 const settings = await getSettings();
-$("pick-niche").value = settings.defaultNiche || "";
+$("pick-niche").value = settings.defaultNiche === "饮品" ? "饮品" : "零食";
 const stored = await chrome.storage.local.get("pickCriteria");
 paintCriteria(Array.isArray(stored.pickCriteria) ? stored.pickCriteria : undefined);

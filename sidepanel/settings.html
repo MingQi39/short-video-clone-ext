@@ -2,104 +2,98 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>设置 · 短视频爆款工坊</title>
+  <title>设置 · 零食饮品桌拍</title>
   <link rel="stylesheet" href="panel.css" />
   <style>
-    .hidden {
-      display: none !important;
-    }
-    .account-badge {
-      font-size: 13px;
-      font-weight: 600;
-    }
+    .hidden { display: none !important; }
+    .account-badge { font-size: 13px; font-weight: 600; }
   </style>
 </head>
 <body>
   <header class="app-header">
     <h1>设置</h1>
     <nav>
-      <a href="index.html">创作</a>
-      <a href="favorites.html">收藏</a>
-      <a href="data.html">数据</a>
-      <a href="playbook.html">经验库</a>
       <a href="pick.html">选品</a>
+      <a href="index.html">脚本</a>
+      <a href="settings.html" aria-current="page">设置</a>
     </nav>
   </header>
   <main class="settings-main">
     <form id="settings-form" class="settings-form">
       <fieldset class="settings-card">
-        <legend>创作默认</legend>
+        <legend>桌拍默认</legend>
         <div class="settings-grid-2">
           <label>
-            默认赛道
-            <input id="defaultNiche" type="text" placeholder="如：不露脸饮品制作" autocomplete="off" />
+            默认品类
+            <select id="defaultNiche">
+              <option value="零食">零食</option>
+              <option value="饮品">饮品</option>
+            </select>
           </label>
           <label>
-            默认时长（秒）
-            <input id="defaultDurationSec" type="number" min="1" max="300" step="1" />
+            默认时长
+            <select id="defaultDurationSec">
+              <option value="15">15 秒</option>
+              <option value="28">28 秒</option>
+            </select>
           </label>
         </div>
-        <p class="hint">保存新赛道后，会先看抖音和小红书里热门标题、字幕和结构，学完再用于生成。同一赛道会记下来，下次先拿这份经验对照，再搜一轮更新。12 小时内不重复搜索。</p>
-        <label>
-          默认爆款合格线（0–100）
-          <input id="minViralScore" type="number" min="0" max="100" step="1" placeholder="60" />
-        </label>
-        <div class="row presets" id="duration-presets">
-          <span class="hint">快捷：</span>
-          <button type="button" data-sec="60">1min</button>
-          <button type="button" data-sec="120">2min</button>
-          <button type="button" data-sec="180">3min</button>
-          <button type="button" data-sec="300">5min</button>
-        </div>
+      </fieldset>
 
-        <details class="settings-fold">
-          <summary>默认 Prompt（高级）</summary>
-          <div class="settings-fold-body">
-            <div class="prompt-mode">
-              <label class="row">
-                <input type="radio" name="promptMode" value="append" id="promptModeAppend" checked />
-                内置 Prompt + 下方补充
-              </label>
-              <label class="row">
-                <input type="radio" name="promptMode" value="replace" id="promptModeReplace" />
-                完全使用自己的 Prompt
-              </label>
-            </div>
-            <label>
-              <span id="customPromptLabel">补充要求</span>
-              <textarea id="customPrompt" rows="5" placeholder="例如：我希望能吸引女性粉丝，做女性成长博主。留空则只用内置 Prompt"></textarea>
-            </label>
-            <p class="hint" id="customPromptHint">这段会加在内置 Prompt 上一起生效，不用写变量。</p>
-            <p class="hint" id="prompt-vars">变量：{{赛道}} {{时长}} {{原文标题}} {{原文简介}} {{字幕文案}} {{热评}} {{平台}} {{经验库摘要}} {{赛道热门做法}}</p>
-            <button type="button" id="btn-restore-builtin" class="ghost">恢复内置 Prompt</button>
-          </div>
-        </details>
+      <fieldset class="settings-card">
+        <legend>对话模型</legend>
+        <label>
+          服务商
+          <select id="providerId"></select>
+        </label>
+        <p class="hint" id="provider-hint"></p>
+        <div id="base-url-wrap" class="hidden">
+          <label>
+            API Base URL
+            <input id="apiBaseUrl" type="text" placeholder="https://api.example.com/v1" />
+          </label>
+        </div>
+        <label>
+          API Key
+          <input id="apiKey" type="password" autocomplete="off" />
+        </label>
+        <label>
+          豆包语音 Key
+          <input id="asrApiKey" type="password" autocomplete="off" />
+        </label>
+        <label>
+          模型
+          <select id="model"></select>
+        </label>
+        <div id="custom-model-wrap" class="hidden">
+          <label>
+            模型名
+            <input id="customModel" type="text" />
+          </label>
+        </div>
       </fieldset>
 
       <fieldset class="settings-card" id="account-fieldset">
         <legend>账号与云同步</legend>
-        <p class="hint">登录后自动对齐设置、经验库与 ASR 缓存。</p>
         <label>
           同步服务地址
           <input id="syncBaseUrl" type="text" placeholder="https://ops.houmq.cn/sv-sync" autocomplete="off" />
         </label>
-
         <div id="account-logged-out">
           <div class="settings-grid-2">
             <label>
               用户名
-              <input id="authUsername" type="text" placeholder="上次登录的用户名" autocomplete="username" />
+              <input id="authUsername" type="text" autocomplete="username" />
             </label>
             <label>
               密码
-              <input id="authPassword" type="password" placeholder="登录密码" autocomplete="current-password" />
+              <input id="authPassword" type="password" autocomplete="current-password" />
             </label>
           </div>
           <div class="actions">
             <button type="button" id="btn-login" class="primary">登录并同步</button>
           </div>
         </div>
-
         <div id="account-logged-in" class="hidden">
           <p class="account-badge" id="account-label">已登录</p>
           <div class="actions">
@@ -107,71 +101,13 @@
             <button type="button" id="btn-logout">退出登录</button>
           </div>
         </div>
-
-        <p class="hint" id="sync-meta">登录后会显示同步状态</p>
+        <p class="hint" id="sync-meta"></p>
       </fieldset>
 
-      <details class="settings-fold" id="fold-models-api">
-        <summary>模型与 API（对话改写 · 口播 ASR）</summary>
-        <div class="settings-fold-body">
-          <section class="settings-block" aria-labelledby="block-chat">
-            <h3 class="settings-block-title" id="block-chat">对话改写</h3>
-            <p class="hint">爆款拆解、改写与爆款评分。豆包请填火山「方舟」接入点 ID。</p>
-            <label>
-              服务商
-              <select id="providerId"></select>
-            </label>
-            <p class="hint" id="provider-hint"></p>
-            <label id="base-url-wrap" class="hidden">
-              API Base URL（仅自定义）
-              <input id="apiBaseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" />
-            </label>
-            <label>
-              对话 API Key
-              <input id="apiKey" type="password" placeholder="sk-... / 方舟 API Key" autocomplete="off" />
-            </label>
-            <label>
-              对话模型
-              <select id="model"></select>
-            </label>
-            <label id="custom-model-wrap" class="hidden">
-              自定义模型 / 接入点 ID
-              <input id="customModel" type="text" placeholder="例如 ep-xxxxxxxx" autocomplete="off" />
-            </label>
-          </section>
-
-          <hr class="settings-divider" />
-
-          <section class="settings-block" aria-labelledby="block-asr">
-            <h3 class="settings-block-title" id="block-asr">口播 ASR</h3>
-            <p class="hint">视频音轨转文案。Key 来自豆包语音控制台，不是方舟 Chat Key。控制台勾「豆包录音文件识别模型2.0」的「标准版」即可。</p>
-            <label>
-              ASR API Key
-              <input id="asrApiKey" type="password" placeholder="豆包语音 API Key" autocomplete="off" />
-            </label>
-            <label>
-              ASR 资源 ID
-              <select id="asrResourceId">
-                <option value="volc.seedasr.auc">volc.seedasr.auc（录音文件识别 2.0，推荐）</option>
-                <option value="volc.bigasr.auc">volc.bigasr.auc（1.0）</option>
-              </select>
-            </label>
-            <label class="row">
-              <input id="asrAutoOnExtract" type="checkbox" />
-              读取本页时若无字幕，自动尝试 ASR
-            </label>
-          </section>
-        </div>
-      </details>
-
-      <div class="settings-sticky-foot">
-        <div class="actions">
-          <button type="submit" class="primary">保存</button>
-          <button type="button" id="btn-clear-chat-key">清除对话 Key</button>
-          <button type="button" id="btn-clear-asr-key">清除 ASR Key</button>
-        </div>
-        <p class="msg" id="msg"></p>
+      <div class="actions">
+        <button type="submit" class="primary">保存设置</button>
       </div>
+      <p id="msg" class="msg"></p>
     </form>
   </main>
   <script type="module" src="settings.js"></script>

@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
-const htmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../web/index.html");
+const htmlPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../web/index.html");
 
 function memoryStorage(initial = {}) {
   const data = { ...initial };

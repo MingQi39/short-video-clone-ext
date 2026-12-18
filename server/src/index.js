@@ -3,15 +3,17 @@ import { access, copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { deriveKey } from "./crypto-box.js";
 import { createStore } from "./store.js";
-import { createAsrStore } from "./asr-store.js";
 import { createLlmStore } from "./llm-store.js";
-import { createNicheStore } from "./niche-store.js";
+import { createAsrStore } from "./asr-store.js";
 import { createUserStore } from "./users.js";
 import { createSessionStore } from "./sessions.js";
 import { signAccessToken, verifyAccessToken } from "./jwt.js";
 import { tryServeWebApp } from "./web-app.js";
 import { runPickFromBody } from "./pick-http.js";
-import { commitRevisedFavorite, reviseFavoriteFromParts } from "./favorite-revise.js";
+import { runDeskFromBody } from "./desk-http.js";
+import { runScriptAnalysis } from "./script-http.js";
+import { runAsrFromBody } from "./asr-http.js";
+import { loadKnowledgeCards, loadKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
@@ -47,16 +49,12 @@ function storeForUser(userId) {
   return createStore({ dataDir: DATA_DIR, key, userId: String(userId) });
 }
 
-function asrForUser(userId) {
-  return createAsrStore({ dataDir: DATA_DIR, key, userId: String(userId) });
-}
-
 function llmForUser(userId) {
   return createLlmStore({ dataDir: DATA_DIR, key, userId: String(userId) });
 }
 
-function nicheForUser(userId) {
-  return createNicheStore({ dataDir: DATA_DIR, key, userId: String(userId) });
+function asrForUser(userId) {
+  return createAsrStore({ dataDir: DATA_DIR, key, userId: String(userId) });
 }
 
 async function maybeMigrateLegacySnapshot(userId) {
@@ -148,7 +146,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "GET" && (pathName === "/health" || pathName === "/")) {
       sendJson(res, 200, {
         ok: true,
-        service: "short-video-clone-sync",
+        service: "desk-shoot",
         app: "/app",
         ts: Date.now(),
       });
@@ -259,12 +257,39 @@ const server = http.createServer(async (req, res) => {
     }
 
     const store = storeForUser(auth.userId);
-    const asrStore = asrForUser(auth.userId);
     const llmStore = llmForUser(auth.userId);
-    const nicheStore = nicheForUser(auth.userId);
+    const asrStore = asrForUser(auth.userId);
 
     if (req.method === "GET" && pathName === "/v1/me") {
       sendJson(res, 200, { ok: true, user_id: auth.userId, user_name: auth.username });
+      return;
+    }
+
+    if (req.method === "GET" && pathName === "/v1/knowledge") {
+      const [cards, files, snap] = await Promise.all([
+        loadKnowledgeCards(),
+        loadKnowledgeFiles(),
+        store.getSnapshot(),
+      ]);
+      const hidden = new Set(Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : []);
+      const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
+      const learned = (Array.isArray(snap.payload?.experiences) ? snap.payload.experiences : []).filter(
+        (item) => item && !removed.has(String(item.id))
+      );
+      const merged = (await withLearnedNotes(files, learned)).filter((item) => !hidden.has(item.file));
+      const visibleCards = cards.filter((card) => !hidden.has(card.file));
+      sendJson(res, 200, {
+        ok: true,
+        cards: visibleCards.map((card) => ({
+          id: card.id,
+          title: card.title,
+          layer: card.layer,
+          niche: card.niche,
+          file: card.file,
+          body: card.body,
+        })),
+        files: merged.map((item) => ({ file: item.file, raw: item.raw })),
+      });
       return;
     }
 
@@ -293,9 +318,21 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       try {
+        let payload = body.payload;
+        const keepExperiences = !Array.isArray(payload.experiences);
+        const keepHidden = !Array.isArray(payload.hiddenKnowledge);
+        const keepRemoved = !Array.isArray(payload.removedExperienceIds);
+        if (keepExperiences || keepHidden || keepRemoved) {
+          const current = await store.getSnapshot();
+          const prev = current.payload || {};
+          payload = { ...payload };
+          if (keepExperiences && Array.isArray(prev.experiences)) payload.experiences = prev.experiences;
+          if (keepHidden && Array.isArray(prev.hiddenKnowledge)) payload.hiddenKnowledge = prev.hiddenKnowledge;
+          if (keepRemoved && Array.isArray(prev.removedExperienceIds)) payload.removedExperienceIds = prev.removedExperienceIds;
+        }
         const snap = await store.putSnapshot({
           expectedRevision: body.revision,
-          payload: body.payload,
+          payload,
         });
         sendJson(res, 200, {
           ok: true,
@@ -389,41 +426,8 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (req.method === "GET" && pathName === "/v1/niche-research") {
-      const niche = String(url.searchParams.get("niche") || "").trim();
-      if (!niche) {
-        sendJson(res, 400, { ok: false, error: "niche required" });
-        return;
-      }
-      const brief = await nicheStore.get(niche);
-      sendJson(res, 200, { ok: true, brief });
-      return;
-    }
-
-    if (req.method === "PUT" && pathName === "/v1/niche-research") {
-      const buf = await readBody(req);
-      let body;
-      try {
-        body = JSON.parse(buf.toString("utf8") || "{}");
-      } catch {
-        sendJson(res, 400, { ok: false, error: "invalid json" });
-        return;
-      }
-      try {
-        const brief = await nicheStore.put(body?.niche, body?.brief);
-        sendJson(res, 200, { ok: true, brief });
-      } catch (e) {
-        if (e?.code === "BAD_REQUEST") {
-          sendJson(res, 400, { ok: false, error: e.message });
-          return;
-        }
-        throw e;
-      }
-      return;
-    }
-
-    if (req.method === "POST" && pathName === "/v1/favorites/revise") {
-      const buf = await readBody(req);
+    if (req.method === "POST" && pathName === "/v1/desk-plan") {
+      const buf = await readBody(req, 256 * 1024);
       let body;
       try {
         body = JSON.parse(buf.toString("utf8") || "{}");
@@ -432,47 +436,63 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const snap = await store.getSnapshot();
-      const list = Array.isArray(snap.payload?.favoriteScripts) ? snap.payload.favoriteScripts : [];
-      const id = String(body?.id || "").trim();
-      const item = list.find((row) => row && row.id === id);
-      if (!item) {
-        sendJson(res, 404, { ok: false, error: "找不到这条收藏" });
+      try {
+        const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
+        const out = await runDeskFromBody({
+          body: {
+            ...body,
+            analyses: (Array.isArray(snap.payload?.experiences) ? snap.payload.experiences : []).filter(
+              (item) => item && !removed.has(String(item.id))
+            ),
+            hiddenKnowledge: snap.payload?.hiddenKnowledge || [],
+          },
+          settings: snap.payload?.settings || {},
+          llmStore,
+        });
+        sendJson(res, out.status, out.json);
+      } catch (error) {
+        sendJson(res, 502, { ok: false, error: String(error?.message || error) });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathName === "/v1/asr") {
+      const buf = await readBody(req, 16 * 1024 * 1024);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
         return;
       }
+      const snap = await store.getSnapshot();
+      const out = await runAsrFromBody({
+        body,
+        settings: snap.payload?.settings || {},
+        asrStore,
+      });
+      sendJson(res, out.status, out.json);
+      return;
+    }
+
+    if (req.method === "POST" && pathName === "/v1/script-analysis") {
+      const buf = await readBody(req, 256 * 1024);
+      let body;
       try {
-        const out = await reviseFavoriteFromParts({
-          item,
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      const snap = await store.getSnapshot();
+      try {
+        const out = await runScriptAnalysis({
+          body,
           settings: snap.payload?.settings || {},
-          nicheResearch: snap.payload?.nicheResearch || {},
-          note: body?.note,
+          llmStore,
         });
-        if (!out.json.ok || out.json.unchanged) {
-          sendJson(res, out.status, {
-            ...out.json,
-            item,
-            revision: snap.revision,
-            updatedAt: snap.updatedAt,
-          });
-          return;
-        }
-        const saved = await commitRevisedFavorite(store, item.id, out.json.script);
-        if (saved.status !== 200) {
-          sendJson(res, saved.status, saved.json);
-          return;
-        }
-        sendJson(res, 200, {
-          ok: true,
-          unchanged: false,
-          message: out.json.message,
-          item: saved.item,
-          revision: saved.revision,
-          updatedAt: saved.updatedAt,
-        });
+        sendJson(res, out.status, out.json);
       } catch (error) {
-        if (error?.code === "CONFLICT") {
-          sendJson(res, 409, { ok: false, error: "云端刚更新过，请刷新后再改" });
-          return;
-        }
         sendJson(res, 502, { ok: false, error: String(error?.message || error) });
       }
       return;
@@ -493,6 +513,7 @@ const server = http.createServer(async (req, res) => {
           body,
           settings: snap.payload?.settings || {},
           today: new Date().toISOString().slice(0, 10),
+          llmStore,
         });
         sendJson(res, out.status, out.json);
       } catch (error) {
