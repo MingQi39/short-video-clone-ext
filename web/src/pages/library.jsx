@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { snapshotPayload } from "../../../shared/experience.js";
 import {
   cleanCaptionBatch,
+  displayTopics,
   mergeExemplars,
   updateExemplarPublishMeta,
   voiceStylePlan,
@@ -259,7 +260,7 @@ function ScriptView({ doc, busy, onBack, onDelete, onPrev, onNext, onSaveMeta })
   useEffect(() => {
     setPostTitle(String(doc?.postTitle || ""));
     setBrief(String(doc?.brief || ""));
-    setTopics(String(doc?.topics || ""));
+    setTopics(displayTopics(doc?.topics));
   }, [doc?.id, doc?.postTitle, doc?.brief, doc?.topics]);
   if (!doc) return <div className="file-view" />;
   return (

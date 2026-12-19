@@ -1,3 +1,4 @@
+import { displayTopics } from "./exemplars.js";
 /**
  * 零食、饮品桌拍：画面脚本和封面。
  * 只展示时一条文案全程贴着。口播时人在说感受，画面负责证明。
@@ -381,7 +382,7 @@ export function renderDeskPlanText(plan) {
   const cited = citations ? `\n\n引用\n${citations}` : "";
   const coverLabel = voice ? "封面" : "全程文案";
   const publish = [plan?.postTitle, plan?.brief, plan?.topics].some(Boolean)
-    ? `\n\n发布\n标题：${plan?.postTitle || ""}\n简介：${plan?.brief || ""}\n话题：${plan?.topics || ""}`
+    ? `\n\n发布\n标题：${plan?.postTitle || ""}\n简介：${plan?.brief || ""}\n话题：${displayTopics(plan?.topics)}`
     : "";
   return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}\n\n${coverLabel}\n${plan?.cover?.line || ""}\n${plan?.cover?.reason || ""}${publish}\n\n合规\n${compliance}${cited}`.trim();
 }
@@ -452,7 +453,7 @@ export function renderDeskPlanHtml(plan) {
     <h3>${voice ? "封面" : "全程文案"}</h3>
     <p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p>
     <p class="hint">${escapeHtml(plan?.cover?.reason || "")}</p>
-    ${plan?.postTitle || plan?.brief || plan?.topics ? `<h3>发布</h3><p>标题：${escapeHtml(plan?.postTitle || "")}</p><p>简介：${escapeHtml(plan?.brief || "")}</p><p>话题：${escapeHtml(plan?.topics || "")}</p>` : ""}
+    ${plan?.postTitle || plan?.brief || plan?.topics ? `<h3>发布</h3><p>标题：${escapeHtml(plan?.postTitle || "")}</p><p>简介：${escapeHtml(plan?.brief || "")}</p><p>话题：${escapeHtml(displayTopics(plan?.topics))}</p>` : ""}
     <h3>合规</h3>
     <ul>${notes}</ul>
     ${cited}

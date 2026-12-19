@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isDeskPlanPublished, setDeskPlanPublished, trimDeskPlans, voiceFitText } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
+import { displayTopics } from "../../../shared/exemplars.js";
 
 export function DeskPage({ client, session, payload, snapshot, setSnapshot, notify, whenSnapshot, onOpen }) {
   const settings = payload.settings || {};
@@ -401,13 +402,13 @@ function PlanBody({ plan }) {
 function PublishMetaEditor({ plan, client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
   const [postTitle, setPostTitle] = useState(String(plan?.postTitle || ""));
   const [brief, setBrief] = useState(String(plan?.brief || ""));
-  const [topics, setTopics] = useState(String(plan?.topics || ""));
+  const [topics, setTopics] = useState(displayTopics(plan?.topics));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   useEffect(() => {
     setPostTitle(String(plan?.postTitle || ""));
     setBrief(String(plan?.brief || ""));
-    setTopics(String(plan?.topics || ""));
+    setTopics(displayTopics(plan?.topics));
   }, [plan?.id, plan?.postTitle, plan?.brief, plan?.topics]);
   async function save(event) {
     event.preventDefault();

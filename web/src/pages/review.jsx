@@ -8,6 +8,7 @@ import {
   upsertPostReview,
 } from "../../../shared/post-review.js";
 import { publishedDeskPlans } from "../../../shared/desk-plan.js";
+import { displayTopics } from "../../../shared/exemplars.js";
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -55,7 +56,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
   const [category, setCategory] = useState(existing?.category || linkedPlan?.category || "零食");
   const [postTitle, setPostTitle] = useState(existing?.postTitle || linkedPlan?.postTitle || "");
   const [brief, setBrief] = useState(existing?.brief || linkedPlan?.brief || "");
-  const [topics, setTopics] = useState(existing?.topics || linkedPlan?.topics || "");
+  const [topics, setTopics] = useState(displayTopics(existing?.topics || linkedPlan?.topics || ""));
   const [coverImages, setCoverImages] = useState(existing?.coverImages || []);
   const [workImages, setWorkImages] = useState(existing?.workImages || []);
   const [dealImages, setDealImages] = useState(existing?.dealImages || []);
@@ -71,7 +72,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
     setCategory(existing?.category || linkedPlan?.category || "零食");
     setPostTitle(existing?.postTitle || linkedPlan?.postTitle || "");
     setBrief(existing?.brief || linkedPlan?.brief || "");
-    setTopics(existing?.topics || linkedPlan?.topics || "");
+    setTopics(displayTopics(existing?.topics || linkedPlan?.topics || ""));
     setCoverImages(existing?.coverImages || []);
     setWorkImages(existing?.workImages || []);
     setDealImages(existing?.dealImages || []);
@@ -276,7 +277,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
           <p className="cover-line" style={{ whiteSpace: "pre-wrap" }}>{existing.script || "无"}</p>
           <p>标题：{existing.postTitle || "无"}</p>
           <p>简介：{existing.brief || "无"}</p>
-          <p>话题：{existing.topics || "无"}</p>
+          <p>话题：{displayTopics(existing.topics) || "无"}</p>
           <h2 className="section-title">结论</h2><p>{existing.analysis.verdict}</p>
           <h2 className="section-title">为什么</h2><ul>{(existing.analysis.reasons || []).map((line) => <li key={line}>{line}</li>)}</ul>
           <h2 className="section-title">下一条怎么改</h2><ul>{(existing.analysis.nextActions || []).map((line) => <li key={line}>{line}</li>)}</ul>

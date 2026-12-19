@@ -27,6 +27,19 @@ function categoryOf(value) {
   return CATEGORIES.includes(track) ? track : "";
 }
 
+
+/** 展示话题时每个话题前面带上 #。已经有的 # 不重复加。空的仍显示空。 */
+export function displayTopics(value) {
+  const text = String(value || "").trim();
+  if (!text) return "";
+  const parts = text
+    .split(/[\s,，、]+/)
+    .flatMap((part) => part.split(/(?=#)/))
+    .map((part) => part.replace(/^[#＃]+/, "").trim())
+    .filter(Boolean);
+  return parts.map((part) => `#${part}`).join(" ");
+}
+
 /** 发布标题、简介、话题。都可选，空就丢掉，不要猜。 */
 export function normalizePublishMeta(input = {}) {
   const postTitle = String(input.postTitle ?? input.publishTitle ?? "").trim().slice(0, 80);
