@@ -75,12 +75,8 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       lessons: body?.postLessons,
       category,
     });
-    if (style) known = [style, known].filter(Boolean).join("
-
-");
-    if (lessons) known = [lessons, known].filter(Boolean).join("
-
-");
+    if (style) known = [style, known].filter(Boolean).join("\n\n");
+    if (lessons) known = [lessons, known].filter(Boolean).join("\n\n");
     const result = await desk.createDeskPlan({
       category,
       name: body?.name,
