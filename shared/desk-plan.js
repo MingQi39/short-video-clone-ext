@@ -165,7 +165,7 @@ function referenceTail(hasKnowledge) {
 }
 
 function withReferences(messages, knowledge) {
-  const known = String(knowledge || "").trim().slice(0, 3600);
+  const known = String(knowledge || "").trim().slice(0, 6400);
   if (!known) return messages;
   const content = [
     messages[1].content,

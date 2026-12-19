@@ -33,19 +33,49 @@ export async function refreshVoiceStyle({ form, category, library, voiceStyles, 
     delete next[plan.category];
     return { voiceStyles: next, changed: true };
   }
-  const out = await runVoiceStyle({
-    body: { category: plan.category, scripts: plan.scripts, entries: plan.entries },
-    settings,
-    complete,
-    llmStore,
-  });
-  if (!out.json?.ok) return { error: out };
+  const source = Array.isArray(plan.entries) && plan.entries.length ? plan.entries : plan.scripts;
+  const chunks = exemplars.chunkStyleEntries(source);
+  const summaries = [];
+  for (const chunk of chunks) {
+    const out = await runVoiceStyle({
+      body: { category: plan.category, scripts: chunk.map((item) => (typeof item === "string" ? item : item?.script)), entries: chunk },
+      settings,
+      complete,
+      llmStore,
+    });
+    if (!out.json?.ok) return { error: out };
+    summaries.push(out.json.result.text);
+  }
+  let text = summaries[0] || "";
+  let pending = summaries;
+  while (pending.length > 1) {
+    const groups = exemplars.chunkStyleEntries(pending, 8);
+    const next = [];
+    for (const group of groups) {
+      if (group.length === 1) {
+        next.push(group[0]);
+        continue;
+      }
+      const merged = await runVoiceStyle({
+        body: { category: plan.category, summaries: group },
+        settings,
+        complete,
+        llmStore,
+        merge: true,
+      });
+      if (!merged.json?.ok) return { error: merged };
+      next.push(merged.json.result.text);
+    }
+    if (next.length >= pending.length) break;
+    pending = next;
+  }
+  text = pending[0] || text;
   return {
     changed: true,
     voiceStyles: {
       ...current,
       [plan.category]: {
-        text: out.json.result.text,
+        text,
         count: plan.scripts.length,
         fingerprint: plan.fingerprint,
         updatedAt: new Date().toISOString(),
@@ -54,7 +84,7 @@ export async function refreshVoiceStyle({ form, category, library, voiceStyles, 
   };
 }
 
-export async function runVoiceStyle({ body, settings, complete, llmStore }) {
+export async function runVoiceStyle({ body, settings, complete, llmStore, merge = false }) {
   const prefs = settings && typeof settings === "object" ? settings : {};
   let run = complete;
   if (!run) {
@@ -79,11 +109,16 @@ export async function runVoiceStyle({ body, settings, complete, llmStore }) {
       });
   }
   try {
-    const messages = exemplars.buildVoiceStyleMessages({
-      category: body?.category,
-      scripts: body?.scripts,
-      entries: body?.entries,
-    });
+    const messages = merge
+      ? exemplars.buildVoiceStyleMergeMessages({
+          category: body?.category,
+          summaries: body?.summaries,
+        })
+      : exemplars.buildVoiceStyleMessages({
+          category: body?.category,
+          scripts: body?.scripts,
+          entries: body?.entries,
+        });
     const raw = await run(messages);
     const text = exemplars.parseVoiceStyle(raw);
     const count = (Array.isArray(body?.scripts) ? body.scripts : []).filter((item) => String(item || "").trim().length >= 8).length;

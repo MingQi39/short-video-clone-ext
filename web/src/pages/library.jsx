@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { snapshotPayload } from "../../../shared/experience.js";
 import {
-  EXEMPLAR_LIMIT,
   cleanCaptionBatch,
   mergeExemplars,
   updateExemplarPublishMeta,
@@ -82,8 +81,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       setTopics("");
       setPasting(false);
       setOpen(nextExemplars[0]?.id ? `exemplar:${nextExemplars[0].id}` : "");
-      const capNote = nextExemplars.length >= EXEMPLAR_LIMIT ? "库里只留最近 50 条。" : "";
-      setNote(`${capNote}已保存。下次生成口播时会按最新脚本库重收写法。`);
+      setNote("已保存。下次生成口播时会按最新脚本库重收写法。");
       notify?.("已保存");
     } catch (error) {
       setNote(error.message || "没存上");
@@ -168,7 +166,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
           </button>
         </div>
         <p className="file-empty">
-          {exemplars.length ? `已有 ${exemplars.length}/50` : "把字幕贴进来。时间轴会去掉，只留口播。"}
+          {exemplars.length ? `已有 ${exemplars.length} 条` : "把字幕贴进来。时间轴会去掉，只留口播。"}
           {libraryChanged ? " 脚本库有更新，下次生成口播时重收写法。" : ""}
         </p>
         {["零食", "饮品"].map((item) => voiceStyles[item]?.text ? (

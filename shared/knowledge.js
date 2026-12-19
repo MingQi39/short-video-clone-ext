@@ -81,9 +81,12 @@ export function selectKnowledgeCards(cards, { category = "", query = "" } = {}) 
     .filter((card) => !track || !card.niche?.length || card.niche.includes(track));
   const asked = String(query || "").trim();
   if (!asked) return pool.sort(byLayer);
-  const core = pool.filter((card) => card.layer !== "note").sort(byLayer);
+  const core = pool
+    .filter((card) => card.layer === "principle" || card.layer === "structure")
+    .sort(byLayer)
+    .slice(0, 6);
   const notes = pool
-    .filter((card) => card.layer === "note")
+    .filter((card) => card.layer !== "principle" && card.layer !== "structure")
     .map((card) => ({ card, score: noteScore(card, asked) }))
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score || a.card.title.localeCompare(b.card.title, "zh"))
@@ -92,20 +95,42 @@ export function selectKnowledgeCards(cards, { category = "", query = "" } = {}) 
   return core.concat(notes);
 }
 
-export function buildKnowledgeBrief(cards, { maxChars = 3600 } = {}) {
+function cardBlock(card) {
+  const body = String(card.body || "")
+    .replace(/^#\s+.+\n+/, "")
+    .trim();
+  return `### ${card.title}\n${body}`;
+}
+
+function takeBlocks(cards, budget) {
   const blocks = [];
   let used = 0;
-  for (const card of Array.isArray(cards) ? cards : []) {
-    const body = String(card.body || "")
-      .replace(/^#\s+.+\n+/, "")
-      .trim();
-    const block = `### ${card.title}\n${body}`;
+  for (const card of cards) {
+    const block = cardBlock(card);
     const next = used + block.length + (blocks.length ? 2 : 0);
-    if (blocks.length && next > maxChars) break;
+    if (blocks.length && next > budget) continue;
+    if (!blocks.length && block.length > budget) {
+      blocks.push(block.slice(0, budget));
+      used = budget;
+      continue;
+    }
     blocks.push(block);
     used = next;
   }
-  return blocks.join("\n\n").trim();
+  return blocks;
+}
+
+/** 原则和结构先占位，但给对得上的笔记留出一段，避免知识变多后笔记被挤掉。 */
+export function buildKnowledgeBrief(cards, { maxChars = 3600 } = {}) {
+  const list = Array.isArray(cards) ? cards : [];
+  const core = list.filter((card) => card?.layer === "principle" || card?.layer === "structure");
+  const notes = list.filter((card) => card?.layer !== "principle" && card?.layer !== "structure");
+  const noteReserve = notes.length ? Math.min(1400, Math.floor(maxChars * 0.4)) : 0;
+  const coreBlocks = takeBlocks(core, Math.max(0, maxChars - noteReserve));
+  const coreText = coreBlocks.join("\n\n");
+  const noteBudget = Math.max(0, maxChars - coreText.length - (coreText && notes.length ? 2 : 0));
+  const noteBlocks = takeBlocks(notes, noteBudget);
+  return [...coreBlocks, ...noteBlocks].join("\n\n").trim();
 }
 
 export function parseCitations(raw) {

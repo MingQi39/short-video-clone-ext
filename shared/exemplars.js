@@ -5,8 +5,6 @@
 
 import { scriptFromCaptionFile } from "./experience.js";
 
-export const EXEMPLAR_LIMIT = 50;
-
 const CATEGORIES = ["零食", "饮品"];
 
 function fail(message, code = "BAD_INPUT") {
@@ -77,7 +75,7 @@ export function cleanCaptionBatch(files) {
   return { items, skipped };
 }
 
-/** 新的放前面。同一品类里同一段口播只留一条。超过 50 条时丢掉最旧的。 */
+/** 新的放前面。同一品类里同一段口播只留一条。不限制条数，上传多少条就留多少条。 */
 export function mergeExemplars(existing, incoming, { category } = {}) {
   const track = categoryOf(category);
   if (!track) fail("品类只能是零食或饮品");
@@ -120,7 +118,7 @@ export function mergeExemplars(existing, incoming, { category } = {}) {
       ...meta,
     });
   }
-  return [...fresh, ...kept].slice(0, EXEMPLAR_LIMIT);
+  return [...fresh, ...kept];
 }
 
 /** 给库里已有条目补上或改标题、简介、话题。传空字符串就清掉这一项。 */
@@ -209,8 +207,7 @@ export function buildVoiceStyleMessages({ category, scripts, entries } = {}) {
   const source = Array.isArray(entries) && entries.length ? entries : scripts;
   const lines = (Array.isArray(source) ? source : [])
     .map((item, index) => formatExemplarEntry(item, index))
-    .filter(Boolean)
-    .slice(0, EXEMPLAR_LIMIT);
+    .filter(Boolean);
   if (!lines.length) fail("还没有可以收成写法的脚本");
   const hasMeta = (Array.isArray(entries) ? entries : []).some((item) => {
     const meta = normalizePublishMeta(item || {});
@@ -243,6 +240,61 @@ ${body}
 - 开头：4 种不同的起法。每种一行，先写这一下在干什么，再给一个很短的说法示意。四种要明显不一样。
 - 收尾：3 种不同的收法，同样写。
 - 别再重复：这些口播里反复出现、下次不要再原样说的说法。一行一个，最多 6 个。没有就写：没有固定原话。${publishHint}
+不要摘抄整句，也不要写成唯一模板。
+
+小标题必须是：
+骨架：
+开头：
+收尾：
+别再重复：${publishSection}`,
+    },
+  ];
+}
+
+export const STYLE_BATCH = 16;
+
+export function chunkStyleEntries(entries, size = STYLE_BATCH) {
+  const list = Array.isArray(entries) ? entries : [];
+  const step = Math.max(1, size);
+  const chunks = [];
+  for (let i = 0; i < list.length; i += step) chunks.push(list.slice(i, i + step));
+  return chunks;
+}
+
+/** 多批写法再收成一条。每批已经是归纳结果，不再当原文截短。 */
+export function buildVoiceStyleMergeMessages({ category, summaries } = {}) {
+  const track = categoryOf(category);
+  if (!track) fail("品类只能是零食或饮品");
+  const parts = (Array.isArray(summaries) ? summaries : [])
+    .map((item) => String(item || "").trim())
+    .filter(Boolean);
+  if (!parts.length) fail("还没有可以收成写法的脚本");
+  const body = parts.map((item, index) => `第 ${index + 1} 批：\n${item}`).join("\n\n");
+  const hasPublish = parts.some((item) => /(?:^|\n)发布：/.test(item));
+  const publishHint = hasPublish
+    ? `
+- 发布：如果上面带了发布写法，合并成一段「发布」，写标题、简介、话题各自怎么写才顺口。没有带的就不要编。`
+    : "";
+  const publishSection = hasPublish ? `
+发布：` : "";
+  return [
+    {
+      role: "system",
+      content:
+        "你在合并已经归纳好的桌拍口播写法。只保留换一个产品还能用的做法。不要留下品牌、价格、销量、人名和原句。不要收成一套固定台词。只按指定格式输出。",
+    },
+    {
+      role: "user",
+      content: `品类：${track}
+下面是分批收出来的写法，共 ${parts.length} 批。每一批都来自这个人认定的好口播，合并时都要照顾到，不要只留其中一批。
+
+${body}
+
+合并成一条写法，给以后生成新脚本用。
+- 骨架：这些写法共同在做的事，按说话顺序，4 行以内。写做什么，不写原话。
+- 开头：4 种不同的起法。每种一行，先写这一下在干什么，再给一个很短的说法示意。四种要明显不一样。
+- 收尾：3 种不同的收法，同样写。
+- 别再重复：反复出现、下次不要再原样说的说法。一行一个，最多 6 个。没有就写：没有固定原话。${publishHint}
 不要摘抄整句，也不要写成唯一模板。
 
 小标题必须是：

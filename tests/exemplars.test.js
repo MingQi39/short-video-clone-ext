@@ -1,8 +1,9 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  EXEMPLAR_LIMIT,
   buildVoiceStyleMessages,
+  buildVoiceStyleMergeMessages,
+  chunkStyleEntries,
   cleanCaptionBatch,
   libraryFingerprint,
   mergeExemplars,
@@ -30,7 +31,7 @@ describe("cleanCaptionBatch", () => {
 });
 
 describe("mergeExemplars", () => {
-  it("drops the oldest once the library passes fifty", () => {
+  it("keeps every uploaded script, including past fifty", () => {
     const existing = Array.from({ length: 49 }, (_, index) => ({
       id: `old-${index}`,
       category: "零食",
@@ -42,10 +43,10 @@ describe("mergeExemplars", () => {
       { title: "新一", script: "新的这一条口播足够长一" },
       { title: "新二", script: "新的这一条口播足够长二" },
     ], { category: "饮品" });
-    assert.equal(next.length, EXEMPLAR_LIMIT);
+    assert.equal(next.length, 51);
     assert.equal(next[0].category, "饮品");
     assert.equal(next[1].title, "新二");
-    assert.equal(next.at(-1).id, "old-47");
+    assert.equal(next.at(-1).id, "old-48");
   });
 
   it("keeps the same spoken line when it belongs to the other category", () => {
@@ -135,6 +136,15 @@ describe("exemplar publish meta", () => {
     assert.equal("topics" in updated.list[0], false);
   });
 
+  it("includes every script when distilling the writing style", () => {
+    const entries = Array.from({ length: 52 }, (_, index) => ({
+      script: `这一条口播足够长，编号是${index}还会再买`,
+    }));
+    const messages = buildVoiceStyleMessages({ category: "零食", entries });
+    assert.match(messages[1].content, /共 52 条/);
+    assert.match(messages[1].content, /编号是51/);
+  });
+
   it("includes publish meta in voice style messages when present", () => {
     const messages = buildVoiceStyleMessages({
       category: "零食",
@@ -143,5 +153,21 @@ describe("exemplar publish meta", () => {
     assert.match(messages[1].content, /标题：酥饼干/);
     assert.match(messages[1].content, /简介：断面好看/);
     assert.match(messages[1].content, /发布：/);
+  });
+});
+
+describe("style batches", () => {
+  it("splits a long library into batches and keeps every script", () => {
+    const entries = Array.from({ length: 40 }, (_, index) => ({ script: `这一条口播足够长，编号是${index}还会再买` }));
+    const chunks = chunkStyleEntries(entries);
+    assert.equal(chunks.length, 3);
+    assert.equal(chunks.flat().length, 40);
+    assert.equal(chunks[0].length, 16);
+    const merged = buildVoiceStyleMergeMessages({
+      category: "零食",
+      summaries: ["骨架：先说这一口。\n开头：先讲味道。\n收尾：叫人试。", "骨架：先说回购。\n开头：先说发现得晚。\n收尾：留下一句。"],
+    });
+    assert.match(merged[1].content, /第 2 批/);
+    assert.match(merged[1].content, /不要只留其中一批/);
   });
 });

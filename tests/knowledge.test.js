@@ -72,6 +72,38 @@ ${body}
     }).map((card) => card.title);
     assert.deepEqual(comments, ["画面脚本和封面", "评论区造热"]);
   });
+
+  it("does not let extra principles crowd out a matching note", () => {
+    const extras = Array.from({ length: 8 }, (_, index) => parseKnowledgeCard(`---
+id: extra-${index}
+layer: principle
+niche: [零食]
+status: confirmed
+---
+# 额外原则${index}
+
+${"原则正文".repeat(80)}
+`));
+    const note = parseKnowledgeCard(`---
+id: natural-flow
+layer: note
+niche: [零食, 饮品]
+status: confirmed
+topics: [脚本]
+---
+# 自然流三件套
+
+自然流要同时有三样。
+`);
+    const picked = selectKnowledgeCards([...extras, note], {
+      category: "零食",
+      query: knowledgeQuery({ category: "零食", name: "饼干", sellingPoint: "酥" }),
+    });
+    assert.equal(picked.filter((card) => card.layer === "principle").length, 6);
+    assert.ok(picked.some((card) => card.title === "自然流三件套"));
+    const brief = buildKnowledgeBrief(picked);
+    assert.match(brief, /自然流三件套/);
+  });
 });
 
 describe("knowledgeSection", () => {
