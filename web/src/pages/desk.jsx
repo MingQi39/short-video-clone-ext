@@ -82,8 +82,8 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
 
   return (
     <div className="stack">
-      <div className="row-actions"><button type="button" className="secondary" onClick={() => { location.hash = "reviews"; }}>发布后分析</button></div>
-      <div className="history-bar">
+      <div className="desk-top-actions">
+        <button type="button" className="secondary" onClick={() => { location.hash = "reviews"; }}>发布后分析</button>
         <button type="button" className="text-btn" onClick={() => setHistory(true)}>历史记录</button>
       </div>
       <form className="sheet" onSubmit={submit}>

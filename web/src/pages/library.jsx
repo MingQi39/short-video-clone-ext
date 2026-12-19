@@ -19,8 +19,9 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
   const [open, setOpen] = useState("");
   const exemplars = Array.isArray(snapshot?.payload?.exemplars) ? snapshot.payload.exemplars : [];
   const voiceStyles = snapshot?.payload?.voiceStyles && typeof snapshot.payload.voiceStyles === "object" ? snapshot.payload.voiceStyles : {};
+  const visibleExemplars = exemplars.filter((item) => item.category === track);
   const current = selectedScript(open, exemplars, voiceStyles);
-  const exemplarIds = exemplars.map((item) => `exemplar:${item.id}`);
+  const exemplarIds = visibleExemplars.map((item) => `exemplar:${item.id}`);
   const libraryChanged = ["零食", "饮品"].some((item) => voiceStylePlan({
     form: "voice",
     category: item,
@@ -157,7 +158,12 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       <aside className="file-tree">
         {note ? <p className="status">{note}</p> : null}
         <div className="tree-field">
-          <select aria-label="脚本品类" value={track} onChange={(event) => setTrack(event.target.value)}>
+          <select aria-label="脚本品类" value={track} onChange={(event) => {
+            const next = event.target.value;
+            setTrack(next);
+            if (current?.kind === "exemplar" && current.category !== next) setOpen("");
+            if (current?.kind === "style" && current.category !== next) setOpen("");
+          }}>
             <option value="零食">零食</option>
             <option value="饮品">饮品</option>
           </select>
@@ -166,10 +172,10 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
           </button>
         </div>
         <p className="file-empty">
-          {exemplars.length ? `已有 ${exemplars.length} 条` : "把字幕贴进来。时间轴会去掉，只留口播。"}
+          {!exemplars.length ? "把字幕贴进来。时间轴会去掉，只留口播。" : visibleExemplars.length ? `已有 ${visibleExemplars.length} 条` : `还没有${track}字幕`}
           {libraryChanged ? " 脚本库有更新，下次生成口播时重收写法。" : ""}
         </p>
-        {["零食", "饮品"].map((item) => voiceStyles[item]?.text ? (
+        {["零食", "饮品"].filter((item) => item === track).map((item) => voiceStyles[item]?.text ? (
           <button
             key={item}
             type="button"
@@ -180,7 +186,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
             {item}写法
           </button>
         ) : null)}
-        {exemplars.map((item) => (
+        {visibleExemplars.map((item) => (
           <button
             key={item.id}
             type="button"
@@ -308,6 +314,7 @@ function selectedScript(open, exemplars, voiceStyles) {
     return {
       kind: "exemplar",
       id: item.id,
+      category: item.category,
       title: item.postTitle || item.title,
       postTitle: item.postTitle || "",
       brief: item.brief || "",
@@ -319,7 +326,7 @@ function selectedScript(open, exemplars, voiceStyles) {
     const item = key.slice("style:".length);
     const text = String(voiceStyles?.[item]?.text || "").trim();
     if (!text) return null;
-    return { kind: "style", title: `${item}写法`, lines: text.split("\n").filter((line) => line.trim()) };
+    return { kind: "style", category: item, title: `${item}写法`, lines: text.split("\n").filter((line) => line.trim()) };
   }
   return null;
 }

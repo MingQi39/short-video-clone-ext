@@ -606,6 +606,8 @@ input.seconds {
 .shot-row input { height: 40px; }
 
 .history-bar { display: flex; justify-content: flex-end; }
+.desk-top-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap; }
+.desk-top-actions .secondary, .desk-top-actions .text-btn { flex: none; white-space: nowrap; width: auto; }
 .history-layer {
   position: fixed;
   inset: 0;
