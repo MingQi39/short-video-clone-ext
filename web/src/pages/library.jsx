@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { snapshotPayload } from "../../../shared/experience.js";
 import {
   EXEMPLAR_LIMIT,
@@ -29,13 +29,24 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
     voiceStyles,
   }).action !== "keep");
 
+  const pasteBox = useRef(null);
+
   useEffect(() => {
     if (!pasting) return undefined;
     function onKey(event) {
       if (event.key === "Escape" && !busy) setPasting(false);
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.body.classList.add("sheet-open");
+    const desktop = window.matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)");
+    if (desktop.matches) pasteBox.current?.focus();
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previous;
+      document.body.classList.remove("sheet-open");
+    };
   }, [pasting, busy]);
 
   async function savePasted() {
@@ -201,7 +212,11 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
             onClick={(event) => event.stopPropagation()}
             onSubmit={(event) => { event.preventDefault(); savePasted(); }}
           >
-            <h2 className="section-title">上传字幕</h2>
+            <div className="paste-handle" aria-hidden="true" />
+            <header className="paste-head">
+              <h2 className="section-title">上传字幕</h2>
+              <button type="button" className="text-btn" disabled={busy} onClick={() => setPasting(false)}>关闭</button>
+            </header>
             <p className="hint">把字幕贴进来。时间轴会去掉，只留口播。标题、简介、话题选填，没有可以后再补。</p>
             <label className="field">
               标题
@@ -216,9 +231,9 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
               <input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} />
             </label>
             <textarea
+              ref={pasteBox}
               aria-label="字幕"
               value={draft}
-              autoFocus
               placeholder="贴在这里"
               onChange={(event) => setDraft(event.target.value)}
             />

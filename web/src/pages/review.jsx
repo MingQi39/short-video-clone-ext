@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { scriptFromCaptionFile, snapshotPayload } from "../../../shared/experience.js";
 import {
   findReviewForPlan,
@@ -152,13 +152,24 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
     } catch (error) { setNote(error.message || "对比失败"); } finally { setBusy(false); }
   }
 
+  const pasteBox = useRef(null);
+
   useEffect(() => {
     if (!pasting) return undefined;
     function onKey(event) {
       if (event.key === "Escape") setPasting(false);
     }
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.body.classList.add("sheet-open");
+    const desktop = window.matchMedia("(min-width: 900px) and (hover: hover) and (pointer: fine)");
+    if (desktop.matches) pasteBox.current?.focus();
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = previous;
+      document.body.classList.remove("sheet-open");
+    };
   }, [pasting]);
 
   function acceptPaste() {
@@ -179,9 +190,13 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         onClick={(event) => event.stopPropagation()}
         onSubmit={(event) => { event.preventDefault(); acceptPaste(); }}
       >
-        <h2 className="section-title">粘贴脚本</h2>
+        <div className="paste-handle" aria-hidden="true" />
+        <header className="paste-head">
+          <h2 className="section-title">粘贴脚本</h2>
+          <button type="button" className="text-btn" onClick={() => setPasting(false)}>关闭</button>
+        </header>
         <p className="hint">把脚本贴进来。时间轴会去掉，只留口播。</p>
-        <textarea aria-label="脚本" value={pasteDraft} autoFocus placeholder="贴在这里" onChange={(event) => setPasteDraft(event.target.value)} />
+        <textarea ref={pasteBox} aria-label="脚本" value={pasteDraft} placeholder="贴在这里" onChange={(event) => setPasteDraft(event.target.value)} />
         <div className="paste-actions">
           <button type="submit" className="primary">收下</button>
           <button type="button" className="secondary" onClick={() => setPasting(false)}>取消</button>
@@ -303,10 +318,10 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         <label className="field">标题<input value={postTitle} maxLength={80} onChange={(event) => setPostTitle(event.target.value)} /></label>
         <label className="field">简介<textarea value={brief} rows={3} onChange={(event) => setBrief(event.target.value)} /></label>
         <label className="field">话题<input value={topics} maxLength={200} onChange={(event) => setTopics(event.target.value)} /></label>
-        <label className="field">封面截图<input type="file" accept="image/*" onChange={async (event) => { setCoverImages(await readImages(event.target.files, 2)); event.target.value = ""; }} /><span className="hint">{coverImages.length ? "已选 " + coverImages.length + " 张" : "可选"}</span></label>
-        <label className="field">作品数据截图<input type="file" accept="image/*" multiple onChange={async (event) => { setWorkImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{workImages.length ? "已选 " + workImages.length + " 张" : "可选"}</span></label>
-        <label className="field">带货成交截图<input type="file" accept="image/*" multiple onChange={async (event) => { setDealImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{dealImages.length ? "已选 " + dealImages.length + " 张" : "可选"}</span></label>
-        <label className="field">关键画面截图<input type="file" accept="image/*" multiple onChange={async (event) => { setKeyframeImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{keyframeImages.length ? "已选 " + keyframeImages.length + " 张" : "成片和分镜不一样时可选"}</span></label>
+        <label className="field upload-field">封面截图<input type="file" accept="image/*" onChange={async (event) => { setCoverImages(await readImages(event.target.files, 2)); event.target.value = ""; }} /><span className="hint">{coverImages.length ? "已选 " + coverImages.length + " 张" : "可选"}</span></label>
+        <label className="field upload-field">作品数据截图<input type="file" accept="image/*" multiple onChange={async (event) => { setWorkImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{workImages.length ? "已选 " + workImages.length + " 张" : "可选"}</span></label>
+        <label className="field upload-field">带货成交截图<input type="file" accept="image/*" multiple onChange={async (event) => { setDealImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{dealImages.length ? "已选 " + dealImages.length + " 张" : "可选"}</span></label>
+        <label className="field upload-field">关键画面截图<input type="file" accept="image/*" multiple onChange={async (event) => { setKeyframeImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{keyframeImages.length ? "已选 " + keyframeImages.length + " 张" : "成片和分镜不一样时可选"}</span></label>
         <div className="row-actions">
           <button type="button" className="secondary" disabled={busy} onClick={saveOnly}>先留下</button>
           <button type="button" className="primary" disabled={busy} onClick={runAnalyze}>{busy ? "分析中…" : "分析"}</button>
