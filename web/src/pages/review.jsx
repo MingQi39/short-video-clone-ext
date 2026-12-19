@@ -178,7 +178,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
     setManualScript(cleaned);
     setUseManual(true);
     setPasting(false);
-    setNote("已收下口播，时间轴已去掉。点「先留下」或「分析」才会保存。");
+    setNote("已填入口播，时间轴已去掉。点「先留下」或「分析」才会保存。");
   }
 
   const pasteDialog = pasting ? (
@@ -198,7 +198,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         <p className="hint">把脚本贴进来。时间轴会去掉，只留口播。</p>
         <textarea ref={pasteBox} aria-label="脚本" value={pasteDraft} placeholder="贴在这里" onChange={(event) => setPasteDraft(event.target.value)} />
         <div className="paste-actions">
-          <button type="submit" className="primary">收下</button>
+          <button type="submit" className="primary">确定</button>
           <button type="button" className="secondary" onClick={() => setPasting(false)}>取消</button>
         </div>
       </form>

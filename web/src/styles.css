@@ -1007,13 +1007,28 @@ input.seconds {
   }
   .tree-field select { height: 44px; }
   .file-bar {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     min-height: 48px;
-    padding: 6px 12px;
-    row-gap: 2px;
+    padding: 4px 10px;
+    gap: 6px;
   }
-  .file-bar .text-btn { min-height: 40px; }
-  .file-name { flex: 1 1 120px; font-size: 15px; }
+  .file-bar .text-btn {
+    flex: none;
+    min-height: 40px;
+    padding: 8px 0;
+    white-space: nowrap;
+  }
+  .file-name {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 14px;
+  }
+  .file-nav {
+    flex: none;
+    margin-left: 0;
+    gap: 8px;
+  }
+  .file-copy { margin-left: 0; }
   .md-doc { padding: 6px 16px 28px; }
   .md-doc h1 { font-size: 20px; }
 
@@ -1096,3 +1111,35 @@ input.seconds {
 }
 
 body.sheet-open .tabbar { visibility: hidden; }
+
+@media (max-width: 899px) {
+  .plan-row-wrap {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .plan-row-wrap .plan-row {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .plan-row-wrap .secondary,
+  .plan-row-wrap .publish-btn {
+    flex: none;
+    width: auto;
+    min-height: 36px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  .plan-page .actions {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .plan-page .actions .primary,
+  .plan-page .actions .secondary {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+  }
+}

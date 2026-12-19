@@ -83,8 +83,8 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       setPasting(false);
       setOpen(nextExemplars[0]?.id ? `exemplar:${nextExemplars[0].id}` : "");
       const capNote = nextExemplars.length >= EXEMPLAR_LIMIT ? "库里只留最近 50 条。" : "";
-      setNote(`${capNote}已收下。下次生成口播时会按最新脚本库重收写法。`);
-      notify?.("已收下");
+      setNote(`${capNote}已保存。下次生成口播时会按最新脚本库重收写法。`);
+      notify?.("已保存");
     } catch (error) {
       setNote(error.message || "没存上");
     } finally {
@@ -238,7 +238,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
               onChange={(event) => setDraft(event.target.value)}
             />
             <div className="paste-actions">
-              <button type="submit" className="primary" disabled={busy}>{busy ? "正在收下…" : "收下"}</button>
+              <button type="submit" className="primary" disabled={busy}>{busy ? "正在保存…" : "保存"}</button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setPasting(false)}>取消</button>
             </div>
           </form>
