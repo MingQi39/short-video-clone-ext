@@ -19,6 +19,11 @@ const SAMPLE = `## 画面
 主文案：这包饼干酥到掉渣
 为什么：卖点就是掉渣，封面只写这一件。
 
+## 发布
+标题：酥到掉渣的饼干
+简介：自己回购的小饼干，断面一层一层。
+话题：饼干 桌拍 零食
+
 ## 合规
 - 包装上的字够用
 `;
@@ -218,5 +223,15 @@ describe("createDeskPlan", () => {
     });
     assert.match(seen, /饼干/);
     assert.equal(plan.beats.length, 4);
+  });
+});
+
+
+describe("desk plan publish meta", () => {
+  it("parses title, brief and topics", () => {
+    const plan = parseDeskPlan(SAMPLE, "voice");
+    assert.equal(plan.postTitle, "酥到掉渣的饼干");
+    assert.match(plan.brief, /回购/);
+    assert.match(plan.topics, /饼干/);
   });
 });

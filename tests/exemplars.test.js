@@ -6,6 +6,7 @@ import {
   cleanCaptionBatch,
   libraryFingerprint,
   mergeExemplars,
+  updateExemplarPublishMeta,
   parseVoiceStyle,
   voiceStyleBlock,
   voiceStylePlan,
@@ -112,5 +113,35 @@ describe("voice style", () => {
     assert.match(spoken, /换着用/);
     assert.equal(voiceStyleBlock({ styles, category: "饮品", form: "show" }), "");
     assert.equal(voiceStyleBlock({ styles, category: "零食", form: "voice" }), "");
+  });
+});
+
+
+describe("exemplar publish meta", () => {
+  it("keeps optional title, brief and topics when merging", () => {
+    const merged = mergeExemplars([], [{
+      title: "口播截取",
+      script: "这一口清爽得不像话我还会再买～",
+      postTitle: "阿克苏苹果汁",
+      brief: "自己回购的果汁",
+      topics: "果汁 桌拍",
+    }], { category: "饮品" });
+    assert.equal(merged[0].postTitle, "阿克苏苹果汁");
+    assert.equal(merged[0].brief, "自己回购的果汁");
+    assert.equal(merged[0].topics, "果汁 桌拍");
+    const updated = updateExemplarPublishMeta(merged, merged[0].id, { brief: "改过的简介", topics: "" });
+    assert.equal(updated.found, true);
+    assert.equal(updated.list[0].brief, "改过的简介");
+    assert.equal("topics" in updated.list[0], false);
+  });
+
+  it("includes publish meta in voice style messages when present", () => {
+    const messages = buildVoiceStyleMessages({
+      category: "零食",
+      entries: [{ script: "酥到掉渣这一口我记住了还会买～", postTitle: "酥饼干", brief: "断面好看", topics: "饼干" }],
+    });
+    assert.match(messages[1].content, /标题：酥饼干/);
+    assert.match(messages[1].content, /简介：断面好看/);
+    assert.match(messages[1].content, /发布：/);
   });
 });

@@ -1,17 +1,27 @@
 import { useEffect, useState } from "react";
 import { snapshotPayload } from "../../../shared/experience.js";
-import { EXEMPLAR_LIMIT, cleanCaptionBatch, mergeExemplars, voiceStylePlan } from "../../../shared/exemplars.js";
+import {
+  EXEMPLAR_LIMIT,
+  cleanCaptionBatch,
+  mergeExemplars,
+  updateExemplarPublishMeta,
+  voiceStylePlan,
+} from "../../../shared/exemplars.js";
 
 export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, whenSnapshot, notify }) {
   const [track, setTrack] = useState("零食");
   const [pasting, setPasting] = useState(false);
   const [draft, setDraft] = useState("");
+  const [postTitle, setPostTitle] = useState("");
+  const [brief, setBrief] = useState("");
+  const [topics, setTopics] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState("");
   const exemplars = Array.isArray(snapshot?.payload?.exemplars) ? snapshot.payload.exemplars : [];
   const voiceStyles = snapshot?.payload?.voiceStyles && typeof snapshot.payload.voiceStyles === "object" ? snapshot.payload.voiceStyles : {};
   const current = selectedScript(open, exemplars, voiceStyles);
+  const exemplarIds = exemplars.map((item) => `exemplar:${item.id}`);
   const libraryChanged = ["零食", "饮品"].some((item) => voiceStylePlan({
     form: "voice",
     category: item,
@@ -30,7 +40,13 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
 
   async function savePasted() {
     if (busy) return;
-    const { items } = cleanCaptionBatch([{ name: "粘贴", text: draft }]);
+    const { items } = cleanCaptionBatch([{
+      name: postTitle.trim() || "粘贴",
+      text: draft,
+      postTitle,
+      brief,
+      topics,
+    }]);
     if (!items.length) {
       setNote("贴进来的字幕里没有可用的口播");
       return;
@@ -40,10 +56,19 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
     try {
       const currentSnap = snapshot || (await whenSnapshot?.());
       const base = currentSnap?.payload && typeof currentSnap.payload === "object" ? currentSnap.payload : {};
-      const titled = items.map((item) => ({ ...item, title: titleFromScript(item.script) }));
+      const titled = items.map((item) => ({
+        ...item,
+        title: postTitle.trim() ? postTitle.trim().slice(0, 40) : titleFromScript(item.script),
+        postTitle: postTitle.trim(),
+        brief: brief.trim(),
+        topics: topics.trim(),
+      }));
       const nextExemplars = mergeExemplars(base.exemplars, titled, { category: track });
       await saveLibrary(currentSnap, { exemplars: nextExemplars });
       setDraft("");
+      setPostTitle("");
+      setBrief("");
+      setTopics("");
       setPasting(false);
       setOpen(nextExemplars[0]?.id ? `exemplar:${nextExemplars[0].id}` : "");
       const capNote = nextExemplars.length >= EXEMPLAR_LIMIT ? "库里只留最近 50 条。" : "";
@@ -58,6 +83,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
 
   async function removeExemplar(id) {
     if (!id || busy) return;
+    if (!window.confirm("确定删除这条脚本？删除后不能恢复。")) return;
     setBusy(true);
     setNote("");
     try {
@@ -70,6 +96,25 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       notify?.("已删除");
     } catch (error) {
       setNote(error.message || "没删掉");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveMeta(id, patch) {
+    if (!id || busy) return;
+    setBusy(true);
+    setNote("");
+    try {
+      const currentSnap = snapshot || (await whenSnapshot?.());
+      const base = currentSnap?.payload && typeof currentSnap.payload === "object" ? currentSnap.payload : {};
+      const updated = updateExemplarPublishMeta(base.exemplars, id, patch);
+      if (!updated.found) throw new Error("这条不在了");
+      await saveLibrary(currentSnap, { exemplars: updated.list });
+      setNote("已保存标题、简介、话题");
+      notify?.("已保存");
+    } catch (error) {
+      setNote(error.message || "没存上");
     } finally {
       setBusy(false);
     }
@@ -95,6 +140,8 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       }
     }
   }
+
+  const exemplarIndex = current?.kind === "exemplar" ? exemplarIds.indexOf(`exemplar:${current.id}`) : -1;
 
   return (
     <div className={`file-browser${current ? " reading" : ""}`}>
@@ -132,7 +179,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
             aria-current={open === `exemplar:${item.id}` ? "true" : undefined}
             onClick={() => setOpen(`exemplar:${item.id}`)}
           >
-            {item.category} · {item.title}
+            {item.category} · {item.postTitle || item.title}
           </button>
         ))}
       </aside>
@@ -141,6 +188,9 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
         busy={busy}
         onBack={() => setOpen("")}
         onDelete={current?.kind === "exemplar" ? () => removeExemplar(current.id) : undefined}
+        onPrev={exemplarIndex > 0 ? () => setOpen(exemplarIds[exemplarIndex - 1]) : undefined}
+        onNext={exemplarIndex >= 0 && exemplarIndex < exemplarIds.length - 1 ? () => setOpen(exemplarIds[exemplarIndex + 1]) : undefined}
+        onSaveMeta={current?.kind === "exemplar" ? (patch) => saveMeta(current.id, patch) : undefined}
       />
       {pasting ? (
         <div className="paste-layer" onClick={() => { if (!busy) setPasting(false); }}>
@@ -152,7 +202,19 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
             onSubmit={(event) => { event.preventDefault(); savePasted(); }}
           >
             <h2 className="section-title">上传字幕</h2>
-            <p className="hint">把字幕贴进来。时间轴会去掉，只留口播。</p>
+            <p className="hint">把字幕贴进来。时间轴会去掉，只留口播。标题、简介、话题选填，没有可以后再补。</p>
+            <label className="field">
+              标题
+              <input value={postTitle} maxLength={80} placeholder="选填" onChange={(event) => setPostTitle(event.target.value)} />
+            </label>
+            <label className="field">
+              简介
+              <textarea value={brief} rows={3} placeholder="选填" onChange={(event) => setBrief(event.target.value)} />
+            </label>
+            <label className="field">
+              话题
+              <input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} />
+            </label>
             <textarea
               aria-label="字幕"
               value={draft}
@@ -171,18 +233,55 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
   );
 }
 
-function ScriptView({ doc, busy, onBack, onDelete }) {
+function ScriptView({ doc, busy, onBack, onDelete, onPrev, onNext, onSaveMeta }) {
+  const [postTitle, setPostTitle] = useState("");
+  const [brief, setBrief] = useState("");
+  const [topics, setTopics] = useState("");
+  useEffect(() => {
+    setPostTitle(String(doc?.postTitle || ""));
+    setBrief(String(doc?.brief || ""));
+    setTopics(String(doc?.topics || ""));
+  }, [doc?.id, doc?.postTitle, doc?.brief, doc?.topics]);
   if (!doc) return <div className="file-view" />;
   return (
     <section className="file-view">
       <header className="file-bar">
         <button type="button" className="text-btn file-back" onClick={onBack}>返回</button>
         <b className="file-name">{doc.title}</b>
+        <span className="file-nav">
+          <button type="button" className="text-btn" disabled={!onPrev} onClick={onPrev}>上一条</button>
+          <button type="button" className="text-btn" disabled={!onNext} onClick={onNext}>下一条</button>
+        </span>
         {onDelete ? <button type="button" className="text-btn file-copy" disabled={busy} onClick={onDelete}>删除</button> : null}
       </header>
       <article className="md-doc">
         <h1>{doc.title}</h1>
         {doc.lines.map((line, index) => <p key={index}>{line}</p>)}
+        {doc.kind === "exemplar" && onSaveMeta ? (
+          <form
+            className="sheet"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onSaveMeta({ postTitle, brief, topics });
+            }}
+          >
+            <h2 className="section-title">发布信息</h2>
+            <p className="hint">选填。没有可留空，以后再补。收写法时带上的会一起分析。</p>
+            <label className="field">
+              标题
+              <input value={postTitle} maxLength={80} onChange={(event) => setPostTitle(event.target.value)} />
+            </label>
+            <label className="field">
+              简介
+              <textarea value={brief} rows={3} onChange={(event) => setBrief(event.target.value)} />
+            </label>
+            <label className="field">
+              话题
+              <input value={topics} maxLength={200} onChange={(event) => setTopics(event.target.value)} />
+            </label>
+            <button type="submit" className="primary" disabled={busy}>{busy ? "保存中…" : "保存发布信息"}</button>
+          </form>
+        ) : null}
       </article>
     </section>
   );
@@ -196,7 +295,10 @@ function selectedScript(open, exemplars, voiceStyles) {
     return {
       kind: "exemplar",
       id: item.id,
-      title: item.title,
+      title: item.postTitle || item.title,
+      postTitle: item.postTitle || "",
+      brief: item.brief || "",
+      topics: item.topics || "",
       lines: [`${item.category} · 原脚本留在库里，生成时不直接使用`, item.script],
     };
   }

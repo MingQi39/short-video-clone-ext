@@ -16,19 +16,21 @@ export function saveSession(next) {
   else localStorage.setItem(SESSION_KEY, JSON.stringify(next));
 }
 
-export function loadCachedSnapshot(userName) {
+export function loadCachedSnapshot(userName, userId) {
   try {
     const raw = JSON.parse(localStorage.getItem(SNAPSHOT_KEY) || "null");
-    if (!raw || raw.userName !== userName || !raw.snapshot || typeof raw.snapshot !== "object") return null;
+    if (!raw || !raw.snapshot || typeof raw.snapshot !== "object") return null;
+    if (userId && raw.userId && String(raw.userId) !== String(userId)) return null;
+    if (raw.userName !== userName) return null;
     return raw.snapshot;
   } catch {
     return null;
   }
 }
 
-export function saveCachedSnapshot(userName, snapshot) {
+export function saveCachedSnapshot(userName, snapshot, userId) {
   if (!userName || !snapshot) return;
-  localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ userName, snapshot }));
+  localStorage.setItem(SNAPSHOT_KEY, JSON.stringify({ userName, userId: userId || "", snapshot }));
 }
 
 export function clearCachedSnapshot() {

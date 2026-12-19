@@ -196,12 +196,17 @@ ${shotOrder(desk)}
 
 画面上从头到尾只显示一条文案，不要给每一段再写脚本。${coverRule()}
 ${revisionBlock(desk)}
+发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作
 ## 封面
 主文案：
 为什么：
+## 发布
+标题：
+简介：
+话题：
 ## 合规
 - 一条一个需要核对包装的点；没有就写：包装上的字够用`,
     },
@@ -238,6 +243,7 @@ ${variationBlock(desk)}
 
 ${coverRule()}
 ${revisionBlock(desk)}
+发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作 | 这一段配音
@@ -246,6 +252,10 @@ ${revisionBlock(desk)}
 ## 封面
 主文案：
 为什么：
+## 发布
+标题：
+简介：
+话题：
 ## 合规
 - 一条一个需要核对包装的点；没有就写：包装上的字够用`,
     },
@@ -303,11 +313,18 @@ export function parseDeskPlan(raw, form) {
       ? section(text, "配音").match(/全文\s*[:：]\s*([\s\S]+)/)?.[1]?.trim() ||
         beats.map((beat) => beat.spoken).filter(Boolean).join("")
       : "";
+  const publishBlock = section(text, "发布");
+  const postTitle = publishBlock.match(/标题\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
+  const brief = publishBlock.match(/简介\s*[:：]\s*([\s\S]*?)(?=\n话题\s*[:：]|$)/)?.[1]?.trim() || "";
+  const topics = publishBlock.match(/话题\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
   return {
     form: mode === "legacy" ? "show" : mode,
     beats,
     cover: { line, reason, chars: hanCount(line), persistent: mode !== "voice" },
     voice: mode === "voice" ? summarizeVoice(spokenText, beats) : null,
+    postTitle: postTitle.slice(0, 80),
+    brief: brief.slice(0, 500),
+    topics: topics.slice(0, 200),
     compliance,
     citations: parseCitations(text),
   };
@@ -363,7 +380,10 @@ export function renderDeskPlanText(plan) {
   const citations = (plan?.citations || []).map((item) => citationLabel(item)).join("\n");
   const cited = citations ? `\n\n引用\n${citations}` : "";
   const coverLabel = voice ? "封面" : "全程文案";
-  return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}\n\n${coverLabel}\n${plan?.cover?.line || ""}\n${plan?.cover?.reason || ""}\n\n合规\n${compliance}${cited}`.trim();
+  const publish = [plan?.postTitle, plan?.brief, plan?.topics].some(Boolean)
+    ? `\n\n发布\n标题：${plan?.postTitle || ""}\n简介：${plan?.brief || ""}\n话题：${plan?.topics || ""}`
+    : "";
+  return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}\n\n${coverLabel}\n${plan?.cover?.line || ""}\n${plan?.cover?.reason || ""}${publish}\n\n合规\n${compliance}${cited}`.trim();
 }
 
 export function voiceFitText(voice) {
@@ -432,6 +452,7 @@ export function renderDeskPlanHtml(plan) {
     <h3>${voice ? "封面" : "全程文案"}</h3>
     <p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p>
     <p class="hint">${escapeHtml(plan?.cover?.reason || "")}</p>
+    ${plan?.postTitle || plan?.brief || plan?.topics ? `<h3>发布</h3><p>标题：${escapeHtml(plan?.postTitle || "")}</p><p>简介：${escapeHtml(plan?.brief || "")}</p><p>话题：${escapeHtml(plan?.topics || "")}</p>` : ""}
     <h3>合规</h3>
     <ul>${notes}</ul>
     ${cited}

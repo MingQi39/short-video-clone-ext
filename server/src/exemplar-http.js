@@ -34,7 +34,7 @@ export async function refreshVoiceStyle({ form, category, library, voiceStyles, 
     return { voiceStyles: next, changed: true };
   }
   const out = await runVoiceStyle({
-    body: { category: plan.category, scripts: plan.scripts },
+    body: { category: plan.category, scripts: plan.scripts, entries: plan.entries },
     settings,
     complete,
     llmStore,
@@ -82,6 +82,7 @@ export async function runVoiceStyle({ body, settings, complete, llmStore }) {
     const messages = exemplars.buildVoiceStyleMessages({
       category: body?.category,
       scripts: body?.scripts,
+      entries: body?.entries,
     });
     const raw = await run(messages);
     const text = exemplars.parseVoiceStyle(raw);

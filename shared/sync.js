@@ -30,7 +30,46 @@ const PLANS_KEY = "deskPlans";
 const EXPERIENCES_KEY = "experiences";
 const HIDDEN_KEY = "hiddenKnowledge";
 const REMOVED_KEY = "removedExperienceIds";
+const EXEMPLARS_KEY = "exemplars";
+const VOICE_STYLES_KEY = "voiceStyles";
+const POST_REVIEWS_KEY = "postReviews";
+const POST_LESSONS_KEY = "postLessons";
+const POST_COMPARISONS_KEY = "postComparisons";
+const DATA_USER_KEY = "dataUserId";
 const REVISION_KEY = "syncRevision";
+
+/** 换账号时清掉上一个账号留在本机的业务数据，避免串号。 */
+export const USER_DATA_KEYS = [
+  PLANS_KEY, EXPERIENCES_KEY, HIDDEN_KEY, REMOVED_KEY,
+  EXEMPLARS_KEY, VOICE_STYLES_KEY, POST_REVIEWS_KEY, POST_LESSONS_KEY, POST_COMPARISONS_KEY,
+  REVISION_KEY, "syncUpdatedAt", "syncLastPulledAt", "syncLastPushedAt", DATA_USER_KEY,
+];
+
+export async function clearUserData(storage) {
+  if (!storage) return;
+  if (storage.remove) { await storage.remove(USER_DATA_KEYS); return; }
+  if (!storage.set) return;
+  await storage.set({
+    [PLANS_KEY]: [], [EXPERIENCES_KEY]: [], [HIDDEN_KEY]: [], [REMOVED_KEY]: [],
+    [EXEMPLARS_KEY]: [], [VOICE_STYLES_KEY]: {}, [POST_REVIEWS_KEY]: [], [POST_LESSONS_KEY]: [],
+    [POST_COMPARISONS_KEY]: [], [REVISION_KEY]: 0, syncUpdatedAt: "", syncLastPulledAt: "",
+    syncLastPushedAt: "", [DATA_USER_KEY]: "",
+  });
+}
+
+export async function ensureUserDataScope(storage, userId) {
+  const uid = String(userId || "").trim();
+  if (!uid || !storage?.get || !storage?.set) return { switched: false, userId: uid };
+  const local = await storage.get([DATA_USER_KEY]);
+  const prev = String(local?.[DATA_USER_KEY] || "").trim();
+  if (prev && prev !== uid) {
+    await clearUserData(storage);
+    await storage.set({ [DATA_USER_KEY]: uid });
+    return { switched: true, userId: uid, previousUserId: prev };
+  }
+  if (!prev) await storage.set({ [DATA_USER_KEY]: uid });
+  return { switched: false, userId: uid };
+}
 
 function resolveSyncBearer(settings) {
   const access = String(settings?.authAccessToken || "").trim();
@@ -123,12 +162,20 @@ function unionTexts(localList, remoteList) {
   return out;
 }
 
-export function buildSyncPayload({ settings, deskPlans, experiences, hiddenKnowledge, removedExperienceIds } = {}) {
+export function buildSyncPayload({
+  settings, deskPlans, experiences, hiddenKnowledge, removedExperienceIds,
+  exemplars, voiceStyles, postReviews, postLessons, postComparisons,
+} = {}) {
   const payload = {
     version: 2,
     settings: pickSyncedSettings(settings || {}),
     deskPlans: Array.isArray(deskPlans) ? deskPlans : [],
     experiences: Array.isArray(experiences) ? experiences : [],
+    exemplars: Array.isArray(exemplars) ? exemplars : [],
+    voiceStyles: voiceStyles && typeof voiceStyles === "object" ? voiceStyles : {},
+    postReviews: Array.isArray(postReviews) ? postReviews : [],
+    postLessons: Array.isArray(postLessons) ? postLessons : [],
+    postComparisons: Array.isArray(postComparisons) ? postComparisons : [],
     clientUpdatedAt: new Date().toISOString(),
   };
   if (Array.isArray(hiddenKnowledge)) payload.hiddenKnowledge = hiddenKnowledge;
@@ -137,7 +184,10 @@ export function buildSyncPayload({ settings, deskPlans, experiences, hiddenKnowl
 }
 
 export async function collectLocalPayload(storage = globalThis.chrome?.storage?.local) {
-  const keys = [...SYNC_SETTING_KEYS, PLANS_KEY, EXPERIENCES_KEY, HIDDEN_KEY, REMOVED_KEY, REVISION_KEY];
+  const keys = [
+    ...SYNC_SETTING_KEYS, PLANS_KEY, EXPERIENCES_KEY, HIDDEN_KEY, REMOVED_KEY,
+    EXEMPLARS_KEY, VOICE_STYLES_KEY, POST_REVIEWS_KEY, POST_LESSONS_KEY, POST_COMPARISONS_KEY, REVISION_KEY,
+  ];
   const data = await storage.get(keys);
   const settings = {};
   for (const key of SYNC_SETTING_KEYS) settings[key] = data[key];
@@ -149,6 +199,11 @@ export async function collectLocalPayload(storage = globalThis.chrome?.storage?.
       experiences: data[EXPERIENCES_KEY],
       hiddenKnowledge: Array.isArray(data[HIDDEN_KEY]) ? data[HIDDEN_KEY] : undefined,
       removedExperienceIds: Array.isArray(data[REMOVED_KEY]) ? data[REMOVED_KEY] : undefined,
+      exemplars: data[EXEMPLARS_KEY],
+      voiceStyles: data[VOICE_STYLES_KEY],
+      postReviews: data[POST_REVIEWS_KEY],
+      postLessons: data[POST_LESSONS_KEY],
+      postComparisons: data[POST_COMPARISONS_KEY],
     }),
   };
 }
@@ -157,7 +212,11 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
   if (!payload || typeof payload !== "object") {
     throw new Error("远端快照为空");
   }
-  const local = await storage.get([PLANS_KEY, EXPERIENCES_KEY, HIDDEN_KEY, REMOVED_KEY, ...SYNC_SETTING_KEYS]);
+  const local = await storage.get([
+    PLANS_KEY, EXPERIENCES_KEY, HIDDEN_KEY, REMOVED_KEY,
+    EXEMPLARS_KEY, VOICE_STYLES_KEY, POST_REVIEWS_KEY, POST_LESSONS_KEY, POST_COMPARISONS_KEY,
+    ...SYNC_SETTING_KEYS,
+  ]);
   const localSettings = {};
   for (const key of SYNC_SETTING_KEYS) {
     if (local && key in local) localSettings[key] = local[key];
@@ -170,16 +229,31 @@ export async function applyRemotePayload(payload, storage = globalThis.chrome?.s
   if (removed.length) {
     experiences.list = experiences.list.filter((item) => item && !removed.includes(String(item.id)));
   }
+  const exemplars = Array.isArray(payload.exemplars) ? payload.exemplars : Array.isArray(local?.[EXEMPLARS_KEY]) ? local[EXEMPLARS_KEY] : [];
+  const voiceStyles = payload.voiceStyles && typeof payload.voiceStyles === "object"
+    ? payload.voiceStyles
+    : local?.[VOICE_STYLES_KEY] && typeof local[VOICE_STYLES_KEY] === "object"
+      ? local[VOICE_STYLES_KEY]
+      : {};
+  const postReviews = Array.isArray(payload.postReviews) ? payload.postReviews : Array.isArray(local?.[POST_REVIEWS_KEY]) ? local[POST_REVIEWS_KEY] : [];
+  const postLessons = Array.isArray(payload.postLessons) ? payload.postLessons : Array.isArray(local?.[POST_LESSONS_KEY]) ? local[POST_LESSONS_KEY] : [];
+  const postComparisons = Array.isArray(payload.postComparisons) ? payload.postComparisons : Array.isArray(local?.[POST_COMPARISONS_KEY]) ? local[POST_COMPARISONS_KEY] : [];
   const patch = {
     ...mergedSettings.settings,
     [PLANS_KEY]: plans.list,
     [EXPERIENCES_KEY]: experiences.list,
+    [EXEMPLARS_KEY]: exemplars,
+    [VOICE_STYLES_KEY]: voiceStyles,
+    [POST_REVIEWS_KEY]: postReviews,
+    [POST_LESSONS_KEY]: postLessons,
+    [POST_COMPARISONS_KEY]: postComparisons,
   };
   if (Array.isArray(local?.[HIDDEN_KEY]) || Array.isArray(payload.hiddenKnowledge)) patch[HIDDEN_KEY] = hidden;
   if (Array.isArray(local?.[REMOVED_KEY]) || Array.isArray(payload.removedExperienceIds)) patch[REMOVED_KEY] = removed;
   if (meta.revision != null) patch[REVISION_KEY] = Number(meta.revision) || 0;
   if (meta.updatedAt) patch.syncUpdatedAt = meta.updatedAt;
   if (meta.pulledAt) patch.syncLastPulledAt = meta.pulledAt;
+  if (meta.userId) patch[DATA_USER_KEY] = String(meta.userId);
   await storage.set(patch);
   return { patch, preserved: Boolean(mergedSettings.preserved || plans.preserved || experiences.preserved) };
 }
@@ -226,6 +300,8 @@ export async function pingSyncServer(settings) {
 export async function pullFromCloud(settings, storage = globalThis.chrome?.storage?.local) {
   const cfg = validateSyncConfig(settings);
   if (!cfg.ok) return cfg;
+  const userId = String(settings?.authUserId || "").trim();
+  if (userId) await ensureUserDataScope(storage, userId);
   const { res, json } = await apiFetch(cfg.baseUrl, cfg.token, "/v1/snapshot");
   if (res.status === 401) return { ok: false, error: "登录已失效，请重新登录" };
   if (!res.ok || !json?.ok) return { ok: false, error: json?.error || `拉取失败 HTTP ${res.status}` };
@@ -255,6 +331,8 @@ export async function pullFromCloud(settings, storage = globalThis.chrome?.stora
 export async function pushToCloud(settings, storage = globalThis.chrome?.storage?.local, { force = false } = {}) {
   const cfg = validateSyncConfig(settings);
   if (!cfg.ok) return cfg;
+  const userId = String(settings?.authUserId || "").trim();
+  if (userId) await ensureUserDataScope(storage, userId);
   const local = await collectLocalPayload(storage);
   let revision = force ? undefined : local.revision;
   if (force) {

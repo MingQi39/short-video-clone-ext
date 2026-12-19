@@ -24,6 +24,7 @@ const desk = await loadShared("desk-plan.js");
 const knowledge = await loadShared("knowledge.js");
 const experience = await loadShared("experience.js");
 const exemplars = await loadShared("exemplars.js");
+const reviewMod = await loadShared("post-review.js");
 const llm = await loadShared("llm.js");
 const providers = await loadShared("providers.js");
 
@@ -70,7 +71,16 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       category,
       form: body?.form,
     });
-    if (style) known = [style, known].filter(Boolean).join("\n\n");
+    const lessons = reviewMod.postLessonBlock({
+      lessons: body?.postLessons,
+      category,
+    });
+    if (style) known = [style, known].filter(Boolean).join("
+
+");
+    if (lessons) known = [lessons, known].filter(Boolean).join("
+
+");
     const result = await desk.createDeskPlan({
       category,
       name: body?.name,

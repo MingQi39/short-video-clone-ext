@@ -63,6 +63,9 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         beats: data.result.beats,
         cover: data.result.cover,
         voice: data.result.voice,
+        postTitle: data.result.postTitle || "",
+        brief: data.result.brief || "",
+        topics: data.result.topics || "",
         compliance: data.result.compliance,
         citations: data.result.citations,
       };
@@ -79,6 +82,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
 
   return (
     <div className="stack">
+      <div className="row-actions"><button type="button" className="secondary" onClick={() => { location.hash = "reviews"; }}>发布后分析</button></div>
       <div className="history-bar">
         <button type="button" className="text-btn" onClick={() => setHistory(true)}>历史记录</button>
       </div>
@@ -195,7 +199,10 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                   <strong>{item.name || "未命名"} · {item.form === "voice" ? "口播" : "只展示"} · {item.durationSec}秒</strong>
                   <span className="hint">{[isDeskPlanPublished(item) ? "已发布" : "", historyTime(item.savedAt), item.cover?.line].filter(Boolean).join(" · ")}</span>
                 </button>
-                <PublishButton
+                {isDeskPlanPublished(plan) ? (
+        <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + plan.id; }}>发布后分析</button>
+      ) : null}
+      <PublishButton
                   plan={item}
                   client={client}
                   session={session}
@@ -369,6 +376,14 @@ function PlanBody({ plan }) {
         <p className="cover-line">{plan.cover?.line}</p>
         <p className="hint">{plan.cover?.reason}</p>
       </section>
+      {(plan.postTitle || plan.brief || plan.topics) ? (
+        <section>
+          <h2 className="section-title">发布</h2>
+          <p>标题：{plan.postTitle || "无"}</p>
+          <p>简介：{plan.brief || "无"}</p>
+          <p>话题：{plan.topics || "无"}</p>
+        </section>
+      ) : null}
       {(plan.compliance || []).length ? (
         <ul>{plan.compliance.map((item) => <li key={item}>{item}</li>)}</ul>
       ) : null}

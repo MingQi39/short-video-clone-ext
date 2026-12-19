@@ -6,6 +6,7 @@ import { ScriptLibraryPage } from "./pages/library.jsx";
 import { LoginPage } from "./pages/login.jsx";
 import { PickPage } from "./pages/pick.jsx";
 import { SettingsPage } from "./pages/settings.jsx";
+import { ReviewPage } from "./pages/review.jsx";
 
 const TABS = [
   { id: "desk", label: "脚本" },
@@ -17,6 +18,9 @@ const TABS = [
 function readRoute() {
   const hash = decodeURIComponent(location.hash.replace(/^#/, ""));
   if (hash.startsWith("plan/")) return { tab: "desk", planId: hash.slice(5), view: "" };
+  if (hash.startsWith("review/")) return { tab: "desk", planId: "", view: "review", reviewId: hash.slice(7) };
+  if (hash === "reviews") return { tab: "desk", planId: "", view: "reviews" };
+  if (hash.startsWith("analyze-plan/")) return { tab: "desk", planId: "", view: "review-new", reviewPlanId: hash.slice(13) };
   if (hash === "knowledge/scripts") return { tab: "knowledge", planId: "", view: "scripts" };
   const tab = TABS.some((item) => item.id === hash) ? hash : "desk";
   return { tab, planId: "", view: "" };
@@ -33,6 +37,9 @@ export function App() {
   const tab = route.tab;
   const planId = route.planId;
   const scripts = route.view === "scripts";
+  const reviewsView = route.view === "reviews" || route.view === "review" || route.view === "review-new";
+  const reviewId = route.reviewId || "";
+  const reviewPlanId = route.reviewPlanId || "";
   const [toast, setToast] = useState("");
 
   const client = useMemo(
@@ -146,7 +153,7 @@ export function App() {
   const openPlanItem = planId ? plans.find((item) => item.id === planId) || null : null;
   const detail = Boolean(planId);
   const current = TABS.find((item) => item.id === tab) || TABS[0];
-  const title = planId ? (openPlanItem?.name || "方案") : scripts ? "字幕脚本" : current.label;
+  const title = planId ? (openPlanItem?.name || "方案") : scripts ? "字幕脚本" : reviewsView ? "发布后分析" : current.label;
 
   return (
     <div className="shell">
@@ -171,6 +178,9 @@ export function App() {
           ) : null}
           {scripts ? (
             <button type="button" className="text-btn" onClick={() => openTab("knowledge")}>返回</button>
+          ) : null}
+          {reviewsView ? (
+            <button type="button" className="text-btn" onClick={() => openTab("desk")}>返回</button>
           ) : null}
           <h1>{title}</h1>
           <div className="head-actions">
@@ -204,8 +214,21 @@ export function App() {
               notify={setToast}
             />
           ) : null}
-          {!detail && tab === "desk" ? (
+          {!detail && !reviewsView && tab === "desk" ? (
             <DeskPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} notify={setToast} whenSnapshot={loadSnapshot} onOpen={openPlan} />
+          ) : null}
+          {!detail && reviewsView ? (
+            <ReviewPage
+              client={client}
+              session={sessionRef}
+              snapshot={snapshot}
+              setSnapshot={rememberSnapshot}
+              whenSnapshot={loadSnapshot}
+              notify={setToast}
+              planId={reviewPlanId}
+              reviewId={reviewId}
+              onOpen={(id) => { location.hash = id ? ("review/" + id) : "reviews"; }}
+            />
           ) : null}
           {!detail && !scripts && tab === "knowledge" ? (
             <KnowledgePage client={client} session={sessionRef} snapshot={snapshot} setSnapshot={rememberSnapshot} whenSnapshot={loadSnapshot} notify={setToast} />

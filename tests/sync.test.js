@@ -6,6 +6,8 @@ import {
   pickSyncedSettings,
   SYNC_META_KEYS,
   validateSyncConfig,
+  clearUserData,
+  ensureUserDataScope,
 } from "../shared/sync.js";
 
 function memStorage(initial = {}) {
@@ -82,5 +84,25 @@ describe("applyRemotePayload", () => {
     const merged = pickSyncedSettings({ apiKey: "sk", defaultNiche: "零食", asrApiKey: "gone" });
     assert.equal(merged.apiKey, "sk");
     assert.equal(merged.asrApiKey, undefined);
+  });
+});
+
+
+describe("user data scope", () => {
+  it("clears previous account data when user id changes", async () => {
+    const mem = {
+      data: { deskPlans: [{ id: "old" }], dataUserId: "1", exemplars: [{ id: "e1", script: "abcdefghij" }] },
+      async get(keys) {
+        const out = {};
+        for (const key of keys) out[key] = this.data[key];
+        return out;
+      },
+      async set(patch) { Object.assign(this.data, patch); },
+      async remove(keys) { for (const key of keys) delete this.data[key]; },
+    };
+    const switched = await ensureUserDataScope(mem, "2");
+    assert.equal(switched.switched, true);
+    assert.equal(mem.data.deskPlans, undefined);
+    assert.equal(mem.data.dataUserId, "2");
   });
 });

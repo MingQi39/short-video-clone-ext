@@ -13,6 +13,7 @@ import { runPickFromBody } from "./pick-http.js";
 import { runDeskFromBody } from "./desk-http.js";
 import { runScriptAnalysis } from "./script-http.js";
 import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
+import { runPostReview, runPostCompare } from "./post-review-http.js";
 import { runAsrFromBody } from "./asr-http.js";
 import { loadKnowledgeCards, loadKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
 
@@ -325,6 +326,9 @@ const server = http.createServer(async (req, res) => {
         const keepRemoved = !Array.isArray(payload.removedExperienceIds);
         const keepExemplars = !Array.isArray(payload.exemplars);
         const keepStyles = !payload.voiceStyles || typeof payload.voiceStyles !== "object";
+        const keepReviews = !Array.isArray(payload.postReviews);
+        const keepLessons = !Array.isArray(payload.postLessons);
+        const keepComparisons = !Array.isArray(payload.postComparisons);
         if (keepExperiences || keepHidden || keepRemoved || keepExemplars || keepStyles) {
           const current = await store.getSnapshot();
           const prev = current.payload || {};
@@ -334,6 +338,9 @@ const server = http.createServer(async (req, res) => {
           if (keepRemoved && Array.isArray(prev.removedExperienceIds)) payload.removedExperienceIds = prev.removedExperienceIds;
           if (keepExemplars && Array.isArray(prev.exemplars)) payload.exemplars = prev.exemplars;
           if (keepStyles && prev.voiceStyles && typeof prev.voiceStyles === "object") payload.voiceStyles = prev.voiceStyles;
+          if (keepReviews && Array.isArray(prev.postReviews)) payload.postReviews = prev.postReviews;
+          if (keepLessons && Array.isArray(prev.postLessons)) payload.postLessons = prev.postLessons;
+          if (keepComparisons && Array.isArray(prev.postComparisons)) payload.postComparisons = prev.postComparisons;
         }
         const snap = await store.putSnapshot({
           expectedRevision: body.revision,
@@ -471,6 +478,7 @@ const server = http.createServer(async (req, res) => {
             ),
             hiddenKnowledge: payload.hiddenKnowledge || [],
             voiceStyles,
+            postLessons: payload.postLessons || [],
           },
           settings: payload.settings || {},
           llmStore,
@@ -547,6 +555,30 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && pathName === "/v1/post-review") {
+      const buf = await readBody(req, 18 * 1024 * 1024);
+      let body;
+      try { body = JSON.parse(buf.toString("utf8") || "{}"); }
+      catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
+      const snap = await store.getSnapshot();
+      try {
+        const out = await runPostReview({ body, settings: snap.payload?.settings || {}, llmStore });
+        sendJson(res, out.status, out.json);
+      } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
+      return;
+    }
+    if (req.method === "POST" && pathName === "/v1/post-compare") {
+      const buf = await readBody(req, 2 * 1024 * 1024);
+      let body;
+      try { body = JSON.parse(buf.toString("utf8") || "{}"); }
+      catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
+      const snap = await store.getSnapshot();
+      try {
+        const out = await runPostCompare({ body, settings: snap.payload?.settings || {}, llmStore });
+        sendJson(res, out.status, out.json);
+      } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
+      return;
+    }
     if (req.method === "POST" && pathName === "/v1/pick") {
       const buf = await readBody(req, 18 * 1024 * 1024);
       let body;

@@ -938,3 +938,7 @@ input.seconds {
     padding: 36px 20px 28px;
   }
 }
+
+
+.file-nav { display: inline-flex; gap: 6px; margin-left: auto; }
+.row-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

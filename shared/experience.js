@@ -301,6 +301,21 @@ export function snapshotPayload(base, patch = {}) {
       : src.voiceStyles && typeof src.voiceStyles === "object"
         ? src.voiceStyles
         : {},
+    postReviews: Object.prototype.hasOwnProperty.call(next, "postReviews")
+      ? next.postReviews
+      : Array.isArray(src.postReviews)
+        ? src.postReviews
+        : [],
+    postLessons: Object.prototype.hasOwnProperty.call(next, "postLessons")
+      ? next.postLessons
+      : Array.isArray(src.postLessons)
+        ? src.postLessons
+        : [],
+    postComparisons: Object.prototype.hasOwnProperty.call(next, "postComparisons")
+      ? next.postComparisons
+      : Array.isArray(src.postComparisons)
+        ? src.postComparisons
+        : [],
     clientUpdatedAt: new Date().toISOString(),
   };
 }

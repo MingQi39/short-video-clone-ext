@@ -42,6 +42,7 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
 
   async function removeFile(file) {
     if (!file || busy) return;
+    if (!window.confirm("确定删除这条知识？删除后不能恢复。")) return;
     setBusy(true);
     setNote("");
     try {
@@ -103,18 +104,24 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
         busy={busy}
         onBack={() => setOpen("")}
         onDelete={current ? () => removeFile(current.file) : undefined}
+        onPrev={current && docs.indexOf(current) > 0 ? () => setOpen(docs[docs.indexOf(current) - 1].file) : undefined}
+        onNext={current && docs.indexOf(current) >= 0 && docs.indexOf(current) < docs.length - 1 ? () => setOpen(docs[docs.indexOf(current) + 1].file) : undefined}
       />
     </div>
   );
 }
 
-function Preview({ doc, busy, onBack, onDelete }) {
+function Preview({ doc, busy, onBack, onDelete, onPrev, onNext }) {
   if (!doc) return <div className="file-view" />;
   return (
     <section className="file-view">
       <header className="file-bar">
         <button type="button" className="text-btn file-back" onClick={onBack}>返回</button>
         <b className="file-name">{doc.title}</b>
+        <span className="file-nav">
+          <button type="button" className="text-btn" disabled={!onPrev} onClick={onPrev}>上一条</button>
+          <button type="button" className="text-btn" disabled={!onNext} onClick={onNext}>下一条</button>
+        </span>
         {onDelete ? <button type="button" className="text-btn file-copy" disabled={busy} onClick={onDelete}>删除</button> : null}
       </header>
       <article className="md-doc">

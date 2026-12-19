@@ -72,6 +72,7 @@ $("pick-files").addEventListener("change", async (ev) => {
 $("pick-thumbs").addEventListener("click", (ev) => {
   const button = ev.target.closest("[data-remove]");
   if (!button) return;
+  if (!confirm("确定去掉这张图？")) return;
   shots.splice(Number(button.dataset.remove), 1);
   renderThumbs();
   setStatus(shots.length ? `已选 ${shots.length} 张。` : "");

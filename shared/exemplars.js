@@ -1,5 +1,6 @@
 /**
  * 用户认定的优秀口播。原文留在快照里，生成时只带收出来的写法。
+ * 可选带上发布用的标题、简介、话题；没有就留空，不要猜。
  */
 
 import { scriptFromCaptionFile } from "./experience.js";
@@ -28,6 +29,32 @@ function categoryOf(value) {
   return CATEGORIES.includes(track) ? track : "";
 }
 
+/** 发布标题、简介、话题。都可选，空就丢掉，不要猜。 */
+export function normalizePublishMeta(input = {}) {
+  const postTitle = String(input.postTitle ?? input.publishTitle ?? "").trim().slice(0, 80);
+  const brief = String(input.brief ?? "").trim().slice(0, 500);
+  const topics = String(input.topics ?? "").trim().slice(0, 200);
+  return {
+    ...(postTitle ? { postTitle } : {}),
+    ...(brief ? { brief } : {}),
+    ...(topics ? { topics } : {}),
+  };
+}
+
+function withPublishMeta(item, meta) {
+  const next = { ...item };
+  for (const key of ["postTitle", "brief", "topics"]) {
+    if (Object.prototype.hasOwnProperty.call(meta, key)) next[key] = meta[key];
+    else delete next[key];
+  }
+  return next;
+}
+
+function metaKey(item) {
+  const meta = normalizePublishMeta(item || {});
+  return [meta.postTitle || "", meta.brief || "", meta.topics || ""].join("\n");
+}
+
 export function cleanCaptionBatch(files) {
   const items = [];
   const skipped = [];
@@ -41,7 +68,11 @@ export function cleanCaptionBatch(files) {
       skipped.push(title);
       continue;
     }
-    items.push({ title, script });
+    items.push({
+      title,
+      script,
+      ...normalizePublishMeta(file || {}),
+    });
   }
   return { items, skipped };
 }
@@ -59,12 +90,14 @@ export function mergeExemplars(existing, incoming, { category } = {}) {
     const key = scriptKey(script);
     if (incomingSeen.has(key)) continue;
     incomingSeen.add(key);
+    const meta = normalizePublishMeta(item || {});
     fresh.push({
       id: String(item?.id || newId()),
       category: track,
       title: String(item?.title || "未命名").trim().slice(0, 40) || "未命名",
       script,
       createdAt: item?.createdAt || now,
+      ...meta,
     });
   }
   const seen = new Set(fresh.map((item) => `${item.category}\n${scriptKey(item.script)}`));
@@ -77,15 +110,45 @@ export function mergeExemplars(existing, incoming, { category } = {}) {
     const key = `${itemCategory}\n${scriptKey(script)}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const meta = normalizePublishMeta(item || {});
     kept.push({
       id,
       category: itemCategory,
       title: String(item.title || "未命名").trim().slice(0, 40) || "未命名",
       script: script.slice(0, 2000),
       createdAt: item.createdAt || now,
+      ...meta,
     });
   }
   return [...fresh, ...kept].slice(0, EXEMPLAR_LIMIT);
+}
+
+/** 给库里已有条目补上或改标题、简介、话题。传空字符串就清掉这一项。 */
+export function updateExemplarPublishMeta(list, id, patch = {}) {
+  const target = String(id || "").trim();
+  if (!target) return { list: Array.isArray(list) ? list : [], found: false };
+  let found = false;
+  const next = (Array.isArray(list) ? list : []).map((item) => {
+    if (!item || item.id !== target) return item;
+    found = true;
+    const meta = normalizePublishMeta({
+      postTitle: Object.prototype.hasOwnProperty.call(patch, "postTitle")
+        ? patch.postTitle
+        : item.postTitle,
+      brief: Object.prototype.hasOwnProperty.call(patch, "brief") ? patch.brief : item.brief,
+      topics: Object.prototype.hasOwnProperty.call(patch, "topics") ? patch.topics : item.topics,
+    });
+    return withPublishMeta(
+      {
+        ...item,
+        title: Object.prototype.hasOwnProperty.call(patch, "title")
+          ? String(patch.title || "未命名").trim().slice(0, 40) || "未命名"
+          : item.title,
+      },
+      meta
+    );
+  });
+  return { list: next, found };
 }
 
 export function exemplarsIn(list, category) {
@@ -93,11 +156,11 @@ export function exemplarsIn(list, category) {
   return (Array.isArray(list) ? list : []).filter((item) => item && item.category === track);
 }
 
-/** 同一批口播得到同一个指纹，顺序无关。库有增删才会变。 */
+/** 同一批口播得到同一个指纹；标题、简介、话题变了也会变。顺序无关。 */
 export function libraryFingerprint(list, category) {
   const keys = exemplarsIn(list, category)
-    .map((item) => scriptKey(item.script))
-    .filter(Boolean)
+    .map((item) => `${scriptKey(item.script)}\n${metaKey(item)}`)
+    .filter((item) => item.replace(/\n/g, "").length)
     .sort();
   let hash = 2166136261;
   const text = keys.join("\n");
@@ -116,23 +179,52 @@ export function voiceStylePlan({ form, category, exemplars, voiceStyles } = {}) 
   if (form !== "voice") return { action: "keep" };
   const track = categoryOf(category);
   if (!track) return { action: "keep" };
-  const scripts = exemplarsIn(exemplars, track).map((item) => item.script);
+  const entries = exemplarsIn(exemplars, track);
+  const scripts = entries.map((item) => item.script);
   const fingerprint = libraryFingerprint(exemplars, track);
   const card = voiceStyles && typeof voiceStyles === "object" ? voiceStyles[track] : null;
   if (!scripts.length) return card?.text ? { action: "clear", category: track } : { action: "keep" };
   if (card?.text && card.fingerprint === fingerprint) return { action: "keep" };
-  return { action: "distill", category: track, scripts, fingerprint };
+  return { action: "distill", category: track, scripts, entries, fingerprint };
 }
 
-export function buildVoiceStyleMessages({ category, scripts } = {}) {
+function formatExemplarEntry(item, index) {
+  if (typeof item === "string") {
+    const script = String(item || "").trim().slice(0, 500);
+    return script.length >= 8 ? `${index + 1}. ${script}` : "";
+  }
+  const script = String(item?.script || "").trim().slice(0, 500);
+  if (script.length < 8) return "";
+  const meta = normalizePublishMeta(item || {});
+  const bits = [`口播：${script}`];
+  if (meta.postTitle) bits.push(`标题：${meta.postTitle}`);
+  if (meta.brief) bits.push(`简介：${meta.brief}`);
+  if (meta.topics) bits.push(`话题：${meta.topics}`);
+  return `${index + 1}. ${bits.join("\n")}`;
+}
+
+export function buildVoiceStyleMessages({ category, scripts, entries } = {}) {
   const track = categoryOf(category);
   if (!track) fail("品类只能是零食或饮品");
-  const lines = (Array.isArray(scripts) ? scripts : [])
-    .map((item) => String(item || "").trim().slice(0, 500))
-    .filter((item) => item.length >= 8)
+  const source = Array.isArray(entries) && entries.length ? entries : scripts;
+  const lines = (Array.isArray(source) ? source : [])
+    .map((item, index) => formatExemplarEntry(item, index))
+    .filter(Boolean)
     .slice(0, EXEMPLAR_LIMIT);
   if (!lines.length) fail("还没有可以收成写法的脚本");
-  const body = lines.map((item, index) => `${index + 1}. ${item}`).join("\n\n");
+  const hasMeta = (Array.isArray(entries) ? entries : []).some((item) => {
+    const meta = normalizePublishMeta(item || {});
+    return Boolean(meta.postTitle || meta.brief || meta.topics);
+  });
+  const body = lines.join("\n\n");
+  const publishHint = hasMeta
+    ? `
+- 发布：如果上面带了标题、简介、话题，再收一段「发布」写法，写这三项各自怎么写才顺口。没有带的就不要编。`
+    : "";
+  const publishSection = hasMeta
+    ? `
+发布：`
+    : "";
   return [
     {
       role: "system",
@@ -150,14 +242,14 @@ ${body}
 - 骨架：这些口播共同在做的事，按说话顺序，4 行以内。写做什么，不写原话。
 - 开头：4 种不同的起法。每种一行，先写这一下在干什么，再给一个很短的说法示意。四种要明显不一样。
 - 收尾：3 种不同的收法，同样写。
-- 别再重复：这些口播里反复出现、下次不要再原样说的说法。一行一个，最多 6 个。没有就写：没有固定原话。
+- 别再重复：这些口播里反复出现、下次不要再原样说的说法。一行一个，最多 6 个。没有就写：没有固定原话。${publishHint}
 不要摘抄整句，也不要写成唯一模板。
 
 小标题必须是：
 骨架：
 开头：
 收尾：
-别再重复：`,
+别再重复：${publishSection}`,
     },
   ];
 }
@@ -167,7 +259,7 @@ export function parseVoiceStyle(raw) {
   if (!/骨架/.test(text) || !/开头/.test(text) || !/收尾/.test(text)) {
     fail("这次没收成写法，再试一次", "BAD_OUTPUT");
   }
-  return text.slice(0, 1200);
+  return text.slice(0, 1600);
 }
 
 export function voiceStyleText(styles, category) {
@@ -180,5 +272,5 @@ export function voiceStyleBlock({ styles, category, form } = {}) {
   if (form !== "voice") return "";
   const text = voiceStyleText(styles, category);
   if (!text) return "";
-  return `### 优秀口播写法\n${text}\n按骨架写。开头和收尾从上面几种里换着用，不要每次都用同一种。不要复述原话，也不要写进品牌和价格。`;
+  return `### 优秀口播写法\n${text}\n按骨架写。开头和收尾从上面几种里换着用，不要每次都用同一种。不要复述原话，也不要写进品牌和价格。如果上面有「发布」段，生成标题、简介、话题时一并参考；没有就按常识写，不要硬套。`;
 }
