@@ -64,7 +64,30 @@ describe("buildDeskPlanMessages", () => {
     const budget = voiceBudget(15);
     assert.match(text, new RegExp(`${budget.min} 到 ${budget.max}`));
     assert.match(text, /配音/);
+    assert.match(text, /用「我」/);
+    assert.match(text, /不要把这一镜的动作再念一遍/);
+    assert.match(text, /包装上写着/);
+    assert.match(text, /好喝得离谱！/);
+    assert.match(text, /回购～/);
+    assert.match(text, /「！」和「～」都要出现/);
+    assert.match(text, /不写人/);
     assert.doesNotMatch(text, /不要写配音/);
+  });
+
+  it("keeps a longer voice on the same pitch instead of narrating each shot", () => {
+    const messages = buildDeskPlanMessages({
+      category: "饮品",
+      name: "苹果汁",
+      sellingPoint: "NFC",
+      durationSec: 28,
+      form: "voice",
+      visibleFacts: "阿克苏糖心苹果，配料只有苹果汁",
+    });
+    const text = messages.map((item) => item.content).join("\n");
+    assert.match(text, /28 秒/);
+    assert.match(text, /产地或做法/);
+    assert.match(text, /尝鲜价、冲销量，只有材料里写了才说/);
+    assert.doesNotMatch(text, /每一段画面写一句配音/);
   });
 });
 
