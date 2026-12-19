@@ -10,6 +10,7 @@ import { createSessionStore } from "./sessions.js";
 import { signAccessToken, verifyAccessToken } from "./jwt.js";
 import { tryServeWebApp } from "./web-app.js";
 import { runPickFromBody } from "./pick-http.js";
+import { runCaptionMetaFromBody } from "./caption-meta-http.js";
 import { runDeskFromBody } from "./desk-http.js";
 import { runScriptAnalysis } from "./script-http.js";
 import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
@@ -591,6 +592,29 @@ const server = http.createServer(async (req, res) => {
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;
     }
+    if (req.method === "POST" && pathName === "/v1/caption-meta") {
+      const buf = await readBody(req, 18 * 1024 * 1024);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      const snap = await store.getSnapshot();
+      try {
+        const out = await runCaptionMetaFromBody({
+          body,
+          settings: snap.payload?.settings || {},
+          llmStore,
+        });
+        sendJson(res, out.status, out.json);
+      } catch (error) {
+        sendJson(res, 502, { ok: false, error: String(error?.message || error) });
+      }
+      return;
+    }
+
     if (req.method === "POST" && pathName === "/v1/pick") {
       const buf = await readBody(req, 18 * 1024 * 1024);
       let body;

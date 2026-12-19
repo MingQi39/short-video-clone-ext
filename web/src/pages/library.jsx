@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { snapshotPayload } from "../../../shared/experience.js";
+import { compressPickImage } from "../../../shared/pick-image.js";
 import {
   cleanCaptionBatch,
   displayTopics,
@@ -15,6 +16,9 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
   const [postTitle, setPostTitle] = useState("");
   const [brief, setBrief] = useState("");
   const [topics, setTopics] = useState("");
+  const [shot, setShot] = useState("");
+  const [recognizing, setRecognizing] = useState(false);
+  const [recognizeNote, setRecognizeNote] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState("");
@@ -50,8 +54,37 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
     };
   }, [pasting, busy]);
 
+
+  async function recognizeShot(file) {
+    if (!file || busy || recognizing) return;
+    setRecognizing(true);
+    setRecognizeNote("正在识别标题、简介和话题…");
+    setPostTitle("");
+    setBrief("");
+    setTopics("");
+    try {
+      const url = await compressPickImage(file);
+      setShot(url);
+      const data = await client.request("/v1/caption-meta", {
+        method: "POST",
+        token: session.current.accessToken,
+        body: { images: [url] },
+      });
+      const result = data.result || {};
+      setPostTitle(String(result.postTitle || ""));
+      setBrief(String(result.brief || ""));
+      setTopics(String(result.topics || ""));
+      const got = [result.postTitle, result.brief, result.topics].some((item) => String(item || "").trim());
+      setRecognizeNote(got ? "已识别。保存时会和字幕一起存下。" : "图里没有认出标题、简介或话题，可以只存字幕。");
+    } catch (error) {
+      setRecognizeNote(error.message || "这张图没识别出来");
+    } finally {
+      setRecognizing(false);
+    }
+  }
+
   async function savePasted() {
-    if (busy) return;
+    if (busy || recognizing) return;
     const { items } = cleanCaptionBatch([{
       name: postTitle.trim() || "粘贴",
       text: draft,
@@ -81,6 +114,8 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       setPostTitle("");
       setBrief("");
       setTopics("");
+      setShot("");
+      setRecognizeNote("");
       setPasting(false);
       setOpen(nextExemplars[0]?.id ? `exemplar:${nextExemplars[0].id}` : "");
       setNote("已保存。下次生成口播时会按最新脚本库重收写法。");
@@ -168,7 +203,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
             <option value="零食">零食</option>
             <option value="饮品">饮品</option>
           </select>
-          <button type="button" className="file-btn tree-upload" disabled={busy} onClick={() => { setNote(""); setPasting(true); }}>
+          <button type="button" className="file-btn tree-upload" disabled={busy} onClick={() => { setNote(""); setDraft(""); setPostTitle(""); setBrief(""); setTopics(""); setShot(""); setRecognizeNote(""); setPasting(true); }}>
             上传字幕
           </button>
         </div>
@@ -222,19 +257,30 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
               <h2 className="section-title">上传字幕</h2>
               <button type="button" className="text-btn" disabled={busy} onClick={() => setPasting(false)}>关闭</button>
             </header>
-            <p className="hint">把字幕贴进来。时间轴会去掉，只留口播。标题、简介、话题选填，没有可以后再补。</p>
-            <label className="field">
-              标题
-              <input value={postTitle} maxLength={80} placeholder="选填" onChange={(event) => setPostTitle(event.target.value)} />
+            <p className="hint">先上传发布页截图，识别标题、简介和话题。再贴字幕，时间轴会去掉，只留口播。保存时一起存下。</p>
+            <label className="file-btn">
+              {shot ? "换一张图片" : "上传图片"}
+              <input
+                type="file"
+                accept="image/*"
+                hidden
+                disabled={busy || recognizing}
+                onChange={(event) => {
+                  const file = event.target.files?.[0];
+                  event.target.value = "";
+                  if (file) recognizeShot(file);
+                }}
+              />
             </label>
-            <label className="field">
-              简介
-              <textarea value={brief} rows={3} placeholder="选填" onChange={(event) => setBrief(event.target.value)} />
-            </label>
-            <label className="field">
-              话题
-              <input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} />
-            </label>
+            {shot ? <img className="caption-shot" src={shot} alt="发布页截图" /> : null}
+            {recognizeNote ? <p className="hint">{recognizeNote}</p> : null}
+            {postTitle || brief || topics ? (
+              <div className="caption-meta">
+                <p>标题：{postTitle || "无"}</p>
+                <p>简介：{brief || "无"}</p>
+                <p>话题：{displayTopics(topics) || "无"}</p>
+              </div>
+            ) : null}
             <textarea
               ref={pasteBox}
               aria-label="字幕"
@@ -243,7 +289,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
               onChange={(event) => setDraft(event.target.value)}
             />
             <div className="paste-actions">
-              <button type="submit" className="primary" disabled={busy}>{busy ? "正在保存…" : "保存"}</button>
+              <button type="submit" className="primary" disabled={busy || recognizing}>{busy ? "正在保存…" : "保存"}</button>
               <button type="button" className="secondary" disabled={busy} onClick={() => setPasting(false)}>取消</button>
             </div>
           </form>

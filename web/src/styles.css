@@ -1145,3 +1145,7 @@ body.sheet-open .tabbar { visibility: hidden; }
     min-width: 0;
   }
 }
+
+.caption-shot { display: block; max-width: 180px; max-height: 240px; object-fit: contain; border-radius: 10px; }
+.caption-meta { display: grid; gap: 6px; }
+.caption-meta p { margin: 0; }
