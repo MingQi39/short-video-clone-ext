@@ -89,3 +89,11 @@ describe("user-scoped snapshot store", () => {
     }
   });
 });
+
+describe("manual pasted script", () => {
+  it("drops timeline lines and keeps only spoken text", async () => {
+    const { scriptFromCaptionFile } = await import("../shared/experience.js");
+    const pasted = "1\n00:00:01,000 --> 00:00:03,000\n这包薯片真的脆\n\n2\n00:00:03,000 --> 00:00:05,000\n一口一个停不下来";
+    assert.equal(scriptFromCaptionFile(pasted), "这包薯片真的脆一口一个停不下来");
+  });
+});

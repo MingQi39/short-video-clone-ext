@@ -199,6 +199,12 @@ export async function logoutAccount(storage = globalThis.chrome?.storage?.local)
     },
     storage
   );
+  // 退出后本机不留下这个账号的脚本、知识、接口配置等，换账号登录时不会看到上一个账号的数据。
+  // 云端仍按账号保存，重新登录会再拉下来。dataUserId 留着，用来判断下次登录是不是换了账号。
+  const { clearUserData } = await import("./sync.js");
+  const owner = storage?.get ? (await storage.get(["dataUserId"]))?.dataUserId : "";
+  await clearUserData(storage);
+  if (owner && storage?.set) await storage.set({ dataUserId: String(owner) });
   return { ok: true };
 }
 

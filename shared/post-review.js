@@ -203,7 +203,15 @@ export function buildPostReviewMessages({
   const track = categoryOf(category) || "零食或饮品";
   const spoken = String(script || "").trim().slice(0, 4000);
   const shotLines = formatBeats(beats);
-  if (spoken.length < 8 && !shotLines) fail("先选已发布脚本，或粘贴口播");
+  const hasOther = Boolean(
+    normalizePublishMeta({ postTitle, brief, topics }).postTitle
+    || normalizePublishMeta({ postTitle, brief, topics }).brief
+    || normalizePublishMeta({ postTitle, brief, topics }).topics
+    || normalizeReviewImages(coverImages, { max: 2 }).length
+    || normalizeReviewImages(keyframeImages, { max: 4 }).length
+    || (metrics && typeof metrics === "object" && Object.values(metrics).some((value) => value != null && value !== ""))
+  );
+  if (spoken.length < 8 && !shotLines && !hasOther) fail("先选已发布脚本、粘贴口播，或上传截图");
   const meta = normalizePublishMeta({ postTitle, brief, topics });
   const known = String(knowledge || "").trim().slice(0, 2800);
   const images = [

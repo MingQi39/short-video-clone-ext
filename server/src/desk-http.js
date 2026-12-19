@@ -1,4 +1,4 @@
-import { loadKnowledgeCards } from "./knowledge-files.js";
+import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
 import { access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -58,7 +58,10 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
     let known = String(body?.knowledge || "").trim();
     if (!known) {
       const hidden = new Set(Array.isArray(body?.hiddenKnowledge) ? body.hiddenKnowledge : []);
-      const cards = knowledge.selectKnowledgeCards(await loadKnowledgeCards(), {
+      const allCards = body?.knowledgeUserId
+        ? await loadUserKnowledgeCards(body.knowledgeDataDir, body.knowledgeUserId, body?.hiddenKnowledge)
+        : await loadKnowledgeCards();
+      const cards = knowledge.selectKnowledgeCards(allCards, {
         category,
         query: knowledge.knowledgeQuery(body),
       }).filter((card) => !hidden.has(card.file));

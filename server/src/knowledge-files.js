@@ -1,4 +1,4 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, mkdir, writeFile, rename, rm, access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -97,4 +97,94 @@ export async function loadKnowledgeCards() {
     .filter((item) => !SKIP.has(path.basename(item.file)))
     .map((item) => parseKnowledgeCard(item.raw, item.file))
     .filter((card) => card.title && card.body);
+}
+
+
+/**
+ * 知识库按账号分开：每个账号在 users/<id>/knowledge 下有自己的一份。
+ * 第一次访问时从仓库共用的 knowledge/ 复制一份，并去掉这个账号以前删过的（hiddenKnowledge）。
+ * 之后只读这个账号自己的那份，别的账号后来的改动或删除不会影响它。
+ */
+function userKnowledgeDir(dataDir, userId) {
+  const uid = String(userId || "").trim();
+  if (!uid || !/^[A-Za-z0-9_-]+$/.test(uid)) throw new Error("userId required");
+  return path.join(dataDir, "users", uid, "knowledge");
+}
+
+const seeding = new Map();
+
+async function seedUserKnowledge(dataDir, userId, hidden) {
+  const dir = userKnowledgeDir(dataDir, userId);
+  const marker = path.join(dir, ".seeded");
+  try {
+    await access(marker);
+    return dir;
+  } catch {
+    /* 还没复制 */
+  }
+  if (seeding.has(dir)) {
+    await seeding.get(dir);
+    return dir;
+  }
+  const job = (async () => {
+    const shared = await loadKnowledgeFiles();
+    const skip = new Set((Array.isArray(hidden) ? hidden : []).map((item) => String(item || "").trim()).filter(Boolean));
+    const tmp = `${dir}.seed-${process.pid}-${Date.now()}`;
+    await rm(tmp, { recursive: true, force: true });
+    await mkdir(tmp, { recursive: true });
+    for (const item of shared) {
+      if (skip.has(item.file) || item.file.startsWith("notes/learned-")) continue;
+      const target = path.join(tmp, item.file);
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, item.raw, "utf8");
+    }
+    await writeFile(path.join(tmp, ".seeded"), new Date().toISOString(), "utf8");
+    await mkdir(path.dirname(dir), { recursive: true });
+    try {
+      await access(marker);
+      await rm(tmp, { recursive: true, force: true });
+    } catch {
+      await rm(dir, { recursive: true, force: true });
+      await rename(tmp, dir);
+    }
+  })();
+  seeding.set(dir, job);
+  try {
+    await job;
+  } finally {
+    seeding.delete(dir);
+  }
+  return dir;
+}
+
+export async function loadUserKnowledgeFiles(dataDir, userId, hidden = []) {
+  const dir = await seedUserKnowledge(dataDir, userId, hidden);
+  const files = [];
+  await walk(dir, dir, files);
+  const skip = new Set((Array.isArray(hidden) ? hidden : []).map((item) => String(item || "").trim()));
+  return files.filter((item) => !skip.has(item.file)).sort((a, b) => a.file.localeCompare(b.file, "zh"));
+}
+
+export async function loadUserKnowledgeCards(dataDir, userId, hidden = []) {
+  const { parseKnowledgeCard } = await loadParser();
+  const files = await loadUserKnowledgeFiles(dataDir, userId, hidden);
+  return files
+    .filter((item) => !SKIP.has(path.basename(item.file)))
+    .map((item) => parseKnowledgeCard(item.raw, item.file))
+    .filter((card) => card.title && card.body);
+}
+
+/** 这个账号删掉一条知识：只从它自己的那份里删。 */
+export async function deleteUserKnowledgeFile(dataDir, userId, file) {
+  const rel = String(file || "").trim();
+  if (!rel || rel.startsWith("notes/learned-")) return false;
+  const dir = userKnowledgeDir(dataDir, userId);
+  const target = path.resolve(dir, rel);
+  if (!target.startsWith(path.resolve(dir) + path.sep)) return false;
+  try {
+    await rm(target);
+    return true;
+  } catch {
+    return false;
+  }
 }

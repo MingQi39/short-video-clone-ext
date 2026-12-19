@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { snapshotPayload } from "../../../shared/experience.js";
+import { scriptFromCaptionFile, snapshotPayload } from "../../../shared/experience.js";
 import {
   findReviewForPlan,
   mergePostLessons,
@@ -50,6 +50,8 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
   const [selectedPlanId, setSelectedPlanId] = useState(planId || existing?.planId || "");
   const [manualScript, setManualScript] = useState(existing?.source === "manual" ? existing.script || "" : "");
   const [useManual, setUseManual] = useState(existing?.source === "manual" || (!plans.length && !linkedPlan));
+  const [pasting, setPasting] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState("");
   const [category, setCategory] = useState(existing?.category || linkedPlan?.category || "零食");
   const [postTitle, setPostTitle] = useState(existing?.postTitle || linkedPlan?.postTitle || "");
   const [brief, setBrief] = useState(existing?.brief || linkedPlan?.brief || "");
@@ -60,6 +62,25 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
   const [keyframeImages, setKeyframeImages] = useState(existing?.keyframeImages || []);
   const [compareIds, setCompareIds] = useState([]);
   const [openCompare, setOpenCompare] = useState("");
+  const viewKey = [reviewId, planId, existing?.id || ""].join("|");
+  useEffect(() => {
+    setMode(existing?.analysis ? "detail" : existing || planId ? "form" : "list");
+    setSelectedPlanId(planId || existing?.planId || "");
+    setManualScript(existing?.source === "manual" ? existing.script || "" : "");
+    setUseManual(existing?.source === "manual" || (!plans.length && !linkedPlan));
+    setCategory(existing?.category || linkedPlan?.category || "零食");
+    setPostTitle(existing?.postTitle || linkedPlan?.postTitle || "");
+    setBrief(existing?.brief || linkedPlan?.brief || "");
+    setTopics(existing?.topics || linkedPlan?.topics || "");
+    setCoverImages(existing?.coverImages || []);
+    setWorkImages(existing?.workImages || []);
+    setDealImages(existing?.dealImages || []);
+    setKeyframeImages(existing?.keyframeImages || []);
+    setPasting(false);
+    setNote("");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewKey]);
+
   const selectedPlan = useMemo(() => plans.find((item) => item.id === selectedPlanId) || linkedPlan || null, [plans, selectedPlanId, linkedPlan]);
 
   async function saveSnapshot(patch) {
@@ -81,7 +102,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
 
   function buildRecord(extra = {}) {
     const script = useManual
-      ? manualScript
+      ? scriptFromCaptionFile(manualScript)
       : selectedPlan?.voice?.text || (selectedPlan?.beats || []).map((beat) => beat.spoken || beat.caption || "").join("") || existing?.script || "";
     return normalizeReviewRecord({
       id: existing?.id,
@@ -130,6 +151,44 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
       setOpenCompare(next[0].id); setMode("compare"); setNote("对比完成"); notify?.("对比完成");
     } catch (error) { setNote(error.message || "对比失败"); } finally { setBusy(false); }
   }
+
+  useEffect(() => {
+    if (!pasting) return undefined;
+    function onKey(event) {
+      if (event.key === "Escape") setPasting(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [pasting]);
+
+  function acceptPaste() {
+    const cleaned = scriptFromCaptionFile(pasteDraft);
+    if (cleaned.length < 8) { setNote("贴进来的字幕里没有可用的口播"); return; }
+    setManualScript(cleaned);
+    setUseManual(true);
+    setPasting(false);
+    setNote("已收下口播，时间轴已去掉。点「先留下」或「分析」才会保存。");
+  }
+
+  const pasteDialog = pasting ? (
+    <div className="paste-layer" onClick={() => setPasting(false)}>
+      <form
+        className="paste-sheet"
+        role="dialog"
+        aria-label="粘贴脚本"
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => { event.preventDefault(); acceptPaste(); }}
+      >
+        <h2 className="section-title">粘贴脚本</h2>
+        <p className="hint">把脚本贴进来。时间轴会去掉，只留口播。</p>
+        <textarea aria-label="脚本" value={pasteDraft} autoFocus placeholder="贴在这里" onChange={(event) => setPasteDraft(event.target.value)} />
+        <div className="paste-actions">
+          <button type="submit" className="primary">收下</button>
+          <button type="button" className="secondary" onClick={() => setPasting(false)}>取消</button>
+        </div>
+      </form>
+    </div>
+  ) : null;
 
   async function removeReview(id) {
     if (!window.confirm("确定删除这条分析记录？删除后不能恢复。")) return;
@@ -197,6 +256,12 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
           <button type="button" className="text-btn" onClick={() => removeReview(existing.id)}>删除</button>
         </div>
         <article className="sheet">
+          <h2 className="section-title">脚本</h2>
+          <p className="hint">{existing.source === "manual" ? "手动粘贴的口播" : "已发布脚本的口播"}</p>
+          <p className="cover-line" style={{ whiteSpace: "pre-wrap" }}>{existing.script || "无"}</p>
+          <p>标题：{existing.postTitle || "无"}</p>
+          <p>简介：{existing.brief || "无"}</p>
+          <p>话题：{existing.topics || "无"}</p>
           <h2 className="section-title">结论</h2><p>{existing.analysis.verdict}</p>
           <h2 className="section-title">为什么</h2><ul>{(existing.analysis.reasons || []).map((line) => <li key={line}>{line}</li>)}</ul>
           <h2 className="section-title">下一条怎么改</h2><ul>{(existing.analysis.nextActions || []).map((line) => <li key={line}>{line}</li>)}</ul>
@@ -219,8 +284,22 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         {plans.length && !useManual ? (
           <label className="field">已发布脚本<select value={selectedPlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="">请选择</option>{plans.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.category}</option>)}</select></label>
         ) : null}
-        <label className="field"><input type="checkbox" checked={useManual} onChange={(event) => setUseManual(event.target.checked)} /> 没有已发布脚本，手动粘贴口播</label>
-        {useManual ? (<><label className="field">品类<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="零食">零食</option><option value="饮品">饮品</option></select></label><label className="field">口播<textarea value={manualScript} rows={6} placeholder="只留口播，不要时间轴" onChange={(event) => setManualScript(event.target.value)} /></label></>) : null}
+        <div className="field">
+          <span>{plans.length ? "没有对应的已发布脚本时，可以粘贴脚本" : "没有已发布脚本，直接粘贴脚本"}</span>
+          <div className="row-actions">
+            <button type="button" className="secondary" onClick={() => { setPasteDraft(manualScript); setNote(""); setPasting(true); }}>{manualScript ? "重新粘贴脚本" : "粘贴脚本"}</button>
+            {useManual && plans.length ? <button type="button" className="text-btn" onClick={() => setUseManual(false)}>改用已发布脚本</button> : null}
+          </div>
+        </div>
+        {useManual ? (
+          <>
+            <label className="field">品类<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="零食">零食</option><option value="饮品">饮品</option></select></label>
+            <div className="field">
+              <span>口播（已去掉时间轴）</span>
+              {manualScript ? <p className="cover-line" style={{ whiteSpace: "pre-wrap" }}>{manualScript}</p> : <p className="hint">还没有粘贴。可以不贴，先留下，之后再补。</p>}
+            </div>
+          </>
+        ) : null}
         <label className="field">标题<input value={postTitle} maxLength={80} onChange={(event) => setPostTitle(event.target.value)} /></label>
         <label className="field">简介<textarea value={brief} rows={3} onChange={(event) => setBrief(event.target.value)} /></label>
         <label className="field">话题<input value={topics} maxLength={200} onChange={(event) => setTopics(event.target.value)} /></label>
@@ -233,6 +312,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
           <button type="button" className="primary" disabled={busy} onClick={runAnalyze}>{busy ? "分析中…" : "分析"}</button>
         </div>
       </form>
+      {pasteDialog}
     </div>
   );
 }

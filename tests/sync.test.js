@@ -106,3 +106,18 @@ describe("user data scope", () => {
     assert.equal(mem.data.dataUserId, "2");
   });
 });
+
+describe("account switch keeps api settings apart", () => {
+  it("clears api settings of the previous account", async () => {
+    const mem = {
+      data: { dataUserId: "1", apiKey: "key-of-1", model: "m1", deskPlans: [{ id: "p" }] },
+      async get(keys) { const out = {}; for (const key of keys) out[key] = this.data[key]; return out; },
+      async set(patch) { Object.assign(this.data, patch); },
+      async remove(keys) { for (const key of keys) delete this.data[key]; },
+    };
+    await ensureUserDataScope(mem, "2");
+    assert.equal(mem.data.apiKey, undefined);
+    assert.equal(mem.data.model, undefined);
+    assert.equal(mem.data.deskPlans, undefined);
+  });
+});

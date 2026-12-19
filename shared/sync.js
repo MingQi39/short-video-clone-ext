@@ -43,6 +43,8 @@ export const USER_DATA_KEYS = [
   PLANS_KEY, EXPERIENCES_KEY, HIDDEN_KEY, REMOVED_KEY,
   EXEMPLARS_KEY, VOICE_STYLES_KEY, POST_REVIEWS_KEY, POST_LESSONS_KEY, POST_COMPARISONS_KEY,
   REVISION_KEY, "syncUpdatedAt", "syncLastPulledAt", "syncLastPushedAt", DATA_USER_KEY,
+  // 接口配置和默认设置也是账号维度的；换账号后由新账号云端的设置重新填。
+  ...SYNC_SETTING_KEYS, "pickCriteria",
 ];
 
 export async function clearUserData(storage) {
@@ -384,6 +386,8 @@ function hasMeaningfulPayload(payload) {
 export async function syncOnStartup(settings, storage = globalThis.chrome?.storage?.local) {
   const cfg = validateSyncConfig(settings);
   if (!cfg.ok) return { ok: true, skipped: true, reason: cfg.error };
+  const scopeUserId = String(settings?.authUserId || "").trim();
+  if (scopeUserId) await ensureUserDataScope(storage, scopeUserId);
   const { res, json } = await apiFetch(cfg.baseUrl, cfg.token, "/v1/snapshot");
   if (res.status === 401) return { ok: false, error: "登录已失效，请重新登录" };
   if (!res.ok || !json?.ok) return { ok: false, error: json?.error || `同步失败 HTTP ${res.status}` };

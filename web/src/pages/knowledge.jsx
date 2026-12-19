@@ -12,8 +12,8 @@ const GROUPS = [
 ];
 
 export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnapshot, notify }) {
-  const [files, setFiles] = useState(bundled);
-  const [open, setOpen] = useState(() => (desktop() ? firstDoc(bundled) : ""));
+  const [files, setFiles] = useState([]);
+  const [open, setOpen] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -22,14 +22,19 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
     client
       .request("/v1/knowledge", { token: session.current.accessToken })
       .then((data) => {
-        if (stop || !Array.isArray(data.files) || !data.files.length) return;
+        if (stop || !Array.isArray(data.files)) return;
+        // 服务端返回的是这个账号自己的知识库；空的也照样用，不退回打包进来的共用知识库。
         const list = data.files.filter(visibleFile);
-        if (!list.length) return;
         setFiles(list);
-        setOpen((current) => current || (desktop() ? firstDoc(list) : ""));
+        setOpen((current) => (current && list.some((item) => item.file === current) ? current : (desktop() ? firstDoc(list) : "")));
+        return;
       })
       .catch((error) => {
-        if (!stop && !bundled.length) setNote(error.message || "知识库没有打开");
+        if (stop) return;
+        // 只有连不上服务端时才用打包进来的共用知识库。
+        setFiles(bundled);
+        setOpen((current) => current || (desktop() ? firstDoc(bundled) : ""));
+        if (!bundled.length) setNote(error.message || "知识库没有打开");
       });
     return () => {
       stop = true;

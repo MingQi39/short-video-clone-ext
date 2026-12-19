@@ -94,7 +94,7 @@ export function PickPage({ client, session, payload }) {
           {shots.map((shot, index) => (
             <figure key={shot.url.slice(0, 48) + index}>
               <img src={shot.url} alt={`截图 ${index + 1}`} />
-              <button type="button" onClick={() => setShots(shots.filter((_, i) => i !== index))}>去掉</button>
+              <button type="button" onClick={() => { if (!window.confirm("确定去掉这张图？")) return; setShots(shots.filter((_, i) => i !== index)); }}>去掉</button>
             </figure>
           ))}
         </div>

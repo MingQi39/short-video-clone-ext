@@ -78,7 +78,11 @@ $("pick-thumbs").addEventListener("click", (ev) => {
   setStatus(shots.length ? `已选 ${shots.length} 张。` : "");
 });
 
-$("pick-clear").addEventListener("click", clearShots);
+$("pick-clear").addEventListener("click", () => {
+  if (!shots.length) return;
+  if (!confirm("确定清空这些截图和打分？")) return;
+  clearShots();
+});
 
 $("pick-form").addEventListener("submit", async (ev) => {
   ev.preventDefault();

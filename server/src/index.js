@@ -15,7 +15,7 @@ import { runScriptAnalysis } from "./script-http.js";
 import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
 import { runPostReview, runPostCompare } from "./post-review-http.js";
 import { runAsrFromBody } from "./asr-http.js";
-import { loadKnowledgeCards, loadKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
+import { deleteUserKnowledgeFile, loadUserKnowledgeCards, loadUserKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
@@ -268,10 +268,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && pathName === "/v1/knowledge") {
-      const [cards, files, snap] = await Promise.all([
-        loadKnowledgeCards(),
-        loadKnowledgeFiles(),
-        store.getSnapshot(),
+      const snap = await store.getSnapshot();
+      const hiddenList = Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : [];
+      const [cards, files] = await Promise.all([
+        loadUserKnowledgeCards(DATA_DIR, auth.userId, hiddenList),
+        loadUserKnowledgeFiles(DATA_DIR, auth.userId, hiddenList),
       ]);
       const hidden = new Set(Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : []);
       const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
@@ -329,7 +330,7 @@ const server = http.createServer(async (req, res) => {
         const keepReviews = !Array.isArray(payload.postReviews);
         const keepLessons = !Array.isArray(payload.postLessons);
         const keepComparisons = !Array.isArray(payload.postComparisons);
-        if (keepExperiences || keepHidden || keepRemoved || keepExemplars || keepStyles) {
+        if (keepExperiences || keepHidden || keepRemoved || keepExemplars || keepStyles || keepReviews || keepLessons || keepComparisons) {
           const current = await store.getSnapshot();
           const prev = current.payload || {};
           payload = { ...payload };
@@ -342,10 +343,18 @@ const server = http.createServer(async (req, res) => {
           if (keepLessons && Array.isArray(prev.postLessons)) payload.postLessons = prev.postLessons;
           if (keepComparisons && Array.isArray(prev.postComparisons)) payload.postComparisons = prev.postComparisons;
         }
+        const before = await store.getSnapshot();
         const snap = await store.putSnapshot({
           expectedRevision: body.revision,
           payload,
         });
+        // 这个账号新删掉的知识，只从它自己那份知识库里删掉。
+        if (Array.isArray(payload.hiddenKnowledge)) {
+          const prevHidden = new Set(Array.isArray(before.payload?.hiddenKnowledge) ? before.payload.hiddenKnowledge : []);
+          for (const file of payload.hiddenKnowledge) {
+            if (!prevHidden.has(file)) await deleteUserKnowledgeFile(DATA_DIR, auth.userId, file);
+          }
+        }
         sendJson(res, 200, {
           ok: true,
           revision: snap.revision,
@@ -477,6 +486,8 @@ const server = http.createServer(async (req, res) => {
               (item) => item && !removed.has(String(item.id))
             ),
             hiddenKnowledge: payload.hiddenKnowledge || [],
+            knowledgeUserId: auth.userId,
+            knowledgeDataDir: DATA_DIR,
             voiceStyles,
             postLessons: payload.postLessons || [],
           },
@@ -562,7 +573,7 @@ const server = http.createServer(async (req, res) => {
       catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
       const snap = await store.getSnapshot();
       try {
-        const out = await runPostReview({ body, settings: snap.payload?.settings || {}, llmStore });
+        const out = await runPostReview({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { dataDir: DATA_DIR, userId: auth.userId } });
         sendJson(res, out.status, out.json);
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;
@@ -574,7 +585,7 @@ const server = http.createServer(async (req, res) => {
       catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
       const snap = await store.getSnapshot();
       try {
-        const out = await runPostCompare({ body, settings: snap.payload?.settings || {}, llmStore });
+        const out = await runPostCompare({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { dataDir: DATA_DIR, userId: auth.userId } });
         sendJson(res, out.status, out.json);
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;

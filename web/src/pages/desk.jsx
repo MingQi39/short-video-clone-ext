@@ -169,7 +169,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                   placeholder="这一镜拍了什么"
                   onChange={(event) => setShots((list) => list.map((item) => item.id === shot.id ? { ...item, text: event.target.value } : item))}
                 />
-                <button type="button" className="text-btn" onClick={() => setShots((list) => list.filter((item) => item.id !== shot.id))}>删除</button>
+                <button type="button" className="text-btn" onClick={() => { if (!window.confirm("确定删除镜头 " + (index + 1) + "？")) return; setShots((list) => list.filter((item) => item.id !== shot.id)); }}>删除</button>
               </div>
             ))}
             {shots.length < 12 ? (
@@ -199,8 +199,8 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                   <strong>{item.name || "未命名"} · {item.form === "voice" ? "口播" : "只展示"} · {item.durationSec}秒</strong>
                   <span className="hint">{[isDeskPlanPublished(item) ? "已发布" : "", historyTime(item.savedAt), item.cover?.line].filter(Boolean).join(" · ")}</span>
                 </button>
-                {isDeskPlanPublished(plan) ? (
-        <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + plan.id; }}>发布后分析</button>
+                {isDeskPlanPublished(item) ? (
+        <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + item.id; }}>发布后分析</button>
       ) : null}
       <PublishButton
                   plan={item}
@@ -308,6 +308,16 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         />
       </div>
       <PlanBody plan={plan} />
+      <PublishMetaEditor
+        plan={plan}
+        client={client}
+        session={session}
+        payload={payload}
+        snapshot={snapshot}
+        setSnapshot={setSnapshot}
+        whenSnapshot={whenSnapshot}
+        notify={notify}
+      />
       {note ? <p className="status">{note}</p> : null}
       <label className="field">
         这次要改的
@@ -376,14 +386,6 @@ function PlanBody({ plan }) {
         <p className="cover-line">{plan.cover?.line}</p>
         <p className="hint">{plan.cover?.reason}</p>
       </section>
-      {(plan.postTitle || plan.brief || plan.topics) ? (
-        <section>
-          <h2 className="section-title">发布</h2>
-          <p>标题：{plan.postTitle || "无"}</p>
-          <p>简介：{plan.brief || "无"}</p>
-          <p>话题：{plan.topics || "无"}</p>
-        </section>
-      ) : null}
       {(plan.compliance || []).length ? (
         <ul>{plan.compliance.map((item) => <li key={item}>{item}</li>)}</ul>
       ) : null}
@@ -393,6 +395,63 @@ function PlanBody({ plan }) {
         </ul>
       ) : null}
     </>
+  );
+}
+
+function PublishMetaEditor({ plan, client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
+  const [postTitle, setPostTitle] = useState(String(plan?.postTitle || ""));
+  const [brief, setBrief] = useState(String(plan?.brief || ""));
+  const [topics, setTopics] = useState(String(plan?.topics || ""));
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    setPostTitle(String(plan?.postTitle || ""));
+    setBrief(String(plan?.brief || ""));
+    setTopics(String(plan?.topics || ""));
+  }, [plan?.id, plan?.postTitle, plan?.brief, plan?.topics]);
+  async function save(event) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setNote("");
+    try {
+      let current = snapshot || (await whenSnapshot?.());
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
+        const existing = Array.isArray(base?.deskPlans) ? base.deskPlans : [];
+        if (!existing.some((item) => item.id === plan.id)) throw new Error("这条脚本已经不在历史记录里");
+        const nextPlans = existing.map((item) => item.id === plan.id
+          ? { ...item, postTitle: postTitle.trim().slice(0, 80), brief: brief.trim().slice(0, 500), topics: topics.trim().slice(0, 200) }
+          : item);
+        const nextPayload = snapshotPayload(base, { deskPlans: nextPlans });
+        try {
+          const saved = await client.request("/v1/snapshot", { method: "PUT", token: session.current.accessToken, body: { revision: current?.revision, payload: nextPayload } });
+          setSnapshot({ revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload });
+          setNote("已保存标题、简介、话题");
+          notify?.("已保存");
+          return;
+        } catch (error) {
+          if (attempt > 0 || error.status !== 409) throw error;
+          const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+          current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+        }
+      }
+    } catch (error) {
+      setNote(error.message || "没存上");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="sheet" onSubmit={save}>
+      <h2 className="section-title">发布信息</h2>
+      <p className="hint">生成时会一起写出标题、简介、话题；标为已发布时自动带上。没有的可以在这里补，也可以改。</p>
+      <label className="field">标题<input value={postTitle} maxLength={80} placeholder="选填" onChange={(event) => setPostTitle(event.target.value)} /></label>
+      <label className="field">简介<textarea value={brief} rows={3} placeholder="选填" onChange={(event) => setBrief(event.target.value)} /></label>
+      <label className="field">话题<input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} /></label>
+      {note ? <p className="status">{note}</p> : null}
+      <button type="submit" className="secondary" disabled={busy}>{busy ? "保存中…" : "保存发布信息"}</button>
+    </form>
   );
 }
 

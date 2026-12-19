@@ -1,7 +1,7 @@
 import { access } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadKnowledgeCards } from "./knowledge-files.js";
+import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
 
 async function loadShared(name) {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -31,12 +31,13 @@ function makeRunner({ settings, complete, llmStore, temperature = 0.2, maxTokens
   return (messages) => llm.chatCompletions({ apiBaseUrl, apiKey, model, temperature, maxTokens, messages, cache: llmStore ? { store: llmStore } : undefined });
 }
 
-async function knowledgeBrief(category, query) {
-  const cards = knowledge.selectKnowledgeCards(await loadKnowledgeCards(), { category, query: query || category || "" });
+async function knowledgeBrief(category, query, scope, hidden) {
+  const all = scope?.userId ? await loadUserKnowledgeCards(scope.dataDir, scope.userId, hidden) : await loadKnowledgeCards();
+  const cards = knowledge.selectKnowledgeCards(all, { category, query: query || category || "" });
   return knowledge.buildKnowledgeBrief(cards);
 }
 
-export async function runPostReview({ body, settings, complete, llmStore }) {
+export async function runPostReview({ body, settings, complete, llmStore, knowledgeScope }) {
   try {
     const run = makeRunner({ settings, complete, llmStore, temperature: 0.2, maxTokens: 2000 });
     const workImages = body?.workImages;
@@ -47,7 +48,7 @@ export async function runPostReview({ body, settings, complete, llmStore }) {
       const extracted = await run(review.buildMetricsExtractMessages({ workImages, dealImages }));
       metrics = review.parseReviewMetrics(extracted);
     }
-    const known = await knowledgeBrief(body?.category, [body?.productName, body?.postTitle, body?.script].filter(Boolean).join(" "));
+    const known = await knowledgeBrief(body?.category, [body?.productName, body?.postTitle, body?.script].filter(Boolean).join(" "), knowledgeScope, body?.hiddenKnowledge);
     const messages = review.buildPostReviewMessages({
       category: body?.category, script: body?.script, beats: body?.beats,
       postTitle: body?.postTitle, brief: body?.brief, topics: body?.topics,
@@ -64,11 +65,11 @@ export async function runPostReview({ body, settings, complete, llmStore }) {
   }
 }
 
-export async function runPostCompare({ body, settings, complete, llmStore }) {
+export async function runPostCompare({ body, settings, complete, llmStore, knowledgeScope }) {
   try {
     const run = makeRunner({ settings, complete, llmStore, temperature: 0.2, maxTokens: 2200 });
     const reviews = Array.isArray(body?.reviews) ? body.reviews : [];
-    const known = await knowledgeBrief(body?.category, reviews.map((item) => item?.productName || item?.postTitle || "").join(" "));
+    const known = await knowledgeBrief(body?.category, reviews.map((item) => item?.productName || item?.postTitle || "").join(" "), knowledgeScope, body?.hiddenKnowledge);
     const raw = await run(review.buildCompareMessages({ reviews, knowledge: known }));
     return { status: 200, json: { ok: true, result: review.parseCompareResult(raw, reviews.length) } };
   } catch (error) {
