@@ -592,9 +592,27 @@
 
   function isDouyinMediaResourceUrl(url) {
     const href = String(url || "").trim();
-    if (!href || /^blob:/i.test(href)) return false;
-    if (/\.(mp4|m3u8|mp3|m4a)(?:[?#]|$)/i.test(href)) return true;
-    return /douyinvod\.com|bytecdn\.cn|douyinstatic\.com|ixigua\.com|snssdk\.com/i.test(href);
+    if (!href || /^(blob:|data:)/i.test(href)) return false;
+    if (/\.m3u8(?:[?#]|$)/i.test(href)) return false;
+    if (/\.(js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|webp|svg|ico)(?:[?#]|$)/i.test(href)) {
+      return false;
+    }
+    if (/douyinstatic\.com/i.test(href)) return false;
+    if (/\.(mp4|m4a|mp3|aac|wav)(?:[?#]|$)/i.test(href)) return true;
+    if (/\/aweme\/v1\/play\/?/i.test(href)) return true;
+    if (/mime_type=(video|audio)_/i.test(href)) return true;
+    return /douyinvod\.com|bytecdn\.cn|zjcdn|ixigua\.com/i.test(href);
+  }
+
+  function readPublishedPlayerUrls() {
+    try {
+      const raw = document.getElementById("svc-player-urls")?.textContent || "";
+      if (!raw) return [];
+      const list = JSON.parse(raw);
+      return Array.isArray(list) ? list : [];
+    } catch {
+      return [];
+    }
   }
 
   function videoInActiveFeed() {
@@ -639,6 +657,8 @@
       out.push({ url: href, kind, format });
     };
 
+    for (const url of readPublishedPlayerUrls()) add(url, "video");
+
     const videos = [...document.querySelectorAll("video")];
     const focused = videoInActiveFeed();
     const ordered = focused ? [focused, ...videos.filter((v) => v !== focused)] : videos;
@@ -679,15 +699,10 @@
     return out;
   }
 
-  /** 已有 play 接口候选时，不再混入播放器分片地址。 */
+  /** 播放器直链放前面。接口里的地址有时是分片，不能把正在播的整段 MP4 丢掉。 */
   function mergeDouyinMediaLists(aweme, domList) {
     const api = collectMediaCandidates(aweme);
-    const trusted = api.some(
-      (c) => isDouyinPlayApiUrl(c.url) || buildDouyinPlayUrlsFromUri(
-        aweme?.video?.play_addr?.uri || aweme?.video?.playAddr?.uri
-      ).length > 0
-    );
-    return mergeMediaCandidateLists(api, trusted ? [] : domList || []);
+    return mergeMediaCandidateLists(domList || [], api);
   }
 
   async function fetchAwemeDetailFromWebApi(awemeId) {
@@ -746,10 +761,6 @@
         .replace(/\?&/, "?")
         .replace(/[?&]$/, "");
     }
-  }
-
-  function isDouyinPlayApiUrl(url) {
-    return /\/aweme\/v1\/play\/?/i.test(String(url || ""));
   }
 
   function buildDouyinPlayUrlsFromUri(uri) {

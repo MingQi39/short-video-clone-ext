@@ -309,6 +309,24 @@ export function sanitizeDouyinPlayUrl(url) {
   }
 }
 
+/**
+ * 页面 performance 里大量 douyinstatic 的 js/css 也会带 douyin 字样。
+ * 那些文件没有 ftyp，不能拿去当音视频。
+ */
+export function isDouyinPlayableMediaUrl(url) {
+  const href = String(url || "").trim();
+  if (!href || /^(blob:|data:)/i.test(href)) return false;
+  if (/\.m3u8(?:[?#]|$)/i.test(href)) return false;
+  if (/\.(js|mjs|css|map|woff2?|ttf|otf|png|jpe?g|gif|webp|svg|ico)(?:[?#]|$)/i.test(href)) {
+    return false;
+  }
+  if (/douyinstatic\.com/i.test(href)) return false;
+  if (/\.(mp4|m4a|mp3|aac|wav)(?:[?#]|$)/i.test(href)) return true;
+  if (/\/aweme\/v1\/play\/?/i.test(href)) return true;
+  if (/mime_type=(video|audio)_/i.test(href)) return true;
+  return /douyinvod\.com|bytecdn\.cn|zjcdn|ixigua\.com/i.test(href);
+}
+
 /** 带签名的接口/直链优先；无签名的 play 构造链常返回非 MP4。 */
 export function rankDouyinMediaUrl(url) {
   const u = String(url || "");

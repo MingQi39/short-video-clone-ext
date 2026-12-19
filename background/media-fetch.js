@@ -122,16 +122,31 @@ function parseContentRangeTotal(header) {
   return m ? Number(m[1]) : 0;
 }
 
-function parseContentRangeStart(header) {
-  const m = String(header || "").match(/^bytes=(\d+)-/);
+/** Content-Range 标准写法是 `bytes 1685160-2000000/6574922`，不是 `bytes=`。 */
+export function contentRangeStart(header) {
+  const m = String(header || "").match(/bytes[=\s]+(\d+)\s*-/i);
   return m ? Number(m[1]) : 0;
 }
 
-function makeMediaFetchInit() {
+export function bustMediaCacheQuery(url) {
+  try {
+    const parsed = new URL(String(url || ""));
+    parsed.searchParams.set("__svc", String(Date.now()));
+    return parsed.toString();
+  } catch {
+    return String(url || "");
+  }
+}
+
+function parseContentRangeStart(header) {
+  return contentRangeStart(header);
+}
+
+function makeMediaFetchInit(cacheMode) {
   const baseInit = {
     credentials: "include",
     redirect: "follow",
-    cache: "no-store",
+    cache: cacheMode || "no-store",
   };
   if (typeof AbortSignal !== "undefined" && AbortSignal.timeout) {
     baseInit.signal = AbortSignal.timeout(90000);
@@ -323,12 +338,12 @@ async function ensureCompleteMp4(target, baseInit, bytes, maxBytes, onProgress) 
 }
 
 /** 用扩展自己的网络权限把直链下到本地。豆包服务器拉抖音 CDN 会 45000006。 */
-export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES, onProgress } = {}) {
+async function downloadMediaBytesAttempt(url, { maxBytes = MAX_MEDIA_BYTES, onProgress, cacheMode, forceStartRange } = {}) {
   const target = String(url || "").trim();
   if (!/^https?:\/\//i.test(target)) throw new Error("音视频地址不是 http(s) 链接");
 
   return withMediaReferer(target, async () => {
-    const baseInit = makeMediaFetchInit();
+    const baseInit = makeMediaFetchInit(cacheMode);
     const report = createDownloadReporter(onProgress);
     report(0, 0, true);
 
@@ -339,7 +354,7 @@ export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES, onPr
 
     for (let part = 0; part < MAX_DOWNLOAD_PARTS; part++) {
       const init = { ...baseInit, headers: {} };
-      if (offset > 0) init.headers.Range = `bytes=${offset}-`;
+      if (offset > 0 || forceStartRange) init.headers.Range = `bytes=${offset}-`;
 
       try {
         res = await mediaFetch(target, init);
@@ -356,8 +371,19 @@ export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES, onPr
 
       if (offset === 0) {
         const type = String(res.headers.get("content-type") || "").toLowerCase();
-        if (type.includes("text/html") || type.includes("application/json")) {
+        if (
+          type.includes("text/html") ||
+          type.includes("text/css") ||
+          type.includes("javascript") ||
+          type.includes("image/") ||
+          type.includes("font/") ||
+          type.includes("application/json")
+        ) {
           throw new Error(`音视频地址返回的不是媒体（${type.split(";")[0]}）`);
+        }
+        const rangeHeader = res.headers.get("content-range");
+        if (rangeHeader && contentRangeStart(rangeHeader) !== 0) {
+          throw new Error("下载结果不是 MP4（缺少 ftyp）");
         }
       }
 
@@ -411,6 +437,23 @@ export async function downloadMediaBytes(url, { maxBytes = MAX_MEDIA_BYTES, onPr
     if (wrong) throw new Error(wrong);
     return bytes;
   });
+}
+
+export async function downloadMediaBytes(url, options = {}) {
+  try {
+    return await downloadMediaBytesAttempt(url, options);
+  } catch (error) {
+    const msg = String(error?.message || error || "");
+    if (options.cacheBustTried || !/缺少 ftyp|不是 MP4/.test(msg)) throw error;
+    const busted = bustMediaCacheQuery(url);
+    if (!busted || busted === String(url || "")) throw error;
+    return downloadMediaBytesAttempt(busted, {
+      ...options,
+      cacheBustTried: true,
+      cacheMode: "reload",
+      forceStartRange: true,
+    });
+  }
 }
 
 async function fetchMediaBytesFromTab(tabId, url, maxBytes, onProgress) {
