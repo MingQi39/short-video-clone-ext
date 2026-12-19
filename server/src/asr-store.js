@@ -1,5 +1,3 @@
-import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
-import path from "node:path";
 import { encryptJson, decryptJson } from "./crypto-box.js";
 
 const MAX_ENTRIES = 500;
@@ -8,39 +6,34 @@ function emptyDoc() {
   return { entries: {} };
 }
 
-export function createAsrStore({ dataDir, key, userId }) {
-  const uid = String(userId || "").trim();
+export function createAsrStore({ pool, key, userId }) {
+  const uid = Number(userId);
+  if (!pool) throw new Error("pool required");
   if (!uid) throw new Error("userId required");
-  const filePath = path.join(dataDir, "users", uid, "asr-cache.json");
-
-  async function ensureDir() {
-    await mkdir(dataDir, { recursive: true });
-  }
 
   async function readDoc() {
-    await ensureDir();
-    try {
-      const text = await readFile(filePath, "utf8");
-      const raw = JSON.parse(text);
-      if (!raw?.box) return emptyDoc();
-      const doc = decryptJson(key, raw.box);
-      if (!doc || typeof doc !== "object") return emptyDoc();
-      return { entries: doc.entries && typeof doc.entries === "object" ? doc.entries : {} };
-    } catch (e) {
-      if (e && e.code === "ENOENT") return emptyDoc();
-      throw e;
-    }
+    const res = await pool.query(
+      "SELECT box FROM asr_cache_docs WHERE user_id = $1 LIMIT 1",
+      [uid]
+    );
+    const row = res.rows[0];
+    if (!row?.box) return emptyDoc();
+    const doc = decryptJson(key, row.box);
+    if (!doc || typeof doc !== "object") return emptyDoc();
+    return {
+      entries: doc.entries && typeof doc.entries === "object" ? doc.entries : {},
+    };
   }
 
   async function writeDoc(doc) {
-    await mkdir(path.dirname(filePath), { recursive: true });
-    const payload = {
-      updatedAt: new Date().toISOString(),
-      box: encryptJson(key, { entries: doc.entries || {} }),
-    };
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tmp, JSON.stringify(payload, null, 2), "utf8");
-    await rename(tmp, filePath);
+    const box = encryptJson(key, { entries: doc.entries || {} });
+    await pool.query(
+      `INSERT INTO asr_cache_docs (user_id, updated_at, box)
+       VALUES ($1, NOW(), $2::jsonb)
+       ON CONFLICT (user_id) DO UPDATE
+       SET updated_at = NOW(), box = EXCLUDED.box`,
+      [uid, JSON.stringify(box)]
+    );
   }
 
   function trim(entries) {

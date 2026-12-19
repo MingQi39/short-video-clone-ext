@@ -1,80 +1,71 @@
-import { mkdir, readFile, writeFile, rename } from "node:fs/promises";
-import path from "node:path";
 import { encryptJson, decryptJson } from "./crypto-box.js";
 
-const EMPTY = {
-  revision: 0,
-  updatedAt: null,
-  box: null,
-};
-
-export function createStore({ dataDir, key, userId }) {
-  const uid = String(userId || "").trim();
+export function createStore({ pool, key, userId }) {
+  const uid = Number(userId);
+  if (!pool) throw new Error("pool required");
   if (!uid) throw new Error("userId required");
-  const filePath = path.join(dataDir, "users", uid, "snapshot.json");
-
-  async function ensureDir() {
-    await mkdir(dataDir, { recursive: true });
-  }
-
-  async function readRaw() {
-    await ensureDir();
-    try {
-      const text = await readFile(filePath, "utf8");
-      const parsed = JSON.parse(text);
-      return {
-        revision: Number(parsed.revision) || 0,
-        updatedAt: parsed.updatedAt || null,
-        box: parsed.box || null,
-      };
-    } catch (e) {
-      if (e && e.code === "ENOENT") return { ...EMPTY };
-      throw e;
-    }
-  }
-
-  async function writeRaw(raw) {
-    await mkdir(path.dirname(filePath), { recursive: true });
-    const tmp = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-    await writeFile(tmp, JSON.stringify(raw, null, 2), "utf8");
-    await rename(tmp, filePath);
-  }
 
   return {
     async getSnapshot() {
-      const raw = await readRaw();
-      if (!raw.box) {
+      const res = await pool.query(
+        "SELECT revision, updated_at, box FROM user_snapshots WHERE user_id = $1 LIMIT 1",
+        [uid]
+      );
+      const row = res.rows[0];
+      if (!row || !row.box) {
         return { revision: 0, updatedAt: null, payload: null };
       }
-      const payload = decryptJson(key, raw.box);
+      const payload = decryptJson(key, row.box);
       return {
-        revision: raw.revision,
-        updatedAt: raw.updatedAt,
+        revision: Number(row.revision) || 0,
+        updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
         payload,
       };
     },
 
     async putSnapshot({ expectedRevision, payload }) {
-      const raw = await readRaw();
-      const current = raw.revision || 0;
       const expected = Number(expectedRevision);
-      if (!Number.isInteger(expected) || expected !== current) {
+      if (!Number.isInteger(expected)) {
         const err = new Error("revision conflict");
         err.code = "CONFLICT";
-        err.currentRevision = current;
+        err.currentRevision = 0;
         throw err;
       }
-      const next = {
-        revision: current + 1,
-        updatedAt: new Date().toISOString(),
-        box: encryptJson(key, payload),
-      };
-      await writeRaw(next);
-      return {
-        revision: next.revision,
-        updatedAt: next.updatedAt,
-        payload,
-      };
+
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        const cur = await client.query(
+          "SELECT revision FROM user_snapshots WHERE user_id = $1 FOR UPDATE",
+          [uid]
+        );
+        const current = cur.rowCount ? Number(cur.rows[0].revision) || 0 : 0;
+        if (expected !== current) {
+          const err = new Error("revision conflict");
+          err.code = "CONFLICT";
+          err.currentRevision = current;
+          throw err;
+        }
+        const nextRevision = current + 1;
+        const updatedAt = new Date().toISOString();
+        const box = encryptJson(key, payload);
+        await client.query(
+          `INSERT INTO user_snapshots (user_id, revision, updated_at, box)
+           VALUES ($1, $2, $3::timestamptz, $4::jsonb)
+           ON CONFLICT (user_id) DO UPDATE
+           SET revision = EXCLUDED.revision,
+               updated_at = EXCLUDED.updated_at,
+               box = EXCLUDED.box`,
+          [uid, nextRevision, updatedAt, JSON.stringify(box)]
+        );
+        await client.query("COMMIT");
+        return { revision: nextRevision, updatedAt, payload };
+      } catch (e) {
+        await client.query("ROLLBACK");
+        throw e;
+      } finally {
+        client.release();
+      }
     },
   };
 }

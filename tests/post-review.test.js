@@ -11,9 +11,8 @@ import {
 } from "../shared/post-review.js";
 import { createStore } from "../server/src/store.js";
 import { deriveKey } from "../server/src/crypto-box.js";
-import { mkdtemp, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
+import { after } from "node:test";
+import { closeTestDb, openTestDb, seedUser } from "../server/test/pg-test-helper.js";
 
 describe("post-review", () => {
   it("parses analysis sections and keeps lessons internal", () => {
@@ -65,29 +64,31 @@ describe("post-review", () => {
 
 describe("user-scoped snapshot store", () => {
   it("keeps two users from seeing each other desk plans", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "sv-user-"));
-    try {
-      const key = deriveKey("test-encryption-key-32bytes-min!!");
-      const a = createStore({ dataDir: dir, key, userId: "1" });
-      const b = createStore({ dataDir: dir, key, userId: "2" });
-      await a.putSnapshot({
-        expectedRevision: 0,
-        payload: { version: 2, deskPlans: [{ id: "a1", name: "只要A看得见" }], experiences: [], exemplars: [], settings: {} },
-      });
-      await b.putSnapshot({
-        expectedRevision: 0,
-        payload: { version: 2, deskPlans: [{ id: "b1", name: "只要B看得见" }], experiences: [], exemplars: [], settings: {} },
-      });
-      const snapA = await a.getSnapshot();
-      const snapB = await b.getSnapshot();
-      assert.equal(snapA.payload.deskPlans[0].name, "只要A看得见");
-      assert.equal(snapB.payload.deskPlans[0].name, "只要B看得见");
-      assert.equal(snapA.payload.deskPlans.some((item) => item.id === "b1"), false);
-      assert.equal(snapB.payload.deskPlans.some((item) => item.id === "a1"), false);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
+    const { pool } = await openTestDb();
+    await seedUser(pool, { id: 1, username: "alice" });
+    await seedUser(pool, { id: 2, username: "bob" });
+    const key = deriveKey("test-encryption-key-32bytes-min!!");
+    const a = createStore({ pool, key, userId: 1 });
+    const b = createStore({ pool, key, userId: 2 });
+    await a.putSnapshot({
+      expectedRevision: 0,
+      payload: { version: 2, deskPlans: [{ id: "a1", name: "只要A看得见" }], experiences: [], exemplars: [], settings: {} },
+    });
+    await b.putSnapshot({
+      expectedRevision: 0,
+      payload: { version: 2, deskPlans: [{ id: "b1", name: "只要B看得见" }], experiences: [], exemplars: [], settings: {} },
+    });
+    const snapA = await a.getSnapshot();
+    const snapB = await b.getSnapshot();
+    assert.equal(snapA.payload.deskPlans[0].name, "只要A看得见");
+    assert.equal(snapB.payload.deskPlans[0].name, "只要B看得见");
+    assert.equal(snapA.payload.deskPlans.some((item) => item.id === "b1"), false);
+    assert.equal(snapB.payload.deskPlans.some((item) => item.id === "a1"), false);
   });
+});
+
+after(async () => {
+  await closeTestDb();
 });
 
 describe("manual pasted script", () => {

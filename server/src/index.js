@@ -1,7 +1,7 @@
 import http from "node:http";
-import { access, copyFile, mkdir } from "node:fs/promises";
-import path from "node:path";
 import { deriveKey } from "./crypto-box.js";
+import { createPool, ensureSchema, setSharedPool } from "./db.js";
+import { migrateFromFiles } from "./migrate-from-files.js";
 import { createStore } from "./store.js";
 import { createLlmStore } from "./llm-store.js";
 import { createAsrStore } from "./asr-store.js";
@@ -22,6 +22,7 @@ const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
 const ENCRYPTION_KEY = String(process.env.ENCRYPTION_KEY || "").trim();
 const JWT_SECRET = String(process.env.JWT_SECRET || ENCRYPTION_KEY || "").trim();
 const DATA_DIR = String(process.env.DATA_DIR || "/data").trim() || "/data";
+const DATABASE_URL = String(process.env.DATABASE_URL || "").trim();
 const DEFAULT_USERNAME = String(process.env.DEFAULT_USERNAME || "hmq").trim();
 const DEFAULT_PASSWORD = String(process.env.DEFAULT_PASSWORD || "qwer.123");
 
@@ -36,6 +37,9 @@ if (!ENCRYPTION_KEY || ENCRYPTION_KEY.length < 16) {
 if (!JWT_SECRET || JWT_SECRET.length < 16) {
   failBoot("请设置 JWT_SECRET 或与 ENCRYPTION_KEY 相同且≥16 字符");
 }
+if (!DATABASE_URL) {
+  failBoot("请设置 DATABASE_URL（PostgreSQL 连接串）");
+}
 
 let key;
 try {
@@ -44,45 +48,34 @@ try {
   failBoot(e.message || String(e));
 }
 
-const userStore = createUserStore({ dataDir: DATA_DIR });
-const sessionStore = createSessionStore({ dataDir: DATA_DIR });
+const pool = createPool(DATABASE_URL);
+setSharedPool(pool);
+await ensureSchema(pool);
+try {
+  const migration = await migrateFromFiles(pool, { dataDir: DATA_DIR });
+  console.log("[sync-server] file→db migration", JSON.stringify(migration));
+} catch (e) {
+  console.error("[sync-server] file→db migration failed", e);
+  failBoot(e.message || String(e));
+}
+
+const userStore = createUserStore({ pool });
+const sessionStore = createSessionStore({ pool });
 
 function storeForUser(userId) {
-  return createStore({ dataDir: DATA_DIR, key, userId: String(userId) });
+  return createStore({ pool, key, userId });
 }
 
 function llmForUser(userId) {
-  return createLlmStore({ dataDir: DATA_DIR, key, userId: String(userId) });
+  return createLlmStore({ pool, key, userId });
 }
 
 function asrForUser(userId) {
-  return createAsrStore({ dataDir: DATA_DIR, key, userId: String(userId) });
-}
-
-async function maybeMigrateLegacySnapshot(userId) {
-  const legacy = path.join(DATA_DIR, "snapshot.json");
-  const targetDir = path.join(DATA_DIR, "users", String(userId));
-  const target = path.join(targetDir, "snapshot.json");
-  try {
-    await access(legacy);
-    await access(target);
-    return;
-  } catch {
-    /* continue */
-  }
-  try {
-    await access(legacy);
-  } catch {
-    return;
-  }
-  await mkdir(targetDir, { recursive: true });
-  await copyFile(legacy, target);
-  console.log(`[sync-server] migrated legacy snapshot.json → users/${userId}/`);
+  return createAsrStore({ pool, key, userId });
 }
 
 await userStore.ensureSeedUser({ username: DEFAULT_USERNAME, password: DEFAULT_PASSWORD });
 const seedUser = await userStore.authenticate(DEFAULT_USERNAME, DEFAULT_PASSWORD);
-if (seedUser) await maybeMigrateLegacySnapshot(seedUser.id);
 
 function sendJson(res, status, body) {
   const raw = JSON.stringify(body);
@@ -146,10 +139,18 @@ const server = http.createServer(async (req, res) => {
     const pathName = url.pathname.replace(/\/+$/, "") || "/";
 
     if (req.method === "GET" && (pathName === "/health" || pathName === "/")) {
-      sendJson(res, 200, {
-        ok: true,
+      let dbOk = false;
+      try {
+        await pool.query("SELECT 1");
+        dbOk = true;
+      } catch {
+        dbOk = false;
+      }
+      sendJson(res, dbOk ? 200 : 503, {
+        ok: dbOk,
         service: "desk-shoot",
         app: "/app",
+        storage: "postgres",
         ts: Date.now(),
       });
       return;
@@ -271,8 +272,8 @@ const server = http.createServer(async (req, res) => {
       const snap = await store.getSnapshot();
       const hiddenList = Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : [];
       const [cards, files] = await Promise.all([
-        loadUserKnowledgeCards(DATA_DIR, auth.userId, hiddenList),
-        loadUserKnowledgeFiles(DATA_DIR, auth.userId, hiddenList),
+        loadUserKnowledgeCards(pool, auth.userId, hiddenList),
+        loadUserKnowledgeFiles(pool, auth.userId, hiddenList),
       ]);
       const hidden = new Set(Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : []);
       const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
@@ -352,7 +353,7 @@ const server = http.createServer(async (req, res) => {
         if (Array.isArray(payload.hiddenKnowledge)) {
           const prevHidden = new Set(Array.isArray(before.payload?.hiddenKnowledge) ? before.payload.hiddenKnowledge : []);
           for (const file of payload.hiddenKnowledge) {
-            if (!prevHidden.has(file)) await deleteUserKnowledgeFile(DATA_DIR, auth.userId, file);
+            if (!prevHidden.has(file)) await deleteUserKnowledgeFile(pool, auth.userId, file);
           }
         }
         sendJson(res, 200, {
@@ -487,7 +488,7 @@ const server = http.createServer(async (req, res) => {
             ),
             hiddenKnowledge: payload.hiddenKnowledge || [],
             knowledgeUserId: auth.userId,
-            knowledgeDataDir: DATA_DIR,
+            knowledgePool: pool,
             voiceStyles,
             postLessons: payload.postLessons || [],
           },
@@ -573,7 +574,7 @@ const server = http.createServer(async (req, res) => {
       catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
       const snap = await store.getSnapshot();
       try {
-        const out = await runPostReview({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { dataDir: DATA_DIR, userId: auth.userId } });
+        const out = await runPostReview({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { pool, userId: auth.userId } });
         sendJson(res, out.status, out.json);
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;
@@ -585,7 +586,7 @@ const server = http.createServer(async (req, res) => {
       catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
       const snap = await store.getSnapshot();
       try {
-        const out = await runPostCompare({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { dataDir: DATA_DIR, userId: auth.userId } });
+        const out = await runPostCompare({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { pool, userId: auth.userId } });
         sendJson(res, out.status, out.json);
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;
@@ -626,5 +627,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`[sync-server] listening on :${PORT} data=${DATA_DIR} auth=user-login web=/app`);
+  console.log(`[sync-server] listening on :${PORT} data=${DATA_DIR} db=postgres auth=user-login web=/app`);
 });

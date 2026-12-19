@@ -59,7 +59,7 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
     if (!known) {
       const hidden = new Set(Array.isArray(body?.hiddenKnowledge) ? body.hiddenKnowledge : []);
       const allCards = body?.knowledgeUserId
-        ? await loadUserKnowledgeCards(body.knowledgeDataDir, body.knowledgeUserId, body?.hiddenKnowledge)
+        ? await loadUserKnowledgeCards(body.knowledgePool, body.knowledgeUserId, body?.hiddenKnowledge)
         : await loadKnowledgeCards();
       const cards = knowledge.selectKnowledgeCards(allCards, {
         category,
