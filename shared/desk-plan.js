@@ -27,20 +27,49 @@ export function normalizeDeskInput(input = {}) {
   const sellingPoint = String(input.sellingPoint || "").trim();
   if (!sellingPoint) fail("请填写包装上看得见的一个卖点");
   if (sellingPoint.length > 40) fail("卖点写短一点，一条片子只讲一个");
-  const durationSec = Number(input.durationSec);
-  if (!DESK_DURATIONS.includes(durationSec)) fail("时长只能是 15 秒或 28 秒");
+  const durationSec = Math.round(Number(input.durationSec));
+  if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) fail("时长请填 5 到 60 秒");
   const requested = String(input.form || "show").trim();
   const form = DESK_FORMS.some((item) => item.id === requested) ? requested : "";
   if (!form) fail("成片只能是只展示，或口播加展示");
   const visibleFacts = String(input.visibleFacts || "").trim().slice(0, 300);
-  return { category, name, sellingPoint, durationSec, form, visibleFacts };
+  const extraPrompt = String(input.extraPrompt || "").trim().slice(0, 500);
+  const previousVoice = String(input.previousVoice || "").trim().slice(0, 400);
+  const shots = normalizeShots(input.shots);
+  return { category, name, sellingPoint, durationSec, form, visibleFacts, extraPrompt, previousVoice, shots };
 }
 
-/** 口播大约每秒 4 到 5 个汉字。只展示的片子不用这条。 */
+/** 用户自己排的镜头。空行丢掉，最多 12 镜。 */
+export function normalizeShots(value) {
+  const list = Array.isArray(value) ? value : [];
+  const shots = [];
+  for (const item of list) {
+    const text = String(item?.text ?? item ?? "").trim().replace(/\s+/g, " ").slice(0, 80);
+    if (!text) continue;
+    shots.push(text);
+    if (shots.length >= 12) break;
+  }
+  return shots;
+}
+
+/** 实读：77 个字用了 13 秒。以后任何时长都按这个速度算字数。 */
+export const SPOKEN_PACE = { sec: 13, chars: 77 };
+
+export function voiceTarget(durationSec) {
+  const sec = Math.round(Number(durationSec));
+  if (!Number.isInteger(sec) || sec < 1) return null;
+  return Math.round((sec * SPOKEN_PACE.chars) / SPOKEN_PACE.sec);
+}
+
+/**
+ * 口播字数。只展示的片子不用这条。
+ * 目标是实读速度乘时长，上下只留 2 个字。
+ */
 export function voiceBudget(durationSec) {
-  const sec = Number(durationSec);
-  if (!DESK_DURATIONS.includes(sec)) return null;
-  return { sec, min: sec * 4, max: sec * 5 };
+  const sec = Math.round(Number(durationSec));
+  const target = voiceTarget(sec);
+  if (!target) return null;
+  return { sec, target, min: Math.max(1, target - 2), max: target + 2 };
 }
 
 function countVoiceChars(text) {
@@ -49,8 +78,9 @@ function countVoiceChars(text) {
 }
 
 function shotOrder(desk) {
+  if (desk.shots?.length) return customShotList(desk);
   const taste = desk.category === "饮品" ? "倒进杯子、液面、气泡或杯壁" : "掰开、断面、入口或掉渣";
-  const count = desk.durationSec === 15 ? "4 段" : "6 到 8 段";
+  const count = desk.durationSec <= 18 ? "4 段" : "6 到 8 段";
   return `按这个顺序写 ${count} 画面，时间要铺满 ${desk.durationSec} 秒：
 1. 0–2 秒：撕开、倒出、拉丝、冒气、掉渣或气泡，要看得见。
 2. 质感：断面、厚度、颗粒、色泽、液面或杯壁。
@@ -58,20 +88,32 @@ function shotOrder(desk) {
 4. 手持包装收尾。`;
 }
 
+function customShotList(desk) {
+  const lines = desk.shots.map((text, index) => `${index + 1}. ${text}`).join("\n");
+  return `用户已经定了镜头，就按这 ${desk.shots.length} 镜写，一段一镜，不要增删，也不要改回默认顺序。时间铺满 ${desk.durationSec} 秒。画面用用户写的，可以写顺，拍的东西不能换。
+${lines}`;
+}
+
 function voiceShotOrder(desk) {
+  if (desk.shots?.length) {
+    return `${customShotList(desk)}
+画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。
+配音跟着这些镜头往下说，连成一条安利。哪一镜适合说发现、回购、味道或收尾，就在那一镜说，不要为了套固定四拍而改镜头。`;
+  }
   const drink = desk.category === "饮品";
   const open = drink ? "拉开、倒出，或罐口、瓶口冒泡" : "撕开、拉丝或掉渣";
   const taste = drink ? "沿杯壁倒入，液面升起、气泡或杯壁水珠" : "断面、颗粒，或咬下一口";
   const hold = drink ? "手扶这一罐、这一袋或整箱" : "手持这一包";
   const shared = "画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。";
-  if (desk.durationSec === 15) {
-    return `写 4 段，时间铺满 15 秒。${shared}
+  const sec = desk.durationSec;
+  if (sec <= 18) {
+    return `写 4 段，时间铺满 ${sec} 秒。${shared}
 1. 0–2秒：${open}。配音是自己怎么发现的，加上一句好不好喝、好不好吃。
 2. 卖点：包装上的字、配料或产地停够看清。配音说自己还会不会再买。
 3. 味道：${taste}。配音说闻起来、入口、像在吃什么。
 4. 收尾：${hold}。配音叫没喝过的人试一次。`;
   }
-  return `写 6 到 8 段，时间铺满 28 秒。${shared}
+  return `写 6 到 8 段，时间铺满 ${sec} 秒。${shared}
 1. 0–2秒：${open}。配音是自己怎么发现的，加上一句好不好喝、好不好吃。
 2. 产品在手里转一下，或整箱、整包露出来。配音说自己会不会继续买。
 3. 产地或做法：包装上相应的字停清楚。配音把这件事说进味道里。
@@ -79,6 +121,34 @@ function voiceShotOrder(desk) {
 5. 味道：${taste}。配音说气味和入口。
 6. 再近一点看液面、断面、挂壁或果肉感。配音用一个比喻把味道说完。
 7. 收尾：${hold}。材料里有价格或活动才说抓紧，没有就收到再买一份。`;
+}
+
+function revisionBlock(desk) {
+  const note = String(desk.extraPrompt || "").trim();
+  if (!note) return "";
+  return `
+## 这次重写
+下面是用户刚刚写的要求，和上面的产品事实一起用。画面和配音都要体现。
+${note}
+没写到的部分，仍按上面的口气、字数和格式。包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+}
+
+function variationBlock(desk) {
+  const prev = String(desk.previousVoice || "").trim();
+  const previous = prev
+    ? `
+## 上一版
+${prev}
+这一版不要复述上一版的开头、比喻和最后一句。事实可以还在，说法要换。`
+    : "";
+  return `每条都要像换了一个人在说。顺序可以是发现、回购、味道、叫人试，但句子不能套同一套。
+不要用这些原话：居然现在才喝到、好喝得离谱、像生啃、没喝过的先试试、这个味道我记住了、天啊、天！
+开头从这几样里挑一种，而且不要总挑同一种：先骂自己发现得晚、先说一口的感觉、先说配料干净、先说价格或数量。结尾换一种收法，不要每条都叫人试一罐。
+示范句只说明一口气和标点，禁止把示范句换个产品再写一遍。${previous}`;
+}
+
+function coverRule() {
+  return "封面主文案写这个产品的短名称，4 到 12 个字，就像人会怎么叫它。产品名很长时只留产地和品类，例如写成「阿克苏苹果汁」，不要照抄整段商品标题，不要写整箱、毫升、规格。不要写成卖点句。不写人群，不写人。";
 }
 
 function sharedFacts(desk) {
@@ -124,8 +194,8 @@ function showMessages(desk) {
 
 ${shotOrder(desk)}
 
-画面上从头到尾只显示一条文案，不要给每一段再写脚本。封面主文案 8 到 16 个字，只写这一个卖点，或没买之前白花的那笔钱。不要写人群，不要写人。
-
+画面上从头到尾只显示一条文案，不要给每一段再写脚本。${coverRule()}
+${revisionBlock(desk)}
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作
@@ -152,20 +222,22 @@ function voiceMessages(desk) {
 
 ${voiceShotOrder(desk)}
 
-每一段写这一镜里接着说的那句，连起来是一条口播，不要四句各讲各的。只数汉字和数字，标点不算。整条配音要落在 ${budget.min} 到 ${budget.max} 个字，大约每秒 4 到 5 个字。不能只在第一段把话说完。
+每一段写这一镜里接着说的那句，连起来是一条口播，不要各讲各的。只数汉字和数字，标点不算。${budget.sec} 秒就写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。少了不算写完，多了就删。不能只在第一段把话说完。
 
 标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，用在发现和叫人试。「～」是拖一下、语气软下来，用在还会买和味道说完的地方。逗号、句号照常用。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。封面不要加这些符号。
 
-配音顺序就这一条：先发现有多好喝或多好吃，再说自己还会不会买，再把产地、做法、配料嵌进嘴里的感觉，最后叫人试。15 秒收成这四拍。28 秒只把产地、配料和活动展开，还是这一条，不要改成报步骤。
+${desk.shots?.length ? "配音一段接一段，连起来是一条口播，不要每镜各讲各的。" : `配音顺序就这一条：先发现有多好喝或多好吃，再说自己还会不会买，再把产地、做法、配料嵌进嘴里的感觉，最后叫人试。${desk.durationSec <= 18 ? "短片收成这四拍。" : "长一点只把产地、配料和活动展开，还是这一条，不要改成报步骤。"}`}
 
-不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。可以说「好喝得离谱」「像生啃到果肉」「没喝过的先试试」。回购可以说。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
+不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。回购可以说。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
 
 不好的配音：拉环一开，气泡先冒出来。包装上写着配料很干净。倒进杯子，搅一搅更顺口。
-要的配音：天！这个我居然现在才喝到，好喝得离谱！不涨价我还回购～倒出来就是水果本身的味道，入口清爽，像直接啃到果肉～没喝过的先试一袋！
-句式可以学，事实换成上面这个产品。材料里没有的价格和功效，不要借这个句式编出来。
+标点示范：好喝！不涨价我还回购～入口像刚咬开，汁一下就出来了～
+这句只说明「！」和「～」怎么放，不学它的用词。字数只按上面的 ${budget.target} 个字。不要用「然后、其实、就是」灌字。事实换成上面这个产品。材料里没有的价格和功效，不要借这个句式编出来。
 
-封面主文案另写 8 到 16 个字，只写这一个卖点。不写人群，不写人。
+${variationBlock(desk)}
 
+${coverRule()}
+${revisionBlock(desk)}
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作 | 这一段配音
@@ -256,8 +328,7 @@ function inferDuration(beats) {
   const last = String(beats[beats.length - 1]?.time || "");
   const nums = last.match(/\d+/g)?.map(Number) || [];
   const end = nums.length ? Math.max(...nums) : 0;
-  if (end > 15) return 28;
-  return 15;
+  return end > 0 ? end : 15;
 }
 
 export async function createDeskPlan({ complete, ...input }) {
@@ -299,6 +370,43 @@ export function voiceFitText(voice) {
   if (!voice?.budget) return "";
   const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
   return `${voice.chars} 个字。${voice.budget.sec} 秒大约要 ${voice.budget.min} 到 ${voice.budget.max} 个字${gap}`;
+}
+
+/** 历史记录最多留这么多条。已发布的不因为超出条数被挤掉。 */
+export const DESK_PLAN_HISTORY_LIMIT = 30;
+
+/** 旧方案没有 published 字段，一律当作未发布。 */
+export function isDeskPlanPublished(plan) {
+  return Boolean(plan && typeof plan === 'object' && plan.published === true);
+}
+
+/** 之后上传截图时，从这里读已发布的脚本。顺序和历史记录一致，新的在前。 */
+export function publishedDeskPlans(plans) {
+  return (Array.isArray(plans) ? plans : []).filter(isDeskPlanPublished);
+}
+
+/** 把一条方案标成已发布，或取消已发布。不改动方案的其他内容，也不改原数组。 */
+export function setDeskPlanPublished(plans, id, published, at = new Date().toISOString()) {
+  const list = Array.isArray(plans) ? plans : [];
+  const key = String(id ?? '');
+  let found = false;
+  const next = list.map((item) => {
+    if (!item || typeof item !== 'object' || item.id == null || String(item.id) !== key) return item;
+    found = true;
+    if (published) {
+      return { ...item, published: true, publishedAt: item.publishedAt || at };
+    }
+    const copy = { ...item, published: false };
+    delete copy.publishedAt;
+    return copy;
+  });
+  return { plans: next, found };
+}
+
+/** 只留最新的 limit 条，但已发布的即使更早也保留。 */
+export function trimDeskPlans(plans, limit = DESK_PLAN_HISTORY_LIMIT) {
+  const list = Array.isArray(plans) ? plans : [];
+  return list.filter((item, index) => index < limit || isDeskPlanPublished(item));
 }
 
 export function renderDeskPlanHtml(plan) {

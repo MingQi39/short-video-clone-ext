@@ -1,6 +1,6 @@
 import { MSG } from "../shared/messages.js";
 import { getSettings } from "../shared/settings.js";
-import { renderDeskPlanHtml, renderDeskPlanText } from "../shared/desk-plan.js";
+import { renderDeskPlanHtml, renderDeskPlanText, trimDeskPlans } from "../shared/desk-plan.js";
 import { maybePushCloudSync } from "../shared/sync-push.js";
 
 const $ = (id) => document.getElementById(id);
@@ -66,7 +66,7 @@ async function rememberPlan(input, plan) {
     cover: plan.cover,
     compliance: plan.compliance,
   });
-  await chrome.storage.local.set({ deskPlans: list.slice(0, 30) });
+  await chrome.storage.local.set({ deskPlans: trimDeskPlans(list) });
   await maybePushCloudSync();
 }
 

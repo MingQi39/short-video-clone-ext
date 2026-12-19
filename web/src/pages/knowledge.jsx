@@ -98,7 +98,12 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
           </section>
         ))}
       </aside>
-      <Preview doc={current} busy={busy} onBack={() => setOpen("")} onDelete={() => removeFile(current.file)} />
+      <Preview
+        doc={current}
+        busy={busy}
+        onBack={() => setOpen("")}
+        onDelete={current ? () => removeFile(current.file) : undefined}
+      />
     </div>
   );
 }
@@ -110,7 +115,7 @@ function Preview({ doc, busy, onBack, onDelete }) {
       <header className="file-bar">
         <button type="button" className="text-btn file-back" onClick={onBack}>返回</button>
         <b className="file-name">{doc.title}</b>
-        <button type="button" className="text-btn file-copy" disabled={busy} onClick={onDelete}>删除</button>
+        {onDelete ? <button type="button" className="text-btn file-copy" disabled={busy} onClick={onDelete}>删除</button> : null}
       </header>
       <article className="md-doc">
         {doc.blocks.map((block, index) => <Block key={index} block={block} />)}

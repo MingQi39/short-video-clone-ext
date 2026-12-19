@@ -256,6 +256,12 @@ export function keepMissingExperiences(currentPayload, incomingPayload) {
   if (!Array.isArray(incoming.removedExperienceIds) && Array.isArray(currentPayload?.removedExperienceIds)) {
     incoming.removedExperienceIds = currentPayload.removedExperienceIds;
   }
+  if (!Array.isArray(incoming.exemplars) && Array.isArray(currentPayload?.exemplars)) {
+    incoming.exemplars = currentPayload.exemplars;
+  }
+  if (!incoming.voiceStyles && currentPayload?.voiceStyles && typeof currentPayload.voiceStyles === "object") {
+    incoming.voiceStyles = currentPayload.voiceStyles;
+  }
   return incoming;
 }
 
@@ -285,6 +291,16 @@ export function snapshotPayload(base, patch = {}) {
       : Array.isArray(src.removedExperienceIds)
         ? src.removedExperienceIds
         : [],
+    exemplars: Object.prototype.hasOwnProperty.call(next, "exemplars")
+      ? next.exemplars
+      : Array.isArray(src.exemplars)
+        ? src.exemplars
+        : [],
+    voiceStyles: Object.prototype.hasOwnProperty.call(next, "voiceStyles")
+      ? next.voiceStyles
+      : src.voiceStyles && typeof src.voiceStyles === "object"
+        ? src.voiceStyles
+        : {},
     clientUpdatedAt: new Date().toISOString(),
   };
 }

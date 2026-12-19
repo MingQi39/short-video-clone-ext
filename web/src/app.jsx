@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { clearCachedSnapshot, createClient, loadCachedSnapshot, loadSession, saveCachedSnapshot, saveSession } from "./api.js";
 import { DeskPage, PlanPage } from "./pages/desk.jsx";
 import { KnowledgePage } from "./pages/knowledge.jsx";
+import { ScriptLibraryPage } from "./pages/library.jsx";
 import { LoginPage } from "./pages/login.jsx";
 import { PickPage } from "./pages/pick.jsx";
 import { SettingsPage } from "./pages/settings.jsx";
@@ -15,9 +16,10 @@ const TABS = [
 
 function readRoute() {
   const hash = decodeURIComponent(location.hash.replace(/^#/, ""));
-  if (hash.startsWith("plan/")) return { tab: "desk", planId: hash.slice(5) };
+  if (hash.startsWith("plan/")) return { tab: "desk", planId: hash.slice(5), view: "" };
+  if (hash === "knowledge/scripts") return { tab: "knowledge", planId: "", view: "scripts" };
   const tab = TABS.some((item) => item.id === hash) ? hash : "desk";
-  return { tab, planId: "" };
+  return { tab, planId: "", view: "" };
 }
 
 export function App() {
@@ -30,6 +32,7 @@ export function App() {
   const [route, setRoute] = useState(readRoute);
   const tab = route.tab;
   const planId = route.planId;
+  const scripts = route.view === "scripts";
   const [toast, setToast] = useState("");
 
   const client = useMemo(
@@ -143,7 +146,7 @@ export function App() {
   const openPlanItem = planId ? plans.find((item) => item.id === planId) || null : null;
   const detail = Boolean(planId);
   const current = TABS.find((item) => item.id === tab) || TABS[0];
-  const title = planId ? (openPlanItem?.name || "方案") : current.label;
+  const title = planId ? (openPlanItem?.name || "方案") : scripts ? "字幕脚本" : current.label;
 
   return (
     <div className="shell">
@@ -166,24 +169,49 @@ export function App() {
           {planId ? (
             <button type="button" className="text-btn" onClick={() => openTab("desk")}>返回</button>
           ) : null}
+          {scripts ? (
+            <button type="button" className="text-btn" onClick={() => openTab("knowledge")}>返回</button>
+          ) : null}
           <h1>{title}</h1>
-          {detail ? null : (
-            <button
-              type="button"
-              className="text-btn"
-              onClick={() => loadSnapshot().then(() => setToast("已刷新")).catch((error) => setToast(error.message))}
-            >
-              刷新
-            </button>
-          )}
+          <div className="head-actions">
+            {!detail && !scripts && tab === "knowledge" ? (
+              <button type="button" className="entry-btn" onClick={() => { location.hash = "knowledge/scripts"; }}>
+                <CaptionIcon />
+                字幕脚本
+              </button>
+            ) : null}
+            {detail ? null : (
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => loadSnapshot().then(() => setToast("已刷新")).catch((error) => setToast(error.message))}
+              >
+                刷新
+              </button>
+            )}
+          </div>
         </header>
         <main className="page">
-          {planId ? <PlanPage plan={openPlanItem} notify={setToast} /> : null}
+          {planId ? (
+            <PlanPage
+              plan={openPlanItem}
+              client={client}
+              session={sessionRef}
+              payload={payload}
+              snapshot={snapshot}
+              setSnapshot={rememberSnapshot}
+              whenSnapshot={loadSnapshot}
+              notify={setToast}
+            />
+          ) : null}
           {!detail && tab === "desk" ? (
             <DeskPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} notify={setToast} whenSnapshot={loadSnapshot} onOpen={openPlan} />
           ) : null}
-          {!detail && tab === "knowledge" ? (
+          {!detail && !scripts && tab === "knowledge" ? (
             <KnowledgePage client={client} session={sessionRef} snapshot={snapshot} setSnapshot={rememberSnapshot} whenSnapshot={loadSnapshot} notify={setToast} />
+          ) : null}
+          {!detail && scripts ? (
+            <ScriptLibraryPage client={client} session={sessionRef} snapshot={snapshot} setSnapshot={rememberSnapshot} whenSnapshot={loadSnapshot} notify={setToast} />
           ) : null}
           {!detail && tab === "pick" ? <PickPage client={client} session={sessionRef} payload={payload} /> : null}
           {!detail && tab === "settings" ? (
@@ -209,5 +237,14 @@ export function App() {
       </nav>
       {toast ? <p className="toast">{toast}</p> : null}
     </div>
+  );
+}
+
+function CaptionIcon() {
+  return (
+    <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M7 11h10M7 15h6" />
+    </svg>
   );
 }

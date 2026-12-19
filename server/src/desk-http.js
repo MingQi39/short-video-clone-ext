@@ -23,6 +23,7 @@ async function loadShared(name) {
 const desk = await loadShared("desk-plan.js");
 const knowledge = await loadShared("knowledge.js");
 const experience = await loadShared("experience.js");
+const exemplars = await loadShared("exemplars.js");
 const llm = await loadShared("llm.js");
 const providers = await loadShared("providers.js");
 
@@ -39,15 +40,16 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
         json: { ok: false, error: "请先在设置里填好对话模型和 API Key，并同步到云端" },
       };
     }
+    const force = body?.force === true;
     run = (messages) =>
       llm.chatCompletions({
         apiBaseUrl,
         apiKey,
         model,
-        temperature: 0.4,
+        temperature: force ? 0.9 : 0.4,
         maxTokens: 2000,
         messages,
-        cache: llmStore ? { store: llmStore } : undefined,
+        cache: llmStore ? { store: llmStore, force } : undefined,
       });
   }
   try {
@@ -63,6 +65,12 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       const titles = new Set(cards.map((card) => card.title));
       known = knowledge.buildKnowledgeBrief(cards.concat(learned.filter((card) => !titles.has(card.title))));
     }
+    const style = exemplars.voiceStyleBlock({
+      styles: body?.voiceStyles,
+      category,
+      form: body?.form,
+    });
+    if (style) known = [style, known].filter(Boolean).join("\n\n");
     const result = await desk.createDeskPlan({
       category,
       name: body?.name,
@@ -70,6 +78,9 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       durationSec: body?.durationSec ?? prefs.defaultDurationSec,
       form: body?.form,
       visibleFacts: body?.visibleFacts,
+      shots: body?.shots,
+      extraPrompt: body?.extraPrompt,
+      previousVoice: body?.previousVoice,
       knowledge: known,
       complete: run,
     });

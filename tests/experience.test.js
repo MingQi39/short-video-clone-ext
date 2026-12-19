@@ -133,6 +133,8 @@ describe("snapshot", () => {
     assert.equal(next.deskPlans.length, 0);
     assert.equal(next.experiences[0].id, "e");
     assert.equal(next.settings.model, "a");
+    assert.deepEqual(next.exemplars, []);
+    assert.deepEqual(next.voiceStyles, {});
   });
 });
 

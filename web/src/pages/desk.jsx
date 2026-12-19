@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { voiceFitText } from "../../../shared/desk-plan.js";
+import { isDeskPlanPublished, setDeskPlanPublished, trimDeskPlans, voiceFitText } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 
@@ -7,19 +7,32 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
   const settings = payload.settings || {};
   const [category, setCategory] = useState(settings.defaultNiche === "饮品" ? "饮品" : "零食");
   const [duration, setDuration] = useState(Number(settings.defaultDurationSec) === 15 ? "15" : "28");
-  const touched = useRef(false);
+  const defaultsApplied = useRef(false);
 
   useEffect(() => {
-    if (touched.current || !payload.settings) return;
+    if (defaultsApplied.current || !payload.settings) return;
+    defaultsApplied.current = true;
     setCategory(payload.settings.defaultNiche === "饮品" ? "饮品" : "零食");
     setDuration(Number(payload.settings.defaultDurationSec) === 15 ? "15" : "28");
-  }, [payload]);
+  }, [payload.settings]);
   const [form, setForm] = useState("show");
   const [name, setName] = useState("");
   const [sellingPoint, setSellingPoint] = useState("");
   const [visibleFacts, setVisibleFacts] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState(false);
+  const [customShots, setCustomShots] = useState(false);
+  const [shots, setShots] = useState([]);
+
+  useEffect(() => {
+    if (!history) return undefined;
+    function onKey(event) {
+      if (event.key === "Escape") setHistory(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [history]);
   const plans = Array.isArray(payload.deskPlans) ? payload.deskPlans : [];
 
   async function submit(event) {
@@ -27,7 +40,21 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
     setBusy(true);
     setNote("正在生成…");
     try {
-      const body = { category, durationSec: Number(duration), form, name: name.trim(), sellingPoint: sellingPoint.trim(), visibleFacts: visibleFacts.trim() };
+      const shotList = customShots ? shots.map((item) => item.text.trim()).filter(Boolean) : [];
+      if (customShots && !shotList.length) {
+        setNote("先写下每一镜拍了什么，或关掉自定义分镜");
+        setBusy(false);
+        return;
+      }
+      const body = {
+        category,
+        durationSec: Number(duration),
+        form,
+        name: name.trim(),
+        sellingPoint: sellingPoint.trim(),
+        visibleFacts: visibleFacts.trim(),
+        shots: shotList,
+      };
       const data = await client.request("/v1/desk-plan", { method: "POST", token: session.current.accessToken, body });
       const nextPlan = {
         id: crypto.randomUUID(),
@@ -39,17 +66,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         compliance: data.result.compliance,
         citations: data.result.citations,
       };
-      const current = snapshot || (await whenSnapshot?.());
-      const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
-      const nextPayload = snapshotPayload(base, {
-        deskPlans: [nextPlan, ...(Array.isArray(base.deskPlans) ? base.deskPlans : plans)].slice(0, 30),
-      });
-      const saved = await client.request("/v1/snapshot", {
-        method: "PUT",
-        token: session.current.accessToken,
-        body: { revision: current?.revision, payload: nextPayload },
-      });
-      setSnapshot({ revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload });
+      await persistDeskPlan({ client, session, snapshot, payload, plans, whenSnapshot, setSnapshot, plan: nextPlan });
       setNote("");
       notify?.("已生成");
       onOpen?.(nextPlan.id);
@@ -62,6 +79,9 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
 
   return (
     <div className="stack">
+      <div className="history-bar">
+        <button type="button" className="text-btn" onClick={() => setHistory(true)}>历史记录</button>
+      </div>
       <form className="sheet" onSubmit={submit}>
         {note ? <p className="status">{note}</p> : null}
         <div className="field">
@@ -79,7 +99,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         </div>
         <label className="field">
           品类
-          <select value={category} onChange={(event) => { touched.current = true; setCategory(event.target.value); }}>
+            <select value={category} onChange={(event) => setCategory(event.target.value)}>
             <option value="零食">零食</option>
             <option value="饮品">饮品</option>
           </select>
@@ -93,7 +113,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                   type="radio"
                   name="desk-duration"
                   checked={Number(duration) === sec}
-                  onChange={() => { touched.current = true; setDuration(String(sec)); }}
+                  onChange={() => setDuration(String(sec))}
                 />
                 {sec} 秒
               </label>
@@ -103,10 +123,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
               inputMode="numeric"
               aria-label="时长秒数"
               value={duration}
-              onChange={(event) => {
-                touched.current = true;
-                setDuration(event.target.value.replace(/\D/g, "").slice(0, 3));
-              }}
+              onChange={(event) => setDuration(event.target.value.replace(/\D/g, "").slice(0, 3))}
             />
             <span className="hint">秒</span>
           </div>
@@ -123,30 +140,183 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
           其他看得见的事实
           <textarea value={visibleFacts} onChange={(event) => setVisibleFacts(event.target.value)} />
         </label>
+        <label className="switch">
+          <span>自定义分镜</span>
+          <input
+            type="checkbox"
+            checked={customShots}
+            onChange={(event) => {
+              const on = event.target.checked;
+              setCustomShots(on);
+              if (on && !shots.length) setShots([blankShot()]);
+            }}
+          />
+        </label>
+        {customShots ? (
+          <div className="shot-list">
+            <p className="hint">按拍摄顺序写每一镜拍了什么。配音会跟着这些镜头写，不把动作念出来。</p>
+            {shots.map((shot, index) => (
+              <div className="shot-row" key={shot.id}>
+                <span>镜头 {index + 1}</span>
+                <input
+                  aria-label={`镜头 ${index + 1}`}
+                  value={shot.text}
+                  maxLength={80}
+                  placeholder="这一镜拍了什么"
+                  onChange={(event) => setShots((list) => list.map((item) => item.id === shot.id ? { ...item, text: event.target.value } : item))}
+                />
+                <button type="button" className="text-btn" onClick={() => setShots((list) => list.filter((item) => item.id !== shot.id))}>删除</button>
+              </div>
+            ))}
+            {shots.length < 12 ? (
+              <button type="button" className="text-btn" onClick={() => setShots((list) => [...list, blankShot()])}>添加分镜</button>
+            ) : null}
+          </div>
+        ) : null}
         <button className="primary" disabled={busy}>{busy ? "正在生成…" : form === "voice" ? "生成配音和脚本" : "生成脚本和封面"}</button>
       </form>
-      {plans.length ? (
-        <section className="stack">
-          <h2 className="section-title">最近的方案</h2>
-          {plans.slice(0, 8).map((item) => (
-            <button key={item.id} type="button" className="plan-row" onClick={() => onOpen?.(item.id)}>
-              <strong>{item.name || "未命名"} · {item.form === "voice" ? "口播" : "只展示"} · {item.durationSec}秒</strong>
-              <span className="hint">{item.cover?.line}</span>
-            </button>
-          ))}
-        </section>
+      {history ? (
+        <div className="history-layer" onClick={() => setHistory(false)}>
+          <aside className="history-drawer" role="dialog" aria-label="历史记录" onClick={(event) => event.stopPropagation()}>
+            <header className="history-head">
+              <b>历史记录</b>
+              <button type="button" className="text-btn" onClick={() => setHistory(false)}>关闭</button>
+            </header>
+            {plans.length ? plans.map((item) => (
+              <div className="plan-row-wrap" key={item.id}>
+                <button
+                  type="button"
+                  className="plan-row"
+                  onClick={() => {
+                    setHistory(false);
+                    onOpen?.(item.id);
+                  }}
+                >
+                  <strong>{item.name || "未命名"} · {item.form === "voice" ? "口播" : "只展示"} · {item.durationSec}秒</strong>
+                  <span className="hint">{[isDeskPlanPublished(item) ? "已发布" : "", historyTime(item.savedAt), item.cover?.line].filter(Boolean).join(" · ")}</span>
+                </button>
+                <PublishButton
+                  plan={item}
+                  client={client}
+                  session={session}
+                  payload={payload}
+                  snapshot={snapshot}
+                  setSnapshot={setSnapshot}
+                  whenSnapshot={whenSnapshot}
+                  notify={notify}
+                />
+              </div>
+            )) : <p className="file-empty">还没有</p>}
+          </aside>
+        </div>
       ) : null}
     </div>
   );
 }
 
-export function PlanPage({ plan, notify }) {
+function blankShot() {
+  return { id: crypto.randomUUID(), text: "" };
+}
+
+function historyTime(iso) {
+  const date = new Date(iso || "");
+  if (Number.isNaN(date.getTime())) return "";
+  const hour = String(date.getHours()).padStart(2, "0");
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${date.getMonth() + 1}月${date.getDate()}日 ${hour}:${minute}`;
+}
+
+export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot, notify, whenSnapshot }) {
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [extraPrompt, setExtraPrompt] = useState(() => String(plan?.extraPrompt || ""));
+  useEffect(() => {
+    setExtraPrompt(String(plan?.extraPrompt || ""));
+  }, [plan?.id, plan?.savedAt]);
   if (!plan) return <p className="status">这版不在了</p>;
+
+  async function regenerate() {
+    if (busy) return;
+    setBusy(true);
+    setNote("正在重新生成…");
+    try {
+      const body = {
+        category: plan.category,
+        durationSec: Number(plan.durationSec),
+        form: plan.form === "voice" ? "voice" : "show",
+        name: String(plan.name || "").trim(),
+        sellingPoint: String(plan.sellingPoint || "").trim(),
+        visibleFacts: String(plan.visibleFacts || "").trim(),
+        shots: Array.isArray(plan.shots) ? plan.shots : [],
+        extraPrompt: extraPrompt.trim(),
+        previousVoice: String(plan.voice?.text || "").trim(),
+      };
+      const data = await client.request("/v1/desk-plan", {
+        method: "POST",
+        token: session.current.accessToken,
+        body: { ...body, force: true },
+      });
+      const nextPlan = {
+        ...plan,
+        ...body,
+        savedAt: new Date().toISOString(),
+        beats: data.result.beats,
+        cover: data.result.cover,
+        voice: data.result.voice,
+        compliance: data.result.compliance,
+        citations: data.result.citations,
+      };
+      await persistDeskPlan({
+        client,
+        session,
+        snapshot,
+        payload,
+        plans: Array.isArray(payload?.deskPlans) ? payload.deskPlans : [],
+        whenSnapshot,
+        setSnapshot,
+        plan: nextPlan,
+      });
+      setNote("");
+      notify?.("已重新生成");
+    } catch (error) {
+      setNote(error.message || "重新生成失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <article className="plan-page">
-      <p className="plan-meta">{planMeta(plan)}</p>
+      <div className="plan-publish">
+        <p className="plan-meta">{planMeta(plan)}{isDeskPlanPublished(plan) ? " · 已发布" : ""}</p>
+        <PublishButton
+          plan={plan}
+          client={client}
+          session={session}
+          payload={payload}
+          snapshot={snapshot}
+          setSnapshot={setSnapshot}
+          whenSnapshot={whenSnapshot}
+          notify={notify}
+        />
+      </div>
       <PlanBody plan={plan} />
-      <button type="button" className="secondary" onClick={() => copyPlan(plan, notify)}>复制这版</button>
+      {note ? <p className="status">{note}</p> : null}
+      <label className="field">
+        这次要改的
+        <textarea
+          value={extraPrompt}
+          maxLength={500}
+          placeholder="比如：开头不要说天，味道再短一点。留空就按原来的规则重写。"
+          onChange={(event) => setExtraPrompt(event.target.value)}
+        />
+      </label>
+      <div className="actions">
+        <button type="button" className="primary" disabled={busy} onClick={regenerate}>
+          {busy ? "正在重新生成…" : "重新生成"}
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => copyPlan(plan, notify)}>复制这版</button>
+      </div>
     </article>
   );
 }
@@ -156,6 +326,14 @@ function PlanBody({ plan }) {
   const captions = !voice && (plan.beats || []).some((beat) => beat.caption);
   return (
     <>
+      {plan.shots?.length ? (
+        <section>
+          <h2 className="section-title">分镜</h2>
+          <ol className="plain">
+            {plan.shots.map((text, index) => <li key={`${index}-${text}`}>{text}</li>)}
+          </ol>
+        </section>
+      ) : null}
       <section>
         <h2 className="section-title">{voice ? "画面和配音" : "画面"}</h2>
         <table className="table">
@@ -201,6 +379,95 @@ function PlanBody({ plan }) {
       ) : null}
     </>
   );
+}
+
+function PublishButton({ plan, client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
+  const [busy, setBusy] = useState(false);
+  const published = isDeskPlanPublished(plan);
+  async function toggle(event) {
+    event.stopPropagation();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await persistDeskPlanPublished({
+        client,
+        session,
+        snapshot,
+        payload,
+        whenSnapshot,
+        setSnapshot,
+        id: plan.id,
+        published: !published,
+      });
+      notify?.(published ? "已取消已发布" : "已标为已发布");
+    } catch (error) {
+      notify?.(error.message || "没保存上");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <button
+      type="button"
+      className={published ? "publish-btn is-published" : "publish-btn"}
+      aria-pressed={published}
+      disabled={busy}
+      title={published ? "取消已发布" : "标为已发布"}
+      onClick={toggle}
+    >
+      {busy ? "保存中…" : published ? "取消已发布" : "已发布"}
+    </button>
+  );
+}
+
+async function persistDeskPlanPublished({ client, session, snapshot, payload, whenSnapshot, setSnapshot, id, published }) {
+  let current = snapshot || (await whenSnapshot?.());
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
+    const existing = Array.isArray(base.deskPlans) ? base.deskPlans : [];
+    const marked = setDeskPlanPublished(existing, id, published);
+    if (!marked.found) throw new Error("这条脚本已经不在历史记录里");
+    const nextPayload = snapshotPayload(base, { deskPlans: marked.plans });
+    try {
+      const saved = await client.request("/v1/snapshot", {
+        method: "PUT",
+        token: session.current.accessToken,
+        body: { revision: current?.revision, payload: nextPayload },
+      });
+      const next = { revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload };
+      setSnapshot(next);
+      return;
+    } catch (error) {
+      if (attempt > 0 || error.status !== 409) throw error;
+      const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+      current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+    }
+  }
+}
+
+async function persistDeskPlan({ client, session, snapshot, payload, plans, whenSnapshot, setSnapshot, plan }) {
+  let current = snapshot || (await whenSnapshot?.());
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
+    const existing = Array.isArray(base.deskPlans) ? base.deskPlans : plans;
+    const nextPayload = snapshotPayload(base, {
+      deskPlans: trimDeskPlans([plan, ...existing.filter((item) => item.id !== plan.id)]),
+    });
+    try {
+      const saved = await client.request("/v1/snapshot", {
+        method: "PUT",
+        token: session.current.accessToken,
+        body: { revision: current?.revision, payload: nextPayload },
+      });
+      const next = { revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload };
+      setSnapshot(next);
+      return;
+    } catch (error) {
+      if (attempt > 0 || error.status !== 409) throw error;
+      const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+      current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+    }
+  }
 }
 
 function planMeta(plan) {

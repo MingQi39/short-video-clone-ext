@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "零食饮品桌拍",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "description": "零食和饮品桌拍：选品、脚本、封面，以及知识库",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArzthbhXtBLiFuOpgbIKTkgdbZqdNtnk0O2VgdQBy+tKoWmMyYQHUuX6vwr747O0/ZTXxy8x4wL07ucZ7bP4i9FxMr9aKIQtSzHx9lOWxBN7vfDQJ/N4zR1JX9XvsoURGCkT3lz2HU9ginky28/vBfdm/kuiSMQtNsA5l11IfFSF1YEyw5C4r6vRflJdB28OzZvuBBdz4GPOaYID6oFt2zbSx4L1uaJBGOpvv/IKjkt/5m4CT3e2xekrR9dAiNhydccbezFmyucHzk8pwH3YW5Ph49NTsqa5+bXAwPPRqLIl/MI1WZtR2Lx+ZyIcpZi6zJQnGsH2xbqY6pZQOh29QuQIDAQAB",
   "permissions": ["storage", "sidePanel", "activeTab", "scripting", "offscreen", "declarativeNetRequestWithHostAccess"],

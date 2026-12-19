@@ -6,6 +6,7 @@ import {
   normalizeDeskInput,
   parseDeskPlan,
   voiceBudget,
+  voiceTarget,
 } from "../shared/desk-plan.js";
 
 const SAMPLE = `## 画面
@@ -30,7 +31,18 @@ describe("normalizeDeskInput", () => {
 
   it("rejects other categories and durations", () => {
     assert.throws(() => normalizeDeskInput({ category: "教程", name: "饼干", sellingPoint: "掉渣", durationSec: 15 }));
-    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 60 }));
+    assert.equal(normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 13 }).durationSec, 13);
+    const shots = normalizeDeskInput({
+      category: "零食",
+      name: "饼干",
+      sellingPoint: "掉渣",
+      durationSec: 15,
+      shots: ["掰开", "  ", ...Array.from({ length: 14 }, (_, index) => `镜头${index}`)],
+    }).shots;
+    assert.equal(shots[0], "掰开");
+    assert.equal(shots.length, 12);
+    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 3 }));
+    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 90 }));
     assert.throws(() => normalizeDeskInput({ category: "零食", name: "", sellingPoint: "掉渣", durationSec: 15 }));
   });
 });
@@ -61,13 +73,22 @@ describe("buildDeskPlanMessages", () => {
       form: "voice",
     });
     const text = messages.map((item) => item.content).join("\n");
+    assert.equal(voiceTarget(13), 77);
+    assert.equal(voiceTarget(15), 89);
     const budget = voiceBudget(15);
-    assert.match(text, new RegExp(`${budget.min} 到 ${budget.max}`));
+    assert.equal(budget.target, 89);
+    assert.equal(budget.min, 87);
+    assert.equal(budget.max, 91);
+    assert.match(text, /15 秒就写 89 个字/);
+    assert.match(text, /阿克苏苹果汁/);
+    assert.doesNotMatch(text, /只写这一个卖点/);
+    assert.doesNotMatch(text, /这次重写/);
     assert.match(text, /配音/);
     assert.match(text, /用「我」/);
     assert.match(text, /不要把这一镜的动作再念一遍/);
     assert.match(text, /包装上写着/);
-    assert.match(text, /好喝得离谱！/);
+    assert.match(text, /不要用这些原话/);
+    assert.doesNotMatch(text, /可以说「好喝得离谱」/);
     assert.match(text, /回购～/);
     assert.match(text, /「！」和「～」都要出现/);
     assert.match(text, /不写人/);
@@ -88,6 +109,53 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /产地或做法/);
     assert.match(text, /尝鲜价、冲销量，只有材料里写了才说/);
     assert.doesNotMatch(text, /每一段画面写一句配音/);
+  });
+
+  it("folds a rewrite note into the next voice", () => {
+    const messages = buildDeskPlanMessages({
+      category: "饮品",
+      name: "苹果汁",
+      sellingPoint: "NFC",
+      durationSec: 15,
+      form: "voice",
+      extraPrompt: "开头不要说天",
+    });
+    const text = messages.map((item) => item.content).join("\n");
+    assert.match(text, /这次重写/);
+    assert.match(text, /开头不要说天/);
+  });
+
+  it("follows the user's shots instead of the default order", () => {
+    const messages = buildDeskPlanMessages({
+      category: "饮品",
+      name: "苹果汁",
+      sellingPoint: "NFC",
+      durationSec: 15,
+      form: "voice",
+      shots: ["罐口特写，拉环还没开", "  ", "沿杯壁倒进杯子", { text: "手持整箱" }],
+    });
+    const text = messages.map((item) => item.content).join("\n");
+    assert.match(text, /罐口特写，拉环还没开/);
+    assert.match(text, /沿杯壁倒进杯子/);
+    assert.match(text, /手持整箱/);
+    assert.match(text, /不要增删/);
+    assert.doesNotMatch(text, /写 4 段/);
+    assert.doesNotMatch(text, /短片收成这四拍/);
+  });
+
+  it("asks a rewrite to leave the previous wording behind", () => {
+    const messages = buildDeskPlanMessages({
+      category: "饮品",
+      name: "苹果汁",
+      sellingPoint: "NFC",
+      durationSec: 15,
+      form: "voice",
+      previousVoice: "天！这个我居然现在才喝到",
+    });
+    const text = messages.map((item) => item.content).join("\n");
+    assert.match(text, /上一版/);
+    assert.match(text, /居然现在才喝到/);
+    assert.match(text, /说法要换/);
   });
 });
 

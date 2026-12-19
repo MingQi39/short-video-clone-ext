@@ -145,6 +145,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         durationSec: msg.payload?.durationSec,
         form: msg.payload?.form,
         visibleFacts: msg.payload?.visibleFacts,
+        shots: msg.payload?.shots,
         knowledge: await knowledgeBrief(settings, msg.payload),
         complete: chatFrom(settings, 0.4),
       });

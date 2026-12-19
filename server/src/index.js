@@ -12,6 +12,7 @@ import { tryServeWebApp } from "./web-app.js";
 import { runPickFromBody } from "./pick-http.js";
 import { runDeskFromBody } from "./desk-http.js";
 import { runScriptAnalysis } from "./script-http.js";
+import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
 import { runAsrFromBody } from "./asr-http.js";
 import { loadKnowledgeCards, loadKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
 
@@ -322,13 +323,17 @@ const server = http.createServer(async (req, res) => {
         const keepExperiences = !Array.isArray(payload.experiences);
         const keepHidden = !Array.isArray(payload.hiddenKnowledge);
         const keepRemoved = !Array.isArray(payload.removedExperienceIds);
-        if (keepExperiences || keepHidden || keepRemoved) {
+        const keepExemplars = !Array.isArray(payload.exemplars);
+        const keepStyles = !payload.voiceStyles || typeof payload.voiceStyles !== "object";
+        if (keepExperiences || keepHidden || keepRemoved || keepExemplars || keepStyles) {
           const current = await store.getSnapshot();
           const prev = current.payload || {};
           payload = { ...payload };
           if (keepExperiences && Array.isArray(prev.experiences)) payload.experiences = prev.experiences;
           if (keepHidden && Array.isArray(prev.hiddenKnowledge)) payload.hiddenKnowledge = prev.hiddenKnowledge;
           if (keepRemoved && Array.isArray(prev.removedExperienceIds)) payload.removedExperienceIds = prev.removedExperienceIds;
+          if (keepExemplars && Array.isArray(prev.exemplars)) payload.exemplars = prev.exemplars;
+          if (keepStyles && prev.voiceStyles && typeof prev.voiceStyles === "object") payload.voiceStyles = prev.voiceStyles;
         }
         const snap = await store.putSnapshot({
           expectedRevision: body.revision,
@@ -438,15 +443,36 @@ const server = http.createServer(async (req, res) => {
       const snap = await store.getSnapshot();
       try {
         const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
+        const payload = snap.payload || {};
+        const refreshed = await refreshVoiceStyle({
+          form: body?.form,
+          category: body?.category,
+          library: payload.exemplars,
+          voiceStyles: payload.voiceStyles,
+          settings: payload.settings || {},
+          llmStore,
+        });
+        if (refreshed.error) {
+          sendJson(res, refreshed.error.status, refreshed.error.json);
+          return;
+        }
+        let voiceStyles = refreshed.voiceStyles;
+        if (refreshed.changed) {
+          await store.putSnapshot({
+            expectedRevision: snap.revision,
+            payload: { ...payload, voiceStyles },
+          });
+        }
         const out = await runDeskFromBody({
           body: {
             ...body,
-            analyses: (Array.isArray(snap.payload?.experiences) ? snap.payload.experiences : []).filter(
+            analyses: (Array.isArray(payload.experiences) ? payload.experiences : []).filter(
               (item) => item && !removed.has(String(item.id))
             ),
-            hiddenKnowledge: snap.payload?.hiddenKnowledge || [],
+            hiddenKnowledge: payload.hiddenKnowledge || [],
+            voiceStyles,
           },
-          settings: snap.payload?.settings || {},
+          settings: payload.settings || {},
           llmStore,
         });
         sendJson(res, out.status, out.json);
@@ -472,6 +498,29 @@ const server = http.createServer(async (req, res) => {
         asrStore,
       });
       sendJson(res, out.status, out.json);
+      return;
+    }
+
+    if (req.method === "POST" && pathName === "/v1/voice-style") {
+      const buf = await readBody(req, 512 * 1024);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      const snap = await store.getSnapshot();
+      try {
+        const out = await runVoiceStyle({
+          body,
+          settings: snap.payload?.settings || {},
+          llmStore,
+        });
+        sendJson(res, out.status, out.json);
+      } catch (error) {
+        sendJson(res, 502, { ok: false, error: String(error?.message || error) });
+      }
       return;
     }
 
