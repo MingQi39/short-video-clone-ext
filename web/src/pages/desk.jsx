@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { isDeskPlanPublished, setDeskPlanPublished, trimDeskPlans, voiceFitText } from "../../../shared/desk-plan.js";
+import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, publishFieldsAfterRegeneration, isDeskPlanPublished, removeDeskPlanVersion, restoreDeskPlanVersion, setDeskPlanPublished, trimDeskPlans, voiceFitText } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
@@ -249,42 +249,67 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
   const [extraPrompt, setExtraPrompt] = useState(() => String(plan?.extraPrompt || ""));
+  const [viewVersionId, setViewVersionId] = useState("");
   useEffect(() => {
     setExtraPrompt(String(plan?.extraPrompt || ""));
   }, [plan?.id, plan?.savedAt]);
+  useEffect(() => {
+    setViewVersionId("");
+  }, [plan?.id]);
   if (!plan) return <p className="status">这版不在了</p>;
 
-  async function regenerate() {
+  const versions = deskPlanVersions(plan);
+
+  async function regenerate(fromVersion = null) {
     if (busy) return;
     setBusy(true);
-    setNote("正在重新生成…");
+    const fromHistory = Boolean(fromVersion && typeof fromVersion === "object" && fromVersion.id);
+    const base = fromHistory ? fromVersion : plan;
+    const pick = (key) => (fromHistory ? base[key] : plan[key]);
+    setNote(fromHistory ? "正在按所选历史版本重新生成…" : "正在重新生成…");
     try {
       const body = {
-        category: plan.category,
-        durationSec: Number(plan.durationSec),
-        form: plan.form === "voice" ? "voice" : "show",
-        name: String(plan.name || "").trim(),
-        sellingPoint: String(plan.sellingPoint || "").trim(),
-        visibleFacts: String(plan.visibleFacts || "").trim(),
-        shots: Array.isArray(plan.shots) ? plan.shots : [],
+        category: pick("category") || plan.category,
+        durationSec: Number(pick("durationSec") || plan.durationSec),
+        form: (pick("form") || plan.form) === "voice" ? "voice" : "show",
+        name: String(pick("name") || "").trim(),
+        sellingPoint: String(pick("sellingPoint") || "").trim(),
+        visibleFacts: String(pick("visibleFacts") || "").trim(),
+        shots: Array.isArray(pick("shots")) ? pick("shots") : [],
         extraPrompt: extraPrompt.trim(),
-        previousVoice: String(plan.voice?.text || "").trim(),
+        previousVoice: String(base.voice?.text || "").trim(),
       };
+      // 基于历史版本时，把所选那一版的分镜、配音、封面和发布信息整版作为底稿交给服务端。
+      const basePayload = fromHistory
+        ? {
+            basedOnVersion: true,
+            previousPlan: {
+              form: base.form,
+              beats: Array.isArray(base.beats) ? base.beats : [],
+              voice: base.voice || null,
+              cover: base.cover || null,
+              postTitle: base.postTitle || "",
+              brief: base.brief || "",
+              topics: base.topics || "",
+              compliance: Array.isArray(base.compliance) ? base.compliance : [],
+            },
+          }
+        : {};
       const data = await client.request("/v1/desk-plan", {
         method: "POST",
         token: session.current.accessToken,
-        body: { ...body, force: true },
+        body: { ...body, ...basePayload, force: true },
       });
-      const nextPlan = {
-        ...plan,
+      const at = new Date().toISOString();
+      const nextPlan = applyDeskPlanRegeneration(plan, {
         ...body,
-        savedAt: new Date().toISOString(),
         beats: data.result.beats,
         cover: data.result.cover,
         voice: data.result.voice,
+        ...publishFieldsAfterRegeneration(data.result, base),
         compliance: data.result.compliance,
         citations: data.result.citations,
-      };
+      }, at);
       await persistDeskPlan({
         client,
         session,
@@ -295,10 +320,64 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         setSnapshot,
         plan: nextPlan,
       });
+      setViewVersionId("");
       setNote("");
-      notify?.("已重新生成");
+      notify?.(fromHistory ? "已按历史版本重新生成，旧版已保留" : "已重新生成，旧版已保留");
     } catch (error) {
       setNote(error.message || "重新生成失败");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function useVersion(version) {
+    if (busy || !version) return;
+    setBusy(true);
+    setNote("正在换成这版…");
+    try {
+      const { plan: nextPlan, found } = restoreDeskPlanVersion(plan, version.id);
+      if (!found) throw new Error("这版历史已经不在了");
+      await persistDeskPlan({
+        client,
+        session,
+        snapshot,
+        payload,
+        plans: Array.isArray(payload?.deskPlans) ? payload.deskPlans : [],
+        whenSnapshot,
+        setSnapshot,
+        plan: nextPlan,
+      });
+      setViewVersionId("");
+      setNote("");
+      notify?.("已换成这版，刚才那版也留在历史里");
+    } catch (error) {
+      setNote(error.message || "没换上");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteVersion(version) {
+    if (busy || !version) return;
+    if (!window.confirm("确定删除这个历史版本？删除后不能恢复。")) return;
+    setBusy(true);
+    try {
+      const { plan: nextPlan, found } = removeDeskPlanVersion(plan, version.id);
+      if (!found) throw new Error("这版历史已经不在了");
+      await persistDeskPlan({
+        client,
+        session,
+        snapshot,
+        payload,
+        plans: Array.isArray(payload?.deskPlans) ? payload.deskPlans : [],
+        whenSnapshot,
+        setSnapshot,
+        plan: nextPlan,
+      });
+      if (String(viewVersionId) === String(version.id)) setViewVersionId("");
+      notify?.("已删除这个历史版本");
+    } catch (error) {
+      setNote(error.message || "没删掉");
     } finally {
       setBusy(false);
     }
@@ -307,7 +386,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   return (
     <article className="plan-page">
       <div className="plan-publish">
-        <p className="plan-meta">{planMeta(plan)}{isDeskPlanPublished(plan) ? " · 已发布" : ""}</p>
+        <p className="plan-meta">{planMeta(plan)}{isDeskPlanPublished(plan) ? " · 已发布" : ""}{versions.length ? ` · 历史 ${versions.length} 版` : ""}</p>
         <PublishButton
           plan={plan}
           client={client}
@@ -341,11 +420,50 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         />
       </label>
       <div className="actions">
-        <button type="button" className="primary" disabled={busy} onClick={regenerate}>
+        <button type="button" className="primary" disabled={busy} onClick={() => regenerate(null)}>
           {busy ? "正在重新生成…" : "重新生成"}
         </button>
         <button type="button" className="secondary" disabled={busy} onClick={() => copyPlan(plan, notify)}>复制这版</button>
       </div>
+      <section className="plan-versions" aria-label="生成历史版本">
+        <h2 className="section-title">生成历史版本</h2>
+        <p className="hint">重新生成后，旧的不会丢掉。可以打开查看，换成当前版，或在某一版上按「这次要改的」再生成。</p>
+        {versions.length ? (
+          <ul className="version-list">
+            {versions.map((item) => {
+              const open = String(viewVersionId) === String(item.id);
+              return (
+                <li key={item.id} className={open ? "version-item is-open" : "version-item"}>
+                  <button
+                    type="button"
+                    className="version-row"
+                    disabled={busy}
+                    onClick={() => setViewVersionId(open ? "" : item.id)}
+                  >
+                    <strong>{historyTime(item.savedAt) || "未知时间"}</strong>
+                    <span className="hint">{deskPlanVersionLabel(item)}</span>
+                  </button>
+                  <div className="version-actions">
+                    <button type="button" className="secondary" disabled={busy} onClick={() => setViewVersionId(open ? "" : item.id)}>
+                      {open ? "收起" : "查看"}
+                    </button>
+                    <button type="button" className="secondary" disabled={busy} onClick={() => useVersion(item)}>用这版</button>
+                    <button type="button" className="primary" disabled={busy} onClick={() => regenerate(item)}>基于这版重新生成</button>
+                    <button type="button" className="text-btn" disabled={busy} onClick={() => deleteVersion(item)}>删除</button>
+                  </div>
+                  {open ? (
+                    <div className="version-preview">
+                      <PlanBody plan={deskPlanVersionAsPlan(plan, item)} />
+                    </div>
+                  ) : null}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="file-empty">还没有历史版本。点上面的重新生成后，现在这版会留在这里。</p>
+        )}
+      </section>
     </article>
   );
 }

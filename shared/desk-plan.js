@@ -37,7 +37,52 @@ export function normalizeDeskInput(input = {}) {
   const extraPrompt = String(input.extraPrompt || "").trim().slice(0, 500);
   const previousVoice = String(input.previousVoice || "").trim().slice(0, 1200);
   const shots = normalizeShots(input.shots);
-  return { category, name, sellingPoint, durationSec, form, visibleFacts, extraPrompt, previousVoice, shots };
+  // 基于某一条历史版本重新生成时，客户端把那一版整版作为底稿送来。
+  const basedOnVersion = input.basedOnVersion === true && input.previousPlan && typeof input.previousPlan === "object";
+  const previousPlan = basedOnVersion ? normalizePreviousPlan(input.previousPlan) : null;
+  return { category, name, sellingPoint, durationSec, form, visibleFacts, extraPrompt, previousVoice, shots, basedOnVersion: Boolean(previousPlan), previousPlan };
+}
+
+/** 作为底稿的历史版本：只留分镜、配音、封面、发布信息和合规、引用。 */
+function normalizePreviousPlan(value) {
+  const beats = (Array.isArray(value.beats) ? value.beats : [])
+    .filter((beat) => beat && typeof beat === "object")
+    .slice(0, 20)
+    .map((beat) => ({
+      time: String(beat.time || "").trim().slice(0, 40),
+      visual: String(beat.visual || "").trim().slice(0, 300),
+      spoken: String(beat.spoken || "").trim().slice(0, 600),
+    }));
+  const cover = value.cover && typeof value.cover === "object" ? value.cover : {};
+  const voiceText = value.voice && typeof value.voice === "object" ? value.voice.text : value.voice;
+  return {
+    form: value.form === "voice" ? "voice" : value.form === "show" ? "show" : "",
+    beats,
+    voice: { text: String(voiceText || "").trim().slice(0, 1200) },
+    cover: {
+      line: String(cover.line || "").trim().slice(0, 80),
+      reason: String(cover.reason || "").trim().slice(0, 300),
+    },
+    postTitle: String(value.postTitle || "").trim().slice(0, 80),
+    brief: String(value.brief || "").trim().slice(0, 500),
+    topics: String(value.topics || "").trim().slice(0, 200),
+    compliance: (Array.isArray(value.compliance) ? value.compliance : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 10),
+  };
+}
+
+/** 基于历史版本时，把那一版完整写进提示词，并说明在它的基础上改。 */
+function baseVersionBlock(desk) {
+  if (!desk?.basedOnVersion || !desk.previousPlan) return "";
+  const prev = desk.previousPlan;
+  const voice = desk.form === "voice";
+  const note = String(desk.extraPrompt || "").trim();
+  const lines = ["## 所选历史版本（这次的底稿）", "## 画面", beatsText(prev, voice)];
+  if (voice) lines.push("", "## 配音", "全文：" + (prev.voice?.text || ""));
+  lines.push("", planTail({ ...prev, compliance: prev.compliance }));
+  const how = note
+    ? "用户在「这次要改的」里写了要求。只改要求里说到的地方，要求里没提到的分镜、画面、配音、封面、标题、简介和话题，尽量保留这一版原来的写法，不要整条换成另一种说法。"
+    : "用户这次没有写修改要求。可以在这一版的基础上重写，但底稿必须是上面这一版，不要拿别的版本当底稿。";
+  return lines.join("\n") + "\n\n这次生成是在上面这一版历史版本的基础上，按「这次要改的」来修改。" + how + "字数、时长和分镜时间仍按上面的规定。";
 }
 
 /** 用户自己排的镜头。空行丢掉，最多 12 镜。 */
@@ -389,7 +434,11 @@ ${note}
 
 function variationBlock(desk) {
   const prev = String(desk.previousVoice || "").trim();
+  const onVersion = Boolean(desk.basedOnVersion && desk.previousPlan);
   const keepBase = prev && desk.form === "voice" && Boolean(voiceBudgetFor(desk)?.relative);
+  if (onVersion && !keepBase) {
+    return "用「我」，口语自然，事实只用上面这个产品的。底稿是用户选定的那一版历史版本，见下面的「所选历史版本」，在它的基础上改，不要为了换说法而离开那一版。";
+  }
   const previous = keepBase
     ? `
 ## 上一版
@@ -456,6 +505,7 @@ ${shotOrder(desk)}
 
 画面上从头到尾只显示一条文案，不要给每一段再写脚本。${coverRule()}
 ${revisionBlock(desk)}
+${baseVersionBlock(desk)}
 发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
@@ -510,6 +560,7 @@ ${variationBlock(desk)}
 
 ${coverRule()}
 ${revisionBlock(desk)}
+${baseVersionBlock(desk)}
 发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
@@ -929,7 +980,165 @@ export function voiceFitText(voice) {
   return `${voice.chars} 个字，估计朗读约 ${seconds} 秒。${budget.sec} 秒的片子，估计 ${budget.minSec} 到 ${budget.maxSec} 秒算合适${gap}估算时按读出来的音节算，逗号、句号、「！」、「～」都另加停顿或拖音，所以合适的字数会随稿子变化。`;
 }
 
-/** 历史记录最多留这么多条。已发布的不因为超出条数被挤掉。 */
+/** 一条脚本里，每次生成结果可单独存成历史版本的字段。 */
+export const DESK_PLAN_VERSION_FIELDS = [
+  "form",
+  "durationSec",
+  "category",
+  "name",
+  "sellingPoint",
+  "visibleFacts",
+  "shots",
+  "extraPrompt",
+  "beats",
+  "cover",
+  "voice",
+  "compliance",
+  "citations",
+  "postTitle",
+  "brief",
+  "topics",
+];
+
+function cloneJson(value) {
+  if (value == null) return value;
+  return JSON.parse(JSON.stringify(value));
+}
+
+function newVersionId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "ver-" + Date.now().toString(36) + "-" + Math.random().toString(16).slice(2, 10);
+}
+
+/** 旧脚本没有 versions 时当作空列表，打开不会坏。 */
+export function deskPlanVersions(plan) {
+  if (!plan || typeof plan !== "object" || !Array.isArray(plan.versions)) return [];
+  return plan.versions.filter((item) => item && typeof item === "object");
+}
+
+/** 把当前这一版的生成内容打成一条历史版本快照（深拷贝）。 */
+export function snapshotDeskPlanVersion(plan, at = new Date().toISOString()) {
+  const snap = {
+    id: newVersionId(),
+    savedAt: plan && plan.savedAt ? String(plan.savedAt) : String(at),
+  };
+  for (const key of DESK_PLAN_VERSION_FIELDS) {
+    if (plan && Object.prototype.hasOwnProperty.call(plan, key)) {
+      snap[key] = cloneJson(plan[key]);
+    }
+  }
+  return snap;
+}
+
+/**
+ * 重新生成前：把当前内容推进 versions（新的在前），其它字段先不动。
+ * 已有 versions 会一起保留，不会因为脚本条数上限丢掉。
+ */
+export function archiveCurrentDeskPlanVersion(plan, at = new Date().toISOString()) {
+  if (!plan || typeof plan !== "object") return plan;
+  const version = snapshotDeskPlanVersion(plan, at);
+  return {
+    ...plan,
+    versions: [version, ...deskPlanVersions(plan)],
+  };
+}
+
+/**
+ * 用新的生成结果替换当前内容，并先把旧的当前版归档。
+ * 同一条脚本 id 不变；published 标记保留。
+ */
+export function applyDeskPlanRegeneration(plan, nextFields = {}, at = new Date().toISOString()) {
+  if (!plan || typeof plan !== "object") {
+    return { ...(nextFields && typeof nextFields === "object" ? nextFields : {}), savedAt: at, versions: [] };
+  }
+  const archived = archiveCurrentDeskPlanVersion(plan, at);
+  const next = {
+    ...archived,
+    ...(nextFields && typeof nextFields === "object" ? nextFields : {}),
+    id: plan.id,
+    savedAt: at,
+    versions: archived.versions,
+  };
+  if (Object.prototype.hasOwnProperty.call(plan, "published")) next.published = plan.published;
+  if (Object.prototype.hasOwnProperty.call(plan, "publishedAt")) next.publishedAt = plan.publishedAt;
+  return next;
+}
+
+/**
+ * 把某一条历史版本恢复成当前版：当前版先归档，再把所选版本的内容铺到当前。
+ * 所选历史版本仍留在列表里，方便以后再看。
+ */
+export function restoreDeskPlanVersion(plan, versionId, at = new Date().toISOString()) {
+  const key = String(versionId ?? "");
+  const versions = deskPlanVersions(plan);
+  const found = versions.find((item) => item && String(item.id) === key);
+  if (!found) return { plan, found: false };
+  const archived = archiveCurrentDeskPlanVersion(plan, at);
+  const next = {
+    ...archived,
+    id: plan.id,
+    savedAt: at,
+    versions: archived.versions,
+  };
+  for (const field of DESK_PLAN_VERSION_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(found, field)) {
+      next[field] = cloneJson(found[field]);
+    } else {
+      // 历史版本里没有的字段，不留下当前版的旧值。
+      delete next[field];
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(plan, "published")) next.published = plan.published;
+  if (Object.prototype.hasOwnProperty.call(plan, "publishedAt")) next.publishedAt = plan.publishedAt;
+  return { plan: next, found: true };
+}
+
+/**
+ * 重新生成后要保存的标题、简介、话题。
+ * 新结果里有的用新结果；没有的沿用底稿（普通重新生成是当前版，基于历史版本时是所选历史版本）。
+ */
+export function publishFieldsAfterRegeneration(result, fallback) {
+  const out = {};
+  for (const key of ["postTitle", "brief", "topics"]) {
+    const got = result && result[key] != null ? String(result[key]).trim() : "";
+    out[key] = got || String(fallback?.[key] ?? "").trim();
+  }
+  return out;
+}
+
+/** 把一条历史版本当成单独的一版来展示，不混进当前版的字段。 */
+export function deskPlanVersionAsPlan(plan, version) {
+  const view = { id: plan?.id };
+  for (const key of DESK_PLAN_VERSION_FIELDS) {
+    if (version && Object.prototype.hasOwnProperty.call(version, key)) view[key] = version[key];
+  }
+  return view;
+}
+
+/** 删掉某一条历史版本（不改当前内容）。 */
+export function removeDeskPlanVersion(plan, versionId) {
+  if (!plan || typeof plan !== "object") return { plan, found: false };
+  const key = String(versionId ?? "");
+  const versions = deskPlanVersions(plan);
+  const nextVersions = versions.filter((item) => item && String(item.id) !== key);
+  if (nextVersions.length === versions.length) return { plan, found: false };
+  return { plan: { ...plan, versions: nextVersions }, found: true };
+}
+
+/** 历史版本列表用的短说明。 */
+export function deskPlanVersionLabel(version) {
+  if (!version || typeof version !== "object") return "";
+  const form = version.form === "voice" ? "口播" : version.form === "show" ? "只展示" : "";
+  const chars = version.form === "voice" && version.voice && version.voice.chars != null
+    ? version.voice.chars + "字"
+    : "";
+  const line = version.cover && version.cover.line ? String(version.cover.line) : "";
+  return [form, chars, line].filter(Boolean).join(" · ");
+}
+
+/** 历史记录最多留这么多条脚本。已发布的不因为超出条数被挤掉。嵌在脚本里的生成历史版本不占用这个条数。 */
 export const DESK_PLAN_HISTORY_LIMIT = 30;
 
 /** 旧方案没有 published 字段，一律当作未发布。 */

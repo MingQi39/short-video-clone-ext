@@ -90,6 +90,8 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       shots: body?.shots,
       extraPrompt: body?.extraPrompt,
       previousVoice: body?.previousVoice,
+      basedOnVersion: body?.basedOnVersion === true,
+      previousPlan: body?.previousPlan,
       knowledge: known,
       complete: run,
     });
