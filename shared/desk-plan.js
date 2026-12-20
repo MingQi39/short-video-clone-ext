@@ -633,6 +633,105 @@ function applyVoiceBudget(plan, budget) {
   return plan;
 }
 
+/** 第一次请求里附上的总结和知识库（## 知识库 一段和引用格式），改写请求也沿用。 */
+function referenceAppendix(messages) {
+  const content = String(messages?.[1]?.content || "");
+  const at = content.indexOf("\n\n## 知识库\n");
+  return at < 0 ? "" : content.slice(at);
+}
+
+function withAppendix(content, messages) {
+  return content + referenceAppendix(messages);
+}
+
+function beatsText(plan, voice) {
+  return (plan.beats || [])
+    .map((beat) => (voice ? "- " + beat.time + " | " + beat.visual + " | " + beat.spoken : "- " + beat.time + " | " + beat.visual))
+    .join("\n");
+}
+
+function planTail(plan) {
+  return [
+    "## 封面",
+    "主文案：" + (plan.cover?.line || ""),
+    "为什么：" + (plan.cover?.reason || ""),
+    "## 发布",
+    "标题：" + (plan.postTitle || ""),
+    "简介：" + (plan.brief || ""),
+    "话题：" + (plan.topics || ""),
+    "## 合规",
+    (plan.compliance || []).map((item) => "- " + item).join("\n") || "- 包装上的字够用",
+  ].join("\n");
+}
+
+/** 一段分镜时间里的起止秒数。认不出两个数就返回空。 */
+function beatRange(time) {
+  const text = String(time || "").replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0));
+  const nums = (text.match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  if (nums.length < 2) return null;
+  return { start: nums[0], end: nums[1] };
+}
+
+/**
+ * 分镜时间要从 0 秒开始，一段接一段不留空、不重叠，最后一段结束在所选秒数。
+ * 返回空字符串表示对得上，否则返回哪里对不上。
+ */
+export function beatTimelineProblem(beats, durationSec) {
+  const sec = Math.round(Number(durationSec));
+  const list = Array.isArray(beats) ? beats : [];
+  if (!list.length) return "没有分镜";
+  const near = (a, b) => Math.abs(a - b) < 0.05;
+  let cursor = 0;
+  for (let i = 0; i < list.length; i += 1) {
+    const range = beatRange(list[i]?.time);
+    if (!range) return "第 " + (i + 1) + " 段的时间「" + (list[i]?.time || "") + "」看不出起止秒数";
+    if (range.end <= range.start) return "第 " + (i + 1) + " 段「" + list[i].time + "」结束不晚于开始";
+    if (!near(range.start, cursor)) {
+      return i === 0
+        ? "第一段从 " + range.start + " 秒开始，不是从 0 秒开始"
+        : "第 " + (i + 1) + " 段从 " + range.start + " 秒开始，上一段结束在 " + cursor + " 秒，没有接上";
+    }
+    cursor = range.end;
+  }
+  if (!near(cursor, sec)) return "最后一段结束在 " + cursor + " 秒，不是所选的 " + sec + " 秒";
+  return "";
+}
+
+function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
+  const voice = desk.form === "voice";
+  const voiceBad = Boolean(voice && plan.voice && budget && plan.voice.fit !== "ok");
+  let voiceNote = "";
+  if (voiceBad) {
+    const want = budget.relative
+      ? "配音要在重新生成前那条配音（" + budget.relative.base + " 个字）的基础上改成 " + budget.target + " 个字"
+      : budget.requested
+        ? "配音要写 " + budget.target + " 个字"
+        : budget.mode === "duration"
+          ? "配音朗读要接近 " + budget.sec + " 秒，估出来在 " + budget.minSec + " 到 " + budget.maxSec + " 秒之间"
+          : "配音要写 " + budget.target + " 个字";
+    const range = budget.mode === "duration" ? "" : "，落在 " + budget.min + " 到 " + budget.max;
+    const now = "现在 " + plan.voice.chars + " 个字" + (budget.mode === "duration" ? "，估计要读 " + plan.voice.seconds + " 秒" : "");
+    voiceNote = "\n配音也不合格：" + now + "。" + want + range + "，顺便一起改好。";
+  } else if (voice) {
+    voiceNote = "\n配音内容和字数不要改。";
+  }
+  const lines = [
+    "下面这条分镜的时间没有对上所选的 " + desk.durationSec + " 秒，用不了：" + problem + "。请重写，让分镜从 0 秒开始，一段接一段连续铺到 " + desk.durationSec + " 秒，最后一段正好结束在 " + desk.durationSec + " 秒。画面内容和镜头顺序尽量不动，只调整时间；时间不够分就按原来的镜头重新分配。",
+    "",
+    "产品：" + desk.name + "（" + desk.category + "）",
+    "成片时长：" + desk.durationSec + " 秒",
+    "",
+    "## 画面",
+    beatsText(plan, voice),
+  ];
+  if (voice) lines.push("", "## 配音", "全文：" + (plan.voice?.text || ""));
+  lines.push(voiceNote, "封面、发布、合规照原样保留。这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
+  lines.push(voice ? "- 0–2秒 | 画面动作 | 这一段配音" : "- 0–2秒 | 画面动作");
+  if (voice) lines.push("## 配音", "全文：");
+  lines.push(planTail(plan));
+  return [messages[0], { role: "user", content: withAppendix(lines.join("\n"), messages) }];
+}
+
 function voiceFixMessages(desk, messages, plan, budget, attempt) {
   const chars = plan.voice.chars;
   const byTime = budget.mode === "duration";
@@ -655,7 +754,7 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
     messages[0],
     {
       role: "user",
-      content: `下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。
+      content: withAppendix(`下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。
 
 产品：${desk.name}（${desk.category}）
 卖点：${desk.sellingPoint}
@@ -686,7 +785,7 @@ ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、�
 简介：${plan.brief || ""}
 话题：${plan.topics || ""}
 ## 合规
-${(plan.compliance || []).map((item) => `- ${item}`).join("\n") || "- 包装上的字够用"}`,
+${(plan.compliance || []).map((item) => `- ${item}`).join("\n") || "- 包装上的字够用"}`, messages),
     },
   ];
 }
@@ -704,54 +803,85 @@ function voiceMissDistance(plan, budget) {
   return 0;
 }
 
+function timelineMiss(beats, durationSec) {
+  const list = Array.isArray(beats) ? beats : [];
+  const last = beatRange(list[list.length - 1]?.time);
+  const endGap = last ? Math.abs(last.end - Math.round(Number(durationSec))) : Math.round(Number(durationSec));
+  return (beatTimelineProblem(list, durationSec) ? 1000 : 0) + endGap;
+}
+
+function carryOver(next, prev) {
+  // 改写时模型偶尔漏掉封面或发布信息，沿用上一版的。
+  if (!next.cover?.line) next.cover = prev.cover;
+  for (const key of ["postTitle", "brief", "topics"]) {
+    if (!next[key]) next[key] = prev[key];
+  }
+}
+
 export async function createDeskPlan({ complete, ...input }) {
   if (typeof complete !== "function") fail("缺少生成函数");
   const desk = normalizeDeskInput(input);
   const messages = buildDeskPlanMessages(input);
   let raw = await complete(messages);
   let plan = parseDeskPlan(raw, desk.form);
-  if (desk.form === "voice" && plan.voice) {
-    const budget = voiceBudgetFor(desk);
-    applyVoiceBudget(plan, budget);
-    let best = { plan, raw, distance: voiceMissDistance(plan, budget) };
-    for (let attempt = 1; attempt <= VOICE_FIX_ATTEMPTS && plan.voice.fit !== "ok"; attempt += 1) {
-      let nextRaw;
-      let next;
-      try {
-        nextRaw = await complete(voiceFixMessages(desk, messages, best.plan, budget, attempt));
-        next = parseDeskPlan(nextRaw, "voice");
-      } catch (error) {
-        if (error?.code === "BAD_OUTPUT") continue;
-        throw error;
-      }
-      if (!next.voice) continue;
-      applyVoiceBudget(next, budget);
-      // 改字数时模型偶尔漏掉封面或发布信息，沿用上一版的。
-      if (!next.cover?.line) next.cover = best.plan.cover;
-      for (const key of ["postTitle", "brief", "topics"]) {
-        if (!next[key]) next[key] = best.plan[key];
-      }
-      const distance = voiceMissDistance(next, budget);
-      if (next.voice.fit === "ok" || distance < best.distance) best = { plan: next, raw: nextRaw, distance };
-      plan = next;
+  const voice = desk.form === "voice";
+  const budget = voice ? voiceBudgetFor(desk) : null;
+  if (voice && plan.voice) applyVoiceBudget(plan, budget);
+  const voiceOk = (p) => !voice || !p.voice || p.voice.fit === "ok";
+  const timeProblem = (p) => beatTimelineProblem(p.beats, desk.durationSec);
+  const score = (p) => ({
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1),
+    time: timelineMiss(p.beats, desk.durationSec),
+    voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : 0,
+  });
+  const better = (a, b) =>
+    a.bad !== b.bad ? a.bad < b.bad : a.time !== b.time ? a.time < b.time : a.voiceDist < b.voiceDist;
+  let best = { plan, raw, score: score(plan) };
+  for (let attempt = 1; attempt <= VOICE_FIX_ATTEMPTS; attempt += 1) {
+    if (!timeProblem(best.plan) && voiceOk(best.plan)) break;
+    const problem = timeProblem(best.plan);
+    let nextRaw;
+    let next;
+    try {
+      const fix = problem
+        ? timelineFixMessages(desk, messages, best.plan, problem, budget, attempt)
+        : voiceFixMessages(desk, messages, best.plan, budget, attempt);
+      nextRaw = await complete(fix);
+      next = parseDeskPlan(nextRaw, desk.form);
+    } catch (error) {
+      if (error?.code === "BAD_OUTPUT") continue;
+      throw error;
     }
-    if (best.plan.voice.fit !== "ok") {
-      const voice = best.plan.voice;
-      const gap = voice.fit === "short" ? "偏短" : "偏长";
-      const want = budget.relative
-        ? `你要求的字数（原来 ${budget.relative.base} 个字${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`}，即 ${budget.target} 个字）`
-        : budget.requested ? `你要求的 ${budget.target} 个字` : `${budget.sec} 秒规定的字数`;
-      const range = budget.mode === "duration"
-        ? `${budget.sec} 秒的时长（估计 ${budget.minSec} 到 ${budget.maxSec} 秒算合适），估计要读 ${voice.seconds} 秒`
-        : `${want}（${budget.min} 到 ${budget.max} 个字）`;
-      fail(
-        `配音改了 ${VOICE_FIX_ATTEMPTS} 次，仍是 ${voice.chars} 个字，没${budget.mode === "duration" ? "达到" : "落在"}${range}，${gap}。这次没有保存，请再点一次生成。`,
-        "BAD_OUTPUT"
-      );
-    }
-    plan = best.plan;
-    raw = best.raw;
+    if (voice && !next.voice) continue;
+    if (voice) applyVoiceBudget(next, budget);
+    carryOver(next, best.plan);
+    const nextScore = score(next);
+    if (better(nextScore, best.score)) best = { plan: next, raw: nextRaw, score: nextScore };
+    plan = next;
   }
+  const finalProblem = timeProblem(best.plan);
+  if (finalProblem) {
+    fail(
+      "分镜时间改了 " + VOICE_FIX_ATTEMPTS + " 次，仍没有从 0 秒连续铺到所选的 " + desk.durationSec + " 秒（" + finalProblem + "）。这次没有保存，请再点一次生成。",
+      "BAD_OUTPUT"
+    );
+  }
+  if (voice && best.plan.voice && best.plan.voice.fit !== "ok") {
+    const v = best.plan.voice;
+    const gap = v.fit === "short" ? "偏短" : "偏长";
+    const want = budget.relative
+      ? "你要求的字数（原来 " + budget.relative.base + " 个字" + (budget.relative.delta > 0 ? "加 " + budget.relative.delta : "减 " + -budget.relative.delta) + "，即 " + budget.target + " 个字）"
+      : budget.requested ? "你要求的 " + budget.target + " 个字" : budget.sec + " 秒规定的字数";
+    const range = budget.mode === "duration"
+      ? budget.sec + " 秒的时长（估计 " + budget.minSec + " 到 " + budget.maxSec + " 秒算合适），估计要读 " + v.seconds + " 秒"
+      : want + "（" + budget.min + " 到 " + budget.max + " 个字）";
+    fail(
+      "配音改了 " + VOICE_FIX_ATTEMPTS + " 次，仍是 " + v.chars + " 个字，没" + (budget.mode === "duration" ? "达到" : "落在") + range + "，" + gap + "。这次没有保存，请再点一次生成。",
+      "BAD_OUTPUT"
+    );
+  }
+  plan = best.plan;
+  raw = best.raw;
   return { ...plan, form: desk.form, raw: String(raw || "").trim() };
 }
 

@@ -187,7 +187,9 @@ export function libraryFingerprint(list, category) {
  * 库没变就沿用上次的写法；变了才重新总结；这个品类空了就把旧写法清掉。
  */
 export function voiceStylePlan({ form, category, exemplars, voiceStyles } = {}) {
-  if (form !== "voice") return { action: "keep" };
+  // 口播+展示和只展示都用这份总结；没写成片形式时按只展示。
+  const mode = String(form || "show").trim();
+  if (mode !== "voice" && mode !== "show") return { action: "keep" };
   const track = categoryOf(category);
   if (!track) return { action: "keep" };
   const entries = exemplarsIn(exemplars, track);
@@ -332,9 +334,10 @@ export function voiceStyleText(styles, category) {
   return String(card?.text || "").trim();
 }
 
-/** 口播生成时带上。只展示的片子不带。原文不放进提示词。 */
+/** 口播+展示和只展示生成时都带上本品类的总结。原文不放进提示词。 */
 export function voiceStyleBlock({ styles, category, form } = {}) {
-  if (form !== "voice") return "";
+  const mode = String(form || "show").trim();
+  if (mode !== "voice" && mode !== "show") return "";
   const text = voiceStyleText(styles, category);
   if (!text) return "";
   return `### 优秀口播写法\n${text}\n按骨架写。开头和收尾从上面几种里换着用，不要每次都用同一种。不要复述原话，也不要写进品牌和价格。如果上面有「发布」段，生成标题、简介、话题时一并参考；没有就按常识写，不要硬套。`;

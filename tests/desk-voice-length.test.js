@@ -116,7 +116,7 @@ describe("配音字数卡进区间", () => {
   });
 
   it("只展示的片子不做字数改写", async () => {
-    const show = "## 画面\n- 0–2秒 | 撕开\n\n## 封面\n主文案：小饼干\n为什么：短名称。\n";
+    const show = "## 画面\n- 0–2秒 | 撕开\n- 2–18秒 | 手持包装\n\n## 封面\n主文案：小饼干\n为什么：短名称。\n";
     const model = fakeModel([show]);
     await createDeskPlan({ ...base, form: "show", complete: model });
     assert.equal(model.calls.length, 1);

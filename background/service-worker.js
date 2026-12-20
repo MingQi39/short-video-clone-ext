@@ -2,6 +2,7 @@ import { getSettings, resolveApiBaseUrl, seedLocalDefaults } from "../shared/set
 import { chatCompletions } from "../shared/llm.js";
 import { evaluateProductPick } from "../shared/pick-product.js";
 import { createDeskPlan } from "../shared/desk-plan.js";
+import { voiceStyleBlock } from "../shared/exemplars.js";
 import {
   analysesAsCards,
   buildScriptAnalysisMessages,
@@ -138,6 +139,13 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
       return { ok: true, result: saved.entry, already: saved.already };
     }
     if (msg?.type === MSG.DESK_PLAN) {
+      const known = await knowledgeBrief(settings, msg.payload);
+      const storedStyles = await chrome.storage.local.get("voiceStyles");
+      const style = voiceStyleBlock({
+        styles: storedStyles.voiceStyles,
+        category: msg.payload?.category,
+        form: msg.payload?.form,
+      });
       const result = await createDeskPlan({
         category: msg.payload?.category,
         name: msg.payload?.name,
@@ -146,7 +154,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         form: msg.payload?.form,
         visibleFacts: msg.payload?.visibleFacts,
         shots: msg.payload?.shots,
-        knowledge: await knowledgeBrief(settings, msg.payload),
+        knowledge: [style, known].filter(Boolean).join("\n\n"),
         complete: chatFrom(settings, 0.4),
       });
       return { ok: true, result };

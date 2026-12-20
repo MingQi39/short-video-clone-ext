@@ -103,16 +103,17 @@ describe("voice style", () => {
     assert.equal(libraryFingerprint([...library].reverse(), "饮品"), fingerprint);
     const added = mergeExemplars(library, [{ title: "乙", script: "配料就苹果，入口是本身的甜" }], { category: "饮品" });
     assert.equal(voiceStylePlan({ form: "voice", category: "饮品", exemplars: added, voiceStyles: styles }).action, "distill");
-    assert.equal(voiceStylePlan({ form: "show", category: "饮品", exemplars: added, voiceStyles: styles }).action, "keep");
+    assert.equal(voiceStylePlan({ form: "show", category: "饮品", exemplars: added, voiceStyles: styles }).action, "distill");
     assert.equal(voiceStylePlan({ form: "voice", category: "饮品", exemplars: [], voiceStyles: styles }).action, "clear");
   });
 
-  it("attaches the style only when the video is spoken", () => {
+  it("attaches the style for spoken and silent videos", () => {
     const styles = { 饮品: { text: "骨架：先说这一口。\n开头：先讲味道。\n收尾：叫人试。" } };
     const spoken = voiceStyleBlock({ styles, category: "饮品", form: "voice" });
     assert.match(spoken, /优秀口播写法/);
     assert.match(spoken, /换着用/);
-    assert.equal(voiceStyleBlock({ styles, category: "饮品", form: "show" }), "");
+    assert.match(voiceStyleBlock({ styles, category: "饮品", form: "show" }), /优秀口播写法/);
+    assert.equal(voiceStyleBlock({ styles, category: "零食", form: "show" }), "");
     assert.equal(voiceStyleBlock({ styles, category: "零食", form: "voice" }), "");
   });
 });
