@@ -4,11 +4,13 @@ import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
 
-export function DeskPage({ client, session, payload, snapshot, setSnapshot, notify, whenSnapshot, onOpen }) {
+export function DeskPage({ client, session, payload, snapshot, setSnapshot, notify, whenSnapshot, onOpen, draftRef }) {
   const settings = payload.settings || {};
-  const [category, setCategory] = useState(settings.defaultNiche === "饮品" ? "饮品" : "零食");
-  const [duration, setDuration] = useState(Number(settings.defaultDurationSec) === 15 ? "15" : "28");
-  const defaultsApplied = useRef(false);
+  // 打开脚本详情时这一页会被卸掉，返回时用离开前记下的表单内容恢复。
+  const saved = draftRef?.current || null;
+  const [category, setCategory] = useState(saved ? saved.category : settings.defaultNiche === "饮品" ? "饮品" : "零食");
+  const [duration, setDuration] = useState(saved ? saved.duration : Number(settings.defaultDurationSec) === 15 ? "15" : "28");
+  const defaultsApplied = useRef(Boolean(saved));
 
   useEffect(() => {
     if (defaultsApplied.current || !payload.settings) return;
@@ -16,15 +18,24 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
     setCategory(payload.settings.defaultNiche === "饮品" ? "饮品" : "零食");
     setDuration(Number(payload.settings.defaultDurationSec) === 15 ? "15" : "28");
   }, [payload.settings]);
-  const [form, setForm] = useState("show");
-  const [name, setName] = useState("");
-  const [sellingPoint, setSellingPoint] = useState("");
-  const [visibleFacts, setVisibleFacts] = useState("");
+  const [form, setForm] = useState(saved ? saved.form : "show");
+  const [name, setName] = useState(saved ? saved.name : "");
+  const [sellingPoint, setSellingPoint] = useState(saved ? saved.sellingPoint : "");
+  const [visibleFacts, setVisibleFacts] = useState(saved ? saved.visibleFacts : "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState(false);
-  const [customShots, setCustomShots] = useState(false);
-  const [shots, setShots] = useState([]);
+  const [customShots, setCustomShots] = useState(saved ? saved.customShots : false);
+  const [shots, setShots] = useState(saved ? saved.shots : []);
+
+  const latestDraft = useRef(null);
+  latestDraft.current = { category, duration, form, name, sellingPoint, visibleFacts, customShots, shots };
+  useEffect(() => {
+    if (!draftRef) return undefined;
+    return () => {
+      draftRef.current = latestDraft.current;
+    };
+  }, [draftRef]);
 
   useEffect(() => {
     if (!history) return undefined;

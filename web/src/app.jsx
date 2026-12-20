@@ -34,6 +34,7 @@ export function App() {
   const flight = useRef(null);
   const [snapshot, setSnapshot] = useState(cached);
   const [route, setRoute] = useState(readRoute);
+  const deskDraftRef = useRef(null);
   const tab = route.tab;
   const planId = route.planId;
   const scripts = route.view === "scripts";
@@ -123,6 +124,7 @@ export function App() {
   async function logout() {
     const refresh = sessionRef.current?.refreshToken;
     remember(null);
+    deskDraftRef.current = null;
     snapshotRef.current = null;
     setSnapshot(null);
     clearCachedSnapshot();
@@ -215,7 +217,7 @@ export function App() {
             />
           ) : null}
           {!detail && !reviewsView && tab === "desk" ? (
-            <DeskPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} notify={setToast} whenSnapshot={loadSnapshot} onOpen={openPlan} />
+            <DeskPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} notify={setToast} whenSnapshot={loadSnapshot} onOpen={openPlan} draftRef={deskDraftRef} />
           ) : null}
           {!detail && reviewsView ? (
             <ReviewPage
