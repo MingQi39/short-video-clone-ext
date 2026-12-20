@@ -73,9 +73,63 @@ export function voiceBudget(durationSec) {
   return { sec, target, min: Math.max(1, target - 2), max: target + 2 };
 }
 
-function countVoiceChars(text) {
+export function countVoiceChars(text) {
   const matched = String(text || "").match(/[\p{Script=Han}\p{N}]/gu);
   return matched ? matched.length : 0;
+}
+
+const CN_DIGITS = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+
+function readCount(token) {
+  const t = String(token || "");
+  if (/^\d+$/.test(t)) return Number(t);
+  if (!t || ![...t].every((ch) => ch in CN_DIGITS || ch === "十" || ch === "百")) return null;
+  let total = 0;
+  let current = 0;
+  for (const ch of t) {
+    if (ch in CN_DIGITS) current = CN_DIGITS[ch];
+    else if (ch === "十") {
+      total += (current || 1) * 10;
+      current = 0;
+    } else if (ch === "百") {
+      total += (current || 1) * 100;
+      current = 0;
+    }
+  }
+  return total + current;
+}
+
+/**
+ * 用户在「这次要改的」里指定的配音字数，例如「增加到130个字」「写到一百三十字」。
+ * 只认紧跟在「字」前面的数字；「130毫升」这类不算。多个时取最后一个。
+ */
+export function requestedVoiceChars(note) {
+  const text = String(note || "");
+  const re = /([0-9]+|[零〇一二两三四五六七八九十百]+)\s*(?:个|来|多)?\s*字(?![幕样号体眼段条句])/g;
+  let found = null;
+  for (const m of text.matchAll(re)) {
+    const n = readCount(m[1]);
+    if (Number.isInteger(n) && n >= 10 && n <= 600) found = n;
+  }
+  return found;
+}
+
+/**
+ * 这次配音该落在的字数区间。
+ * 用户在修改要求里写了字数，就按用户写的，上下留 2 个字；否则按时长算。
+ */
+export function voiceBudgetFor(desk) {
+  const asked = desk?.form === "voice" ? requestedVoiceChars(desk?.extraPrompt) : null;
+  if (asked) {
+    return {
+      sec: Math.round(Number(desk.durationSec)),
+      target: asked,
+      min: Math.max(1, asked - 2),
+      max: asked + 2,
+      requested: true,
+    };
+  }
+  return voiceBudget(desk?.durationSec);
 }
 
 function shotOrder(desk) {
@@ -126,12 +180,13 @@ function voiceShotOrder(desk) {
 
 function revisionBlock(desk) {
   const note = String(desk.extraPrompt || "").trim();
+  const asked = desk.form === "voice" ? requestedVoiceChars(note) : null;
   if (!note) return "";
   return `
 ## 这次重写
 下面是用户刚刚写的要求，和上面的产品事实一起用。画面和配音都要体现。
 ${note}
-没写到的部分，仍按上面的口气、字数和格式。包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+没写到的部分，仍按上面的口气、字数和格式。${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
 }
 
 function variationBlock(desk) {
@@ -215,7 +270,10 @@ ${revisionBlock(desk)}
 }
 
 function voiceMessages(desk) {
-  const budget = voiceBudget(desk.durationSec);
+  const budget = voiceBudgetFor(desk) || voiceBudget(desk.durationSec);
+  const countLine = budget.requested
+    ? `用户这次要求配音写 ${budget.target} 个字，就写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。这是用户指定的字数，不要改回按时长算的字数。`
+    : `${budget.sec} 秒就写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。`;
   return [
     {
       role: "system",
@@ -228,7 +286,7 @@ function voiceMessages(desk) {
 
 ${voiceShotOrder(desk)}
 
-每一段写这一镜里接着说的那句，连起来是一条口播，不要各讲各的。只数汉字和数字，标点不算。${budget.sec} 秒就写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。少了不算写完，多了就删。不能只在第一段把话说完。
+每一段写这一镜里接着说的那句，连起来是一条口播，不要各讲各的。只数汉字和数字，标点不算。${countLine}少了不算写完，多了就删。不能只在第一段把话说完。
 
 标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，用在发现和叫人试。「～」是拖一下、语气软下来，用在还会买和味道说完的地方。逗号、句号照常用。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。封面不要加这些符号。
 
@@ -349,16 +407,117 @@ function inferDuration(beats) {
   return end > 0 ? end : 15;
 }
 
+/** 配音字数不对时，最多再让模型按区间改几次。 */
+export const VOICE_FIX_ATTEMPTS = 3;
+
+function applyVoiceBudget(plan, budget) {
+  if (!plan.voice || !budget) return plan;
+  plan.voice.budget = budget;
+  const chars = plan.voice.chars;
+  plan.voice.fit = chars < budget.min ? "short" : chars > budget.max ? "long" : "ok";
+  return plan;
+}
+
+function voiceFixMessages(desk, messages, plan, budget, attempt) {
+  const chars = plan.voice.chars;
+  const short = chars < budget.min;
+  const diff = short ? budget.target - chars : chars - budget.target;
+  const how = short
+    ? `现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的发现、回购、味道、产地配料或收尾说得更具体一点，或者补一句同一条口播里接得上的感受。不要另起一条，不要重复前面的句子。`
+    : `现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
+  const beats = (plan.beats || [])
+    .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
+    .join("\n");
+  const note = String(desk.extraPrompt || "").trim();
+  return [
+    messages[0],
+    {
+      role: "user",
+      content: `下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。
+
+产品：${desk.name}（${desk.category}）
+卖点：${desk.sellingPoint}
+
+## 画面
+${beats}
+
+## 配音
+全文：${plan.voice.text}
+
+## 字数
+只数汉字和数字，标点不算。${budget.requested ? `用户要求写 ${budget.target} 个字` : `${budget.sec} 秒要写 ${budget.target} 个字`}，必须落在 ${budget.min} 到 ${budget.max}。
+${how}
+不要用「然后、其实、就是」灌字。材料里没有的配料、功效、价格、销量、活动不要编。
+保留原来的口播写法和口气：用「我」，「！」和「～」都要留着，标点不要删。画面、时间和镜头顺序不要改，只把每一段配音跟着改。封面、发布、合规照原样保留。${note ? `\n用户这次要改的：${note}` : ""}
+写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。这是第 ${attempt} 次改字数。
+
+输出格式必须是：
+## 画面
+- 0–2秒 | 画面动作 | 这一段配音
+## 配音
+全文：
+## 封面
+主文案：${plan.cover?.line || ""}
+为什么：${plan.cover?.reason || ""}
+## 发布
+标题：${plan.postTitle || ""}
+简介：${plan.brief || ""}
+话题：${plan.topics || ""}
+## 合规
+${(plan.compliance || []).map((item) => `- ${item}`).join("\n") || "- 包装上的字够用"}`,
+    },
+  ];
+}
+
+function voiceMissDistance(plan, budget) {
+  const chars = plan.voice.chars;
+  if (chars < budget.min) return budget.min - chars;
+  if (chars > budget.max) return chars - budget.max;
+  return 0;
+}
+
 export async function createDeskPlan({ complete, ...input }) {
   if (typeof complete !== "function") fail("缺少生成函数");
   const desk = normalizeDeskInput(input);
   const messages = buildDeskPlanMessages(input);
-  const raw = await complete(messages);
-  const plan = parseDeskPlan(raw, desk.form);
+  let raw = await complete(messages);
+  let plan = parseDeskPlan(raw, desk.form);
   if (desk.form === "voice" && plan.voice) {
-    plan.voice.budget = voiceBudget(desk.durationSec);
-    const chars = plan.voice.chars;
-    plan.voice.fit = chars < plan.voice.budget.min ? "short" : chars > plan.voice.budget.max ? "long" : "ok";
+    const budget = voiceBudgetFor(desk);
+    applyVoiceBudget(plan, budget);
+    let best = { plan, raw, distance: voiceMissDistance(plan, budget) };
+    for (let attempt = 1; attempt <= VOICE_FIX_ATTEMPTS && plan.voice.fit !== "ok"; attempt += 1) {
+      let nextRaw;
+      let next;
+      try {
+        nextRaw = await complete(voiceFixMessages(desk, messages, best.plan, budget, attempt));
+        next = parseDeskPlan(nextRaw, "voice");
+      } catch (error) {
+        if (error?.code === "BAD_OUTPUT") continue;
+        throw error;
+      }
+      if (!next.voice) continue;
+      applyVoiceBudget(next, budget);
+      // 改字数时模型偶尔漏掉封面或发布信息，沿用上一版的。
+      if (!next.cover?.line) next.cover = best.plan.cover;
+      for (const key of ["postTitle", "brief", "topics"]) {
+        if (!next[key]) next[key] = best.plan[key];
+      }
+      const distance = voiceMissDistance(next, budget);
+      if (next.voice.fit === "ok" || distance < best.distance) best = { plan: next, raw: nextRaw, distance };
+      plan = next;
+    }
+    if (best.plan.voice.fit !== "ok") {
+      const voice = best.plan.voice;
+      const gap = voice.fit === "short" ? "偏短" : "偏长";
+      const want = budget.requested ? `你要求的 ${budget.target} 个字` : `${budget.sec} 秒规定的字数`;
+      fail(
+        `配音改了 ${VOICE_FIX_ATTEMPTS} 次，仍是 ${voice.chars} 个字，没落在${want}（${budget.min} 到 ${budget.max} 个字）里，${gap}。这次没有保存，请再点一次生成。`,
+        "BAD_OUTPUT"
+      );
+    }
+    plan = best.plan;
+    raw = best.raw;
   }
   return { ...plan, form: desk.form, raw: String(raw || "").trim() };
 }
@@ -390,6 +549,9 @@ export function renderDeskPlanText(plan) {
 export function voiceFitText(voice) {
   if (!voice?.budget) return "";
   const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
+  if (voice.budget.requested) {
+    return `${voice.chars} 个字。这次要求 ${voice.budget.target} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}`;
+  }
   return `${voice.chars} 个字。${voice.budget.sec} 秒大约要 ${voice.budget.min} 到 ${voice.budget.max} 个字${gap}`;
 }
 
