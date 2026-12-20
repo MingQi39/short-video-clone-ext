@@ -15,6 +15,9 @@ function spoken(n, seed = "我") {
   const base = "这罐苹果汁我是随手拿的倒出来尝一口真有点惊喜配料表就一行苹果喝着清淡不甜这个我会回购闻着是清爽的苹果香入口酸甜不齁";
   let text = "";
   while (countVoiceChars(text) < n) text += base[(countVoiceChars(text) + seed.charCodeAt(0)) % base.length];
+  // 加上常见的停顿和拖音，接近真实口播的标点密度。
+  let k = 0;
+  text = text.replace(/(.{9})(?=.)/g, (m) => m + (++k % 3 === 0 ? "～" : "，"));
   return text + "！";
 }
 
@@ -76,7 +79,8 @@ describe("配音字数卡进区间", () => {
     assert.equal(plan.voice.fit, "ok");
     const fix = model.calls[1][1].content;
     assert.match(fix, /现在只有 99 个字/);
-    assert.match(fix, /必须落在 105 到 109/);
+    assert.match(fix, /估出来在 17.5 到 18.5 秒之间/);
+    assert.match(fix, /读完估计要/);
     assert.match(fix, /不要用「然后、其实、就是」灌字/);
   });
 
@@ -100,7 +104,7 @@ describe("配音字数卡进区间", () => {
     const model = fakeModel([output(99)]);
     await assert.rejects(
       createDeskPlan({ ...base, complete: model }),
-      (error) => error.code === "BAD_OUTPUT" && /仍是 99 个字/.test(error.message) && /105 到 109/.test(error.message)
+      (error) => error.code === "BAD_OUTPUT" && /仍是 99 个字/.test(error.message) && /17\.5 到 18\.5 秒/.test(error.message)
     );
     assert.equal(model.calls.length, 4);
   });

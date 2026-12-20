@@ -35,7 +35,7 @@ export function normalizeDeskInput(input = {}) {
   if (!form) fail("成片只能是只展示，或口播加展示");
   const visibleFacts = String(input.visibleFacts || "").trim().slice(0, 300);
   const extraPrompt = String(input.extraPrompt || "").trim().slice(0, 500);
-  const previousVoice = String(input.previousVoice || "").trim().slice(0, 400);
+  const previousVoice = String(input.previousVoice || "").trim().slice(0, 1200);
   const shots = normalizeShots(input.shots);
   return { category, name, sellingPoint, durationSec, form, visibleFacts, extraPrompt, previousVoice, shots };
 }
@@ -78,6 +78,162 @@ export function countVoiceChars(text) {
   return matched ? matched.length : 0;
 }
 
+/**
+ * 估算朗读时长用的参数。都是约定值，不是逐项实测。
+ * - 实读：77 个字用了 13 秒，约每个字 0.169 秒。这次实读没有留下原文和标点，
+ *   这里把它当作「念字 + 一般停顿」的平均速度。
+ * - 停顿单独计时：逗号、顿号等短停 0.15 秒，句号、问号、分号、冒号等 0.25 秒，
+ *   「！」加重 0.3 秒，「～」拖音 0.4 秒，省略号 0.4 秒。
+ * - 避免重复计算：基础音节速度 = 0.169 秒 减去「一般停顿」平均每个音节摊到的停顿。
+ *   一般停顿按桌拍口播常见写法估：大约每 9 个音节一个逗号类停顿、每 25 个音节一个句末停顿。
+ *   这样标点密度一般的稿子，估出来和按 77 字 / 13 秒差不多；停顿多的稿子估得更长，停顿少的估得更短。
+ */
+export const VOICE_TIMING = {
+  averageSecPerSyllable: SPOKEN_PACE.sec / SPOKEN_PACE.chars,
+  pauseSec: {
+    "，": 0.15, ",": 0.15, "、": 0.15,
+    "。": 0.25, "．": 0.25, ".": 0.25, "？": 0.25, "?": 0.25, "；": 0.25, ";": 0.25, "：": 0.25, ":": 0.25,
+    "！": 0.3, "!": 0.3,
+    "～": 0.4, "~": 0.4,
+    "…": 0.4,
+  },
+  typicalShortPauseEvery: 9,
+  typicalEndPauseEvery: 25,
+  toleranceRatio: 2 / 77,
+};
+
+VOICE_TIMING.secPerSyllable =
+  VOICE_TIMING.averageSecPerSyllable -
+  0.15 / VOICE_TIMING.typicalShortPauseEvery -
+  0.25 / VOICE_TIMING.typicalEndPauseEvery;
+const CN_NUM = ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
+const CN_UNIT = ["", "十", "百", "千"];
+const CN_BIG = ["", "万", "亿", "兆"];
+
+function readIntegerCn(digits) {
+  const d = digits.replace(/^0+(?=\d)/, "");
+  if (d.length > 16) return d.split("").map((x) => CN_NUM[Number(x)]).join("");
+  if (d === "0") return "零";
+  const groups = [];
+  for (let end = d.length; end > 0; end -= 4) groups.unshift(d.slice(Math.max(0, end - 4), end));
+  let out = "";
+  groups.forEach((group, gi) => {
+    const big = CN_BIG[groups.length - 1 - gi] || "";
+    let part = "";
+    let zeroPending = false;
+    const len = group.length;
+    for (let i = 0; i < len; i += 1) {
+      const n = Number(group[i]);
+      const unit = CN_UNIT[len - 1 - i];
+      if (n === 0) {
+        zeroPending = part.length > 0;
+        continue;
+      }
+      if (zeroPending) part += "零";
+      zeroPending = false;
+      part += CN_NUM[n] + unit;
+    }
+    if (!part) {
+      if (out && !out.endsWith("零")) out += "零";
+      return;
+    }
+    if (out && group.length === 4 && group[0] === "0" && !out.endsWith("零")) out += "零";
+    out += part + big;
+  });
+  out = out.replace(/零+$/, "");
+  if (out.startsWith("一十")) out = out.slice(1);
+  return out;
+}
+
+function readNumberCn(token) {
+  const [intPart, decPart] = String(token).split(".");
+  let out;
+  if (intPart.length > 1 && intPart.startsWith("0")) {
+    out = intPart.split("").map((x) => CN_NUM[Number(x)]).join("");
+  } else {
+    out = readIntegerCn(intPart || "0");
+  }
+  if (decPart != null) out += "点" + decPart.split("").map((x) => CN_NUM[Number(x)]).join("");
+  return out;
+}
+
+function latinSyllables(word) {
+  if (word.length > 1 && word === word.toUpperCase() && /^[A-Z]+$/.test(word)) return word.length;
+  const lower = word.toLowerCase();
+  const trimmed = /[^aeiouy]e$/.test(lower) && !/[^aeiouy]le$/.test(lower) ? lower.slice(0, -1) : lower;
+  const groups = trimmed.match(/[aeiouy]+/g);
+  return Math.max(1, groups ? groups.length : 1);
+}
+
+/** 把配音按读出来的样子算音节数，并累计标点的停顿或拖音秒数。 */
+export function voiceSyllables(text) {
+  const src = String(text || "");
+  let syllables = 0;
+  let pauseSec = 0;
+  const han = /\p{Script=Han}/u;
+  let i = 0;
+  while (i < src.length) {
+    const ch = src[i];
+    if (han.test(ch)) {
+      syllables += 1;
+      i += 1;
+      continue;
+    }
+    const num = src.slice(i).match(/^\d+(?:\.\d+)?/);
+    if (num) {
+      syllables += (readNumberCn(num[0]).match(/\p{Script=Han}/gu) || []).length;
+      i += num[0].length;
+      continue;
+    }
+    const latin = src.slice(i).match(/^[A-Za-z]+/);
+    if (latin) {
+      syllables += latinSyllables(latin[0]);
+      i += latin[0].length;
+      continue;
+    }
+    if (ch === "%") syllables += 3;
+    if (ch === "…") {
+      // 连续的省略号只算一次停顿。
+      if (src[i - 1] !== "…") pauseSec += VOICE_TIMING.pauseSec["…"];
+    } else {
+      pauseSec += VOICE_TIMING.pauseSec[ch] || 0;
+    }
+    i += 1;
+  }
+  return { syllables, pauseSec };
+}
+
+/** 估算这条配音朗读要多少秒。 */
+export function estimateVoiceSeconds(text) {
+  const { syllables, pauseSec } = voiceSyllables(text);
+  return syllables * VOICE_TIMING.secPerSyllable + pauseSec;
+}
+
+function round1(n) {
+  return Math.round(n * 10) / 10;
+}
+
+/**
+ * 按时长判断的区间。目标是成片时长，允许上下浮动原来「上下 2 个字」对应的比例（2/77，约 2.6%）。
+ * target/min/max 是按平均速度折算的参考字数，只用于提示，不作为判断标准。
+ */
+export function voiceDurationBudget(durationSec) {
+  const sec = Math.round(Number(durationSec));
+  if (!Number.isInteger(sec) || sec < 1) return null;
+  const tol = sec * VOICE_TIMING.toleranceRatio;
+  const ref = voiceBudget(sec);
+  return {
+    sec,
+    mode: "duration",
+    target: ref.target,
+    min: ref.min,
+    max: ref.max,
+    targetSec: sec,
+    minSec: round1(sec - tol),
+    maxSec: round1(sec + tol),
+  };
+}
+
 const CN_DIGITS = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
 
 function readCount(token) {
@@ -99,19 +255,45 @@ function readCount(token) {
   return total + current;
 }
 
+const RELATIVE_MORE = /(?:再|多|额外|另外)?(?:加上|加|增加|增多|添加|添|补充|补|扩写|扩充|扩展|多写|多说)(?:上)?$/;
+const RELATIVE_LESS = /(?:再|多)?(?:减少|减掉|减去|减|删掉|删去|删除|删|去掉|去除|缩短|压缩|少写|少说|少)(?:掉)?$/;
+const ABSOLUTE_TO = /(?:到|至|成|为|在)$/;
+
 /**
- * 用户在「这次要改的」里指定的配音字数，例如「增加到130个字」「写到一百三十字」。
+ * 用户在「这次要改的」里写的配音字数要求。
+ * 绝对：「增加到130个字」「写到一百三十字」，target 就是这个数。
+ * 相对：「现在的基础上再加7个字」「减少五个字」，delta 是要加或减的字数，以重新生成前那条配音为准。
  * 只认紧跟在「字」前面的数字；「130毫升」这类不算。多个时取最后一个。
  */
-export function requestedVoiceChars(note) {
+export function requestedVoiceChange(note) {
   const text = String(note || "");
   const re = /([0-9]+|[零〇一二两三四五六七八九十百]+)\s*(?:个|来|多)?\s*字(?![幕样号体眼段条句])/g;
   let found = null;
   for (const m of text.matchAll(re)) {
     const n = readCount(m[1]);
-    if (Number.isInteger(n) && n >= 10 && n <= 600) found = n;
+    if (!Number.isInteger(n) || n < 1 || n > 600) continue;
+    const before = text.slice(Math.max(0, m.index - 8), m.index).replace(/\s+/g, "");
+    if (!ABSOLUTE_TO.test(before)) {
+      if (RELATIVE_LESS.test(before)) {
+        found = { kind: "relative", delta: -n };
+        continue;
+      }
+      if (RELATIVE_MORE.test(before)) {
+        found = { kind: "relative", delta: n };
+        continue;
+      }
+    }
+    if (n >= 10) found = { kind: "absolute", target: n };
   }
   return found;
+}
+
+/**
+ * 用户指定的绝对目标字数，例如「增加到130个字」。相对说法（再加7个字）不算。
+ */
+export function requestedVoiceChars(note) {
+  const change = requestedVoiceChange(note);
+  return change?.kind === "absolute" ? change.target : null;
 }
 
 /**
@@ -119,7 +301,21 @@ export function requestedVoiceChars(note) {
  * 用户在修改要求里写了字数，就按用户写的，上下留 2 个字；否则按时长算。
  */
 export function voiceBudgetFor(desk) {
-  const asked = desk?.form === "voice" ? requestedVoiceChars(desk?.extraPrompt) : null;
+  const change = desk?.form === "voice" ? requestedVoiceChange(desk?.extraPrompt) : null;
+  const prev = String(desk?.previousVoice || "").trim();
+  if (change?.kind === "relative" && prev) {
+    const base = countVoiceChars(prev);
+    const target = Math.max(1, base + change.delta);
+    return {
+      sec: Math.round(Number(desk.durationSec)),
+      target,
+      min: Math.max(1, target - 2),
+      max: target + 2,
+      requested: true,
+      relative: { base, delta: change.delta },
+    };
+  }
+  const asked = change?.kind === "absolute" ? change.target : null;
   if (asked) {
     return {
       sec: Math.round(Number(desk.durationSec)),
@@ -129,7 +325,7 @@ export function voiceBudgetFor(desk) {
       requested: true,
     };
   }
-  return voiceBudget(desk?.durationSec);
+  return voiceDurationBudget(desk?.durationSec);
 }
 
 function shotOrder(desk) {
@@ -180,18 +376,26 @@ function voiceShotOrder(desk) {
 
 function revisionBlock(desk) {
   const note = String(desk.extraPrompt || "").trim();
-  const asked = desk.form === "voice" ? requestedVoiceChars(note) : null;
+  const budget = desk.form === "voice" ? voiceBudgetFor(desk) : null;
+  const asked = budget?.requested && !budget.relative ? budget.target : null;
+  const relative = budget?.relative || null;
   if (!note) return "";
   return `
 ## 这次重写
 下面是用户刚刚写的要求，和上面的产品事实一起用。画面和配音都要体现。
 ${note}
-没写到的部分，仍按上面的口气、字数和格式。${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+没写到的部分，仍按上面的口气、字数和格式。${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
 }
 
 function variationBlock(desk) {
   const prev = String(desk.previousVoice || "").trim();
-  const previous = prev
+  const keepBase = prev && desk.form === "voice" && Boolean(voiceBudgetFor(desk)?.relative);
+  const previous = keepBase
+    ? `
+## 上一版
+${prev}
+这一版要在上一版原文的基础上改字数，原来的句子、开头、比喻和结尾尽量保留，只补或删需要的那几个字。`
+    : prev
     ? `
 ## 上一版
 ${prev}
@@ -271,8 +475,12 @@ ${revisionBlock(desk)}
 
 function voiceMessages(desk) {
   const budget = voiceBudgetFor(desk) || voiceBudget(desk.durationSec);
-  const countLine = budget.requested
+  const countLine = budget.relative
+    ? `用户要求在上一版配音（${budget.relative.base} 个字）的基础上${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`} 个字，所以写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。这是用户指定的字数，不要改回按时长算的字数。`
+    : budget.requested
     ? `用户这次要求配音写 ${budget.target} 个字，就写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。这是用户指定的字数，不要改回按时长算的字数。`
+    : budget.mode === "duration"
+    ? `${budget.sec} 秒的片子，配音朗读出来要接近 ${budget.sec} 秒，估出来在 ${budget.minSec} 到 ${budget.maxSec} 秒之间才算合适。按平均速度大约是 ${budget.target} 个字；逗号、句号有停顿，「！」会加重，「～」是拖音，数字和英文按读出来的长度算，这些多的时候字可以少一点，停顿少的时候字可以多一点，不要只凑字数。`
     : `${budget.sec} 秒就写 ${budget.target} 个字，必须落在 ${budget.min} 到 ${budget.max}。`;
   return [
     {
@@ -296,7 +504,7 @@ ${desk.shots?.length ? "配音一段接一段，连起来是一条口播，不�
 
 不好的配音：拉环一开，气泡先冒出来。包装上写着配料很干净。倒进杯子，搅一搅更顺口。
 标点示范：好喝！不涨价我还回购～入口像刚咬开，汁一下就出来了～
-这句只说明「！」和「～」怎么放，不学它的用词。字数只按上面的 ${budget.target} 个字。不要用「然后、其实、就是」灌字。事实换成上面这个产品。材料里没有的价格和功效，不要借这个句式编出来。
+这句只说明「！」和「～」怎么放，不学它的用词。${budget.mode === "duration" ? `时长只按上面的 ${budget.sec} 秒` : `字数只按上面的 ${budget.target} 个字`}。不要用「然后、其实、就是」灌字。事实换成上面这个产品。材料里没有的价格和功效，不要借这个句式编出来。
 
 ${variationBlock(desk)}
 
@@ -413,6 +621,13 @@ export const VOICE_FIX_ATTEMPTS = 3;
 function applyVoiceBudget(plan, budget) {
   if (!plan.voice || !budget) return plan;
   plan.voice.budget = budget;
+  if (budget.mode === "duration") {
+    const seconds = estimateVoiceSeconds(plan.voice.text);
+    plan.voice.seconds = round1(seconds);
+    plan.voice.fit = seconds < budget.minSec ? "short" : seconds > budget.maxSec ? "long" : "ok";
+    return plan;
+  }
+  delete plan.voice.seconds;
   const chars = plan.voice.chars;
   plan.voice.fit = chars < budget.min ? "short" : chars > budget.max ? "long" : "ok";
   return plan;
@@ -420,11 +635,18 @@ function applyVoiceBudget(plan, budget) {
 
 function voiceFixMessages(desk, messages, plan, budget, attempt) {
   const chars = plan.voice.chars;
-  const short = chars < budget.min;
-  const diff = short ? budget.target - chars : chars - budget.target;
+  const byTime = budget.mode === "duration";
+  const seconds = byTime ? estimateVoiceSeconds(plan.voice.text) : 0;
+  const short = byTime ? seconds < budget.minSec : chars < budget.min;
+  const diff = byTime
+    ? Math.max(1, Math.round(Math.abs(budget.targetSec - seconds) / VOICE_TIMING.secPerSyllable))
+    : short
+      ? budget.target - chars
+      : chars - budget.target;
+  const timeNote = byTime ? `读完估计要 ${round1(seconds)} 秒，目标是 ${budget.targetSec} 秒。` : "";
   const how = short
-    ? `现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的发现、回购、味道、产地配料或收尾说得更具体一点，或者补一句同一条口播里接得上的感受。不要另起一条，不要重复前面的句子。`
-    : `现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
+    ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的发现、回购、味道、产地配料或收尾说得更具体一点，或者补一句同一条口播里接得上的感受。不要另起一条，不要重复前面的句子。`
+    : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
   const beats = (plan.beats || [])
     .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
     .join("\n");
@@ -445,11 +667,11 @@ ${beats}
 全文：${plan.voice.text}
 
 ## 字数
-只数汉字和数字，标点不算。${budget.requested ? `用户要求写 ${budget.target} 个字` : `${budget.sec} 秒要写 ${budget.target} 个字`}，必须落在 ${budget.min} 到 ${budget.max}。
+只数汉字和数字，标点不算。${budget.relative ? `用户要求在重新生成前那条配音（${budget.relative.base} 个字）的基础上${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`} 个字，也就是 ${budget.target} 个字` : budget.requested ? `用户要求写 ${budget.target} 个字` : byTime ? `${budget.sec} 秒的片子，朗读要接近 ${budget.sec} 秒，估出来在 ${budget.minSec} 到 ${budget.maxSec} 秒之间` : `${budget.sec} 秒要写 ${budget.target} 个字`}${byTime ? "" : `，必须落在 ${budget.min} 到 ${budget.max}`}。
 ${how}
 不要用「然后、其实、就是」灌字。材料里没有的配料、功效、价格、销量、活动不要编。
 保留原来的口播写法和口气：用「我」，「！」和「～」都要留着，标点不要删。画面、时间和镜头顺序不要改，只把每一段配音跟着改。封面、发布、合规照原样保留。${note ? `\n用户这次要改的：${note}` : ""}
-写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。这是第 ${attempt} 次改字数。
+${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、「～」的停顿和拖音要算进去，不在 ${budget.minSec} 到 ${budget.maxSec} 秒之间就再改。` : `写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。`}这是第 ${attempt} 次改字数。
 
 输出格式必须是：
 ## 画面
@@ -470,6 +692,12 @@ ${(plan.compliance || []).map((item) => `- ${item}`).join("\n") || "- 包装上�
 }
 
 function voiceMissDistance(plan, budget) {
+  if (budget.mode === "duration") {
+    const seconds = estimateVoiceSeconds(plan.voice.text);
+    if (seconds < budget.minSec) return budget.minSec - seconds;
+    if (seconds > budget.maxSec) return seconds - budget.maxSec;
+    return 0;
+  }
   const chars = plan.voice.chars;
   if (chars < budget.min) return budget.min - chars;
   if (chars > budget.max) return chars - budget.max;
@@ -510,9 +738,14 @@ export async function createDeskPlan({ complete, ...input }) {
     if (best.plan.voice.fit !== "ok") {
       const voice = best.plan.voice;
       const gap = voice.fit === "short" ? "偏短" : "偏长";
-      const want = budget.requested ? `你要求的 ${budget.target} 个字` : `${budget.sec} 秒规定的字数`;
+      const want = budget.relative
+        ? `你要求的字数（原来 ${budget.relative.base} 个字${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`}，即 ${budget.target} 个字）`
+        : budget.requested ? `你要求的 ${budget.target} 个字` : `${budget.sec} 秒规定的字数`;
+      const range = budget.mode === "duration"
+        ? `${budget.sec} 秒的时长（估计 ${budget.minSec} 到 ${budget.maxSec} 秒算合适），估计要读 ${voice.seconds} 秒`
+        : `${want}（${budget.min} 到 ${budget.max} 个字）`;
       fail(
-        `配音改了 ${VOICE_FIX_ATTEMPTS} 次，仍是 ${voice.chars} 个字，没落在${want}（${budget.min} 到 ${budget.max} 个字）里，${gap}。这次没有保存，请再点一次生成。`,
+        `配音改了 ${VOICE_FIX_ATTEMPTS} 次，仍是 ${voice.chars} 个字，没${budget.mode === "duration" ? "达到" : "落在"}${range}，${gap}。这次没有保存，请再点一次生成。`,
         "BAD_OUTPUT"
       );
     }
@@ -548,11 +781,22 @@ export function renderDeskPlanText(plan) {
 
 export function voiceFitText(voice) {
   if (!voice?.budget) return "";
-  const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
+  if (voice.budget.relative) {
+    const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
+    const rel = voice.budget.relative;
+    return `${voice.chars} 个字。这次要求在原来 ${rel.base} 个字的基础上${rel.delta > 0 ? `加 ${rel.delta}` : `减 ${-rel.delta}`} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}`;
+  }
   if (voice.budget.requested) {
+    const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
     return `${voice.chars} 个字。这次要求 ${voice.budget.target} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}`;
   }
-  return `${voice.chars} 个字。${voice.budget.sec} 秒大约要 ${voice.budget.min} 到 ${voice.budget.max} 个字${gap}`;
+  // 没指定字数时按时长判断。旧方案存的是按字数的区间，这里按同一套估时重新算，显示和现在的判断一致。
+  const budget = voice.budget.mode === "duration" ? voice.budget : voiceDurationBudget(voice.budget.sec);
+  if (!budget) return "";
+  const seconds = round1(estimateVoiceSeconds(voice.text));
+  const fit = seconds < budget.minSec ? "short" : seconds > budget.maxSec ? "long" : "ok";
+  const gap = fit === "short" ? "，偏短。" : fit === "long" ? "，偏长。" : "，合适。";
+  return `${voice.chars} 个字，估计朗读约 ${seconds} 秒。${budget.sec} 秒的片子，估计 ${budget.minSec} 到 ${budget.maxSec} 秒算合适${gap}估算时按读出来的音节算，逗号、句号、「！」、「～」都另加停顿或拖音，所以合适的字数会随稿子变化。`;
 }
 
 /** 历史记录最多留这么多条。已发布的不因为超出条数被挤掉。 */

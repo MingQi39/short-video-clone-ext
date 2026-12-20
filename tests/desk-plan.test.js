@@ -84,7 +84,8 @@ describe("buildDeskPlanMessages", () => {
     assert.equal(budget.target, 89);
     assert.equal(budget.min, 87);
     assert.equal(budget.max, 91);
-    assert.match(text, /15 秒就写 89 个字/);
+    assert.match(text, /15 秒的片子，配音朗读出来要接近 15 秒/);
+    assert.doesNotMatch(text, /必须落在 87 到 91/);
     assert.match(text, /阿克苏苹果汁/);
     assert.doesNotMatch(text, /只写这一个卖点/);
     assert.doesNotMatch(text, /这次重写/);

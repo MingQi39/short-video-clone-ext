@@ -1,0 +1,148 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildDeskPlanMessages,
+  countVoiceChars,
+  createDeskPlan,
+  requestedVoiceChange,
+  voiceBudgetFor,
+  voiceFitText,
+} from "../shared/desk-plan.js";
+
+function spoken(n) {
+  const base = "这罐苹果汁我是随手拿的倒出来尝一口真有点惊喜配料表就一行苹果喝着清淡不甜这个我会回购闻着是清爽的苹果香入口酸甜不齁";
+  let text = "";
+  while (countVoiceChars(text) < n) text += base[countVoiceChars(text) % base.length];
+  return text + "！";
+}
+
+function output(n) {
+  const text = spoken(n);
+  const half = Math.floor(text.length / 2);
+  return [
+    "## 画面",
+    "- 0–2秒 | 倒出苹果汁 | " + text.slice(0, half),
+    "- 2–18秒 | 手持整箱 | " + text.slice(half),
+    "",
+    "## 配音",
+    "全文：" + text,
+    "",
+    "## 封面",
+    "主文案：阿克苏苹果汁",
+    "为什么：产品短名称。",
+    "",
+    "## 发布",
+    "标题：随手拿的苹果汁",
+    "简介：喝着清淡不甜。",
+    "话题：苹果汁 饮品",
+    "",
+    "## 合规",
+    "- 包装上的字够用",
+  ].join("\n");
+}
+
+const base = { category: "饮品", name: "阿克苏苹果汁", sellingPoint: "配料只有苹果", durationSec: 18, form: "voice" };
+const previous = spoken(99) + "～";
+
+function fakeModel(outputs) {
+  const calls = [];
+  const fn = async (messages) => {
+    calls.push(messages);
+    return outputs[Math.min(calls.length - 1, outputs.length - 1)];
+  };
+  fn.calls = calls;
+  return fn;
+}
+
+describe("相对字数调整", () => {
+  it("认出相对说法，不把加的字数当成目标总字数", () => {
+    assert.deepEqual(requestedVoiceChange("现在的基础上再加7个字"), { kind: "relative", delta: 7 });
+    assert.deepEqual(requestedVoiceChange("再加七个字"), { kind: "relative", delta: 7 });
+    assert.deepEqual(requestedVoiceChange("多写10个字"), { kind: "relative", delta: 10 });
+    assert.deepEqual(requestedVoiceChange("减少5个字"), { kind: "relative", delta: -5 });
+    assert.deepEqual(requestedVoiceChange("减掉三个字"), { kind: "relative", delta: -3 });
+    assert.deepEqual(requestedVoiceChange("增加到130个字"), { kind: "absolute", target: 130 });
+    assert.deepEqual(requestedVoiceChange("字太少了现在，增加到130个字"), { kind: "absolute", target: 130 });
+    assert.equal(requestedVoiceChange("开头不要说天"), null);
+  });
+
+  it("目标是重新生成前那条配音的字数加 7", () => {
+    assert.equal(countVoiceChars(previous), 99);
+    const budget = voiceBudgetFor({ ...base, extraPrompt: "现在的基础上再加7个字", previousVoice: previous });
+    assert.equal(budget.target, 106);
+    assert.equal(budget.min, 104);
+    assert.equal(budget.max, 108);
+    assert.deepEqual(budget.relative, { base: 99, delta: 7 });
+  });
+
+  it("提示词写明在上一版基础上加 7 个字，并保留上一版原文", () => {
+    const text = buildDeskPlanMessages({ ...base, extraPrompt: "现在的基础上再加7个字", previousVoice: previous })
+      .map((m) => m.content)
+      .join("\n");
+    assert.match(text, /在上一版配音（99 个字）的基础上加 7 个字，所以写 106 个字/);
+    assert.match(text, /在上一版原文的基础上改字数/);
+    assert.doesNotMatch(text, /说法要换/);
+    assert.doesNotMatch(text, /18 秒就写 107 个字/);
+  });
+
+  it("模型仍停在原来的 99 个字时，会按 106 个字改写", async () => {
+    const model = fakeModel([output(99), output(106)]);
+    const plan = await createDeskPlan({
+      ...base,
+      extraPrompt: "现在的基础上再加7个字",
+      previousVoice: previous,
+      complete: model,
+    });
+    assert.equal(model.calls.length, 2);
+    assert.equal(plan.voice.chars, 106);
+    assert.equal(plan.voice.fit, "ok");
+    assert.match(model.calls[1][1].content, /基础上加 7 个字，也就是 106 个字/);
+    assert.equal(voiceFitText(plan.voice), "106 个字。这次要求在原来 99 个字的基础上加 7 个字，按 104 到 108 个字算。");
+  });
+
+  it("减少若干字也按原来的字数减", async () => {
+    const model = fakeModel([output(91)]);
+    const plan = await createDeskPlan({
+      ...base,
+      extraPrompt: "在现在的基础上减少八个字",
+      previousVoice: previous,
+      complete: model,
+    });
+    assert.equal(plan.voice.budget.target, 91);
+    assert.equal(plan.voice.chars, 91);
+    assert.equal(model.calls.length, 1);
+  });
+
+  it("相对调整多次仍不到位，报错里写原来的字数和要加的字数，不保存", async () => {
+    const model = fakeModel([output(99)]);
+    await assert.rejects(
+      createDeskPlan({ ...base, extraPrompt: "现在的基础上再加7个字", previousVoice: previous, complete: model }),
+      /原来 99 个字加 7，即 106 个字/
+    );
+  });
+
+  it("没有上一版配音时，相对说法不生效，仍按时长区间", () => {
+    const budget = voiceBudgetFor({ ...base, extraPrompt: "现在的基础上再加7个字" });
+    assert.equal(budget.target, 107);
+    assert.equal(budget.relative, undefined);
+  });
+
+  it("绝对目标 130 个字不受影响", async () => {
+    const model = fakeModel([output(130)]);
+    const plan = await createDeskPlan({
+      ...base,
+      extraPrompt: "字太少了现在，增加到130个字",
+      previousVoice: previous,
+      complete: model,
+    });
+    assert.equal(plan.voice.budget.target, 130);
+    assert.equal(plan.voice.budget.relative, undefined);
+    assert.equal(plan.voice.chars, 130);
+  });
+
+  it("上一版配音超过 400 字也不会被截断后算少", () => {
+    const long = spoken(420);
+    const budget = voiceBudgetFor({ ...base, extraPrompt: "再加7个字", previousVoice: long });
+    assert.equal(budget.relative.base, 420);
+  });
+});
