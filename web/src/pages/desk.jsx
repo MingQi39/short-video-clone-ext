@@ -250,12 +250,22 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   const [note, setNote] = useState("");
   const [extraPrompt, setExtraPrompt] = useState(() => String(plan?.extraPrompt || ""));
   const [viewVersionId, setViewVersionId] = useState("");
+  const [versionsOpen, setVersionsOpen] = useState(false);
   useEffect(() => {
     setExtraPrompt(String(plan?.extraPrompt || ""));
   }, [plan?.id, plan?.savedAt]);
   useEffect(() => {
     setViewVersionId("");
+    setVersionsOpen(false);
   }, [plan?.id]);
+  useEffect(() => {
+    if (!versionsOpen) return undefined;
+    function onKey(event) {
+      if (event.key === "Escape") setVersionsOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [versionsOpen]);
   if (!plan) return <p className="status">这版不在了</p>;
 
   const versions = deskPlanVersions(plan);
@@ -321,6 +331,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         plan: nextPlan,
       });
       setViewVersionId("");
+      setVersionsOpen(false);
       setNote("");
       notify?.(fromHistory ? "已按历史版本重新生成，旧版已保留" : "已重新生成，旧版已保留");
     } catch (error) {
@@ -348,6 +359,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         plan: nextPlan,
       });
       setViewVersionId("");
+      setVersionsOpen(false);
       setNote("");
       notify?.("已换成这版，刚才那版也留在历史里");
     } catch (error) {
@@ -384,10 +396,28 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   }
 
   return (
-    <article className="plan-page">
-      <div className="plan-publish">
-        <p className="plan-meta">{planMeta(plan)}{isDeskPlanPublished(plan) ? " · 已发布" : ""}{versions.length ? ` · 历史 ${versions.length} 版` : ""}</p>
-        <PublishButton
+    <>
+      <article className="plan-page">
+        <div className="plan-top-actions">
+          <button type="button" className="text-btn" onClick={() => setVersionsOpen(true)}>
+            {versions.length ? `生成历史版本 · ${versions.length}` : "生成历史版本"}
+          </button>
+        </div>
+        <div className="plan-publish">
+          <p className="plan-meta">{planMeta(plan)}{isDeskPlanPublished(plan) ? " · 已发布" : ""}{versions.length ? ` · 历史 ${versions.length} 版` : ""}</p>
+          <PublishButton
+            plan={plan}
+            client={client}
+            session={session}
+            payload={payload}
+            snapshot={snapshot}
+            setSnapshot={setSnapshot}
+            whenSnapshot={whenSnapshot}
+            notify={notify}
+          />
+        </div>
+        <PlanBody plan={plan} />
+        <PublishMetaEditor
           plan={plan}
           client={client}
           session={session}
@@ -397,74 +427,72 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
           whenSnapshot={whenSnapshot}
           notify={notify}
         />
-      </div>
-      <PlanBody plan={plan} />
-      <PublishMetaEditor
-        plan={plan}
-        client={client}
-        session={session}
-        payload={payload}
-        snapshot={snapshot}
-        setSnapshot={setSnapshot}
-        whenSnapshot={whenSnapshot}
-        notify={notify}
-      />
-      {note ? <p className="status">{note}</p> : null}
-      <label className="field">
-        这次要改的
-        <textarea
-          value={extraPrompt}
-          maxLength={500}
-          placeholder="比如：开头不要说天，味道再短一点。留空就按原来的规则重写。"
-          onChange={(event) => setExtraPrompt(event.target.value)}
-        />
-      </label>
-      <div className="actions">
-        <button type="button" className="primary" disabled={busy} onClick={() => regenerate(null)}>
-          {busy ? "正在重新生成…" : "重新生成"}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => copyPlan(plan, notify)}>复制这版</button>
-      </div>
-      <section className="plan-versions" aria-label="生成历史版本">
-        <h2 className="section-title">生成历史版本</h2>
-        <p className="hint">重新生成后，旧的不会丢掉。可以打开查看，换成当前版，或在某一版上按「这次要改的」再生成。</p>
-        {versions.length ? (
-          <ul className="version-list">
-            {versions.map((item) => {
-              const open = String(viewVersionId) === String(item.id);
-              return (
-                <li key={item.id} className={open ? "version-item is-open" : "version-item"}>
-                  <button
-                    type="button"
-                    className="version-row"
-                    disabled={busy}
-                    onClick={() => setViewVersionId(open ? "" : item.id)}
-                  >
-                    <strong>{historyTime(item.savedAt) || "未知时间"}</strong>
-                    <span className="hint">{deskPlanVersionLabel(item)}</span>
-                  </button>
-                  <div className="version-actions">
-                    <button type="button" className="secondary" disabled={busy} onClick={() => setViewVersionId(open ? "" : item.id)}>
-                      {open ? "收起" : "查看"}
-                    </button>
-                    <button type="button" className="secondary" disabled={busy} onClick={() => useVersion(item)}>用这版</button>
-                    <button type="button" className="primary" disabled={busy} onClick={() => regenerate(item)}>基于这版重新生成</button>
-                    <button type="button" className="text-btn" disabled={busy} onClick={() => deleteVersion(item)}>删除</button>
-                  </div>
-                  {open ? (
-                    <div className="version-preview">
-                      <PlanBody plan={deskPlanVersionAsPlan(plan, item)} />
-                    </div>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="file-empty">还没有历史版本。点上面的重新生成后，现在这版会留在这里。</p>
-        )}
-      </section>
-    </article>
+        {note ? <p className="status">{note}</p> : null}
+        <label className="field">
+          这次要改的
+          <textarea
+            value={extraPrompt}
+            maxLength={500}
+            placeholder="比如：开头不要说天，味道再短一点。留空就按原来的规则重写。"
+            onChange={(event) => setExtraPrompt(event.target.value)}
+          />
+        </label>
+        <div className="actions">
+          <button type="button" className="primary" disabled={busy} onClick={() => regenerate(null)}>
+            {busy ? "正在重新生成…" : "重新生成"}
+          </button>
+          <button type="button" className="secondary" disabled={busy} onClick={() => copyPlan(plan, notify)}>复制这版</button>
+        </div>
+      </article>
+      {versionsOpen ? (
+        <div className="history-layer" onClick={() => setVersionsOpen(false)}>
+          <aside className="history-drawer" role="dialog" aria-label="生成历史版本" onClick={(event) => event.stopPropagation()}>
+            <header className="history-head">
+              <b>生成历史版本</b>
+              <button type="button" className="text-btn" onClick={() => setVersionsOpen(false)}>关闭</button>
+            </header>
+            <section className="plan-versions">
+              <p className="hint">重新生成后，旧的不会丢掉。可以打开查看，换成当前版，或在某一版上按「这次要改的」再生成。</p>
+              {versions.length ? (
+                <ul className="version-list">
+                  {versions.map((item) => {
+                    const open = String(viewVersionId) === String(item.id);
+                    return (
+                      <li key={item.id} className={open ? "version-item is-open" : "version-item"}>
+                        <button
+                          type="button"
+                          className="version-row"
+                          disabled={busy}
+                          onClick={() => setViewVersionId(open ? "" : item.id)}
+                        >
+                          <strong>{historyTime(item.savedAt) || "未知时间"}</strong>
+                          <span className="hint">{deskPlanVersionLabel(item)}</span>
+                        </button>
+                        <div className="version-actions">
+                          <button type="button" className="secondary" disabled={busy} onClick={() => setViewVersionId(open ? "" : item.id)}>
+                            {open ? "收起" : "查看"}
+                          </button>
+                          <button type="button" className="secondary" disabled={busy} onClick={() => useVersion(item)}>用这版</button>
+                          <button type="button" className="primary" disabled={busy} onClick={() => regenerate(item)}>基于这版重新生成</button>
+                          <button type="button" className="text-btn" disabled={busy} onClick={() => deleteVersion(item)}>删除</button>
+                        </div>
+                        {open ? (
+                          <div className="version-preview">
+                            <PlanBody plan={deskPlanVersionAsPlan(plan, item)} />
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : (
+                <p className="file-empty">还没有历史版本。点上面的重新生成后，现在这版会留在这里。</p>
+              )}
+            </section>
+          </aside>
+        </div>
+      ) : null}
+    </>
   );
 }
 

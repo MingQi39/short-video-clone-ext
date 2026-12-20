@@ -634,6 +634,8 @@ input.seconds {
   min-height: 36px;
 }
 .history-drawer .file-empty { padding: 8px 2px; }
+.history-drawer .plan-versions { padding-bottom: 8px; }
+.history-drawer .hint { margin: 0; }
 
 .plan-row-wrap {
   display: grid;
@@ -674,6 +676,7 @@ input.seconds {
 .cover-line { margin: 0; font-size: 22px; font-weight: 650; letter-spacing: -0.03em; line-height: 1.4; }
 
 .plan-page { display: grid; gap: 22px; max-width: 760px; }
+.plan-top-actions { display: flex; align-items: center; justify-content: flex-end; }
 .plan-page .actions .primary,
 .plan-page .actions .secondary { width: 100%; }
 .plan-meta { margin: 0; color: var(--muted); font-size: 13px; }
