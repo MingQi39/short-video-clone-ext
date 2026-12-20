@@ -163,6 +163,28 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /居然现在才喝到/);
     assert.match(text, /说法要换/);
   });
+
+  it("edits the previous voice when the user asks to move one sentence", () => {
+    const previous = "这罐土豆卷我随手拆的！咬一口脆得直响，咸香一下就上来了。这么大一桶量足，追剧抱着吃，吃完我还会回购～";
+    const messages = buildDeskPlanMessages({
+      category: "零食",
+      name: "土豆卷",
+      sellingPoint: "量足",
+      durationSec: 15,
+      form: "voice",
+      previousVoice: previous,
+      extraPrompt: "这么大一桶量足；这句话能往前挪一句吗",
+    });
+    const text = messages.map((item) => item.content).join("\n");
+    assert.match(text, /这么大一桶量足；这句话能往前挪一句吗/);
+    assert.match(text, /在上一版原文上改，只动要求里说到的地方/);
+    assert.match(text, /以用户这次的要求为准/);
+    assert.match(text, /不要为了套上面的默认顺序把那句放回去/);
+    assert.doesNotMatch(text, /说法要换/);
+    assert.doesNotMatch(text, /不要复述上一版的开头/);
+    assert.doesNotMatch(text, /每条都要像换了一个人在说/);
+    assert.ok(text.includes(previous));
+  });
 });
 
 const VOICE = `## 画面

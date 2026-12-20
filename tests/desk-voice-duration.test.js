@@ -145,4 +145,107 @@ describe("按估算朗读时长判断", () => {
     assert.deepEqual(plan.voice.budget.relative, { base: 99, delta: 7 });
     assert.equal(plan.voice.fit, "ok");
   });
+
+  it("16 秒至少允许到估计 16.5 秒，避免差 0.1 秒就整单作废", () => {
+    const b = voiceDurationBudget(16);
+    assert.equal(b.minSec, 15.5);
+    assert.equal(b.maxSec, 16.5);
+  });
+
+  it("判断和页面显示用同一位小数，估出来 16.5 秒的 16 秒口播直接通过", async () => {
+    const text = nearSeconds(85, 16.5);
+    assert.equal(countVoiceChars(text), 85);
+    assert.equal(Math.round(estimateVoiceSeconds(text) * 10) / 10, 16.5);
+    const model = fakeModel([output16(text)]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "淘味熊卷卷土豆",
+      sellingPoint: "一大桶罐，量很足",
+      durationSec: 16,
+      form: "voice",
+      complete: model,
+    });
+    assert.equal(model.calls.length, 1);
+    assert.equal(plan.voice.fit, "ok");
+    assert.equal(plan.voice.seconds, 16.5);
+    assert.match(voiceFitText(plan.voice), /估计 15.5 到 16.5 秒算合适，合适/);
+  });
+
+  it("偏长时改写可以减停顿，不再要求标点一律不删", async () => {
+    const long = nearSeconds(85, 17.2);
+    const ok = nearSeconds(85, 16.5);
+    const model = fakeModel([output16(long), output16(ok)]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "淘味熊卷卷土豆",
+      sellingPoint: "一大桶罐，量很足",
+      durationSec: 16,
+      form: "voice",
+      complete: model,
+    });
+    assert.equal(model.calls.length, 2);
+    assert.equal(plan.voice.fit, "ok");
+    const fix = model.calls[1][1].content;
+    assert.match(fix, /朗读时长不对/);
+    assert.match(fix, /停顿|拖音|「～」|「！」/);
+    assert.doesNotMatch(fix, /标点不要删/);
+  });
 });
+
+function nearSeconds(chars, target) {
+  const base = "这罐土豆我是拆开才发现的一大桶罐量很足吃起来酥脆咸香脆脆的很入味儿马铃薯含量超二十空心酥脆追剧来一罐我还会再买没吃过的也拆一罐试试这个味道真的可以啊朋友们再来一份也行啊再拆一罐";
+  let han = "";
+  for (const ch of base) {
+    if (countVoiceChars(han) >= chars) break;
+    han += ch;
+  }
+  while (countVoiceChars(han) < chars) han += "啊";
+  let best = han + "！";
+  let bestGap = Math.abs((Math.round(estimateVoiceSeconds(best) * 10) / 10) - target);
+  for (let every = 3; every <= 12; every += 1) {
+    for (const marks of [["，"], ["！"], ["～"], ["，", "～"], ["，", "！"], ["！", "～"], ["，", "。", "～"]]) {
+      for (let extra = 0; extra <= 8; extra += 1) {
+        let i = 0;
+        let m = 0;
+        const text = han.replace(/.(?=.)/g, (ch) => {
+          i += 1;
+          if (i % every !== 0) return ch;
+          const mark = marks[m % marks.length];
+          m += 1;
+          return ch + mark;
+        }) + "！" + "～".repeat(extra);
+        const shown = Math.round(estimateVoiceSeconds(text) * 10) / 10;
+        const gap = Math.abs(shown - target);
+        if (gap < bestGap || (gap === bestGap && shown === target)) {
+          best = text;
+          bestGap = gap;
+        }
+      }
+    }
+  }
+  return best;
+}
+
+function output16(text) {
+  const half = Math.floor(text.length / 2);
+  return [
+    "## 画面",
+    "- 0–2秒 | 撕开倒出 | " + text.slice(0, half),
+    "- 2–16秒 | 手持这一罐 | " + text.slice(half),
+    "",
+    "## 配音",
+    "全文：" + text,
+    "",
+    "## 封面",
+    "主文案：卷卷土豆",
+    "为什么：产品短名称。",
+    "",
+    "## 发布",
+    "标题：一大桶土豆",
+    "简介：吃起来酥脆。",
+    "话题：土豆 零食",
+    "",
+    "## 合规",
+    "- 包装上的字够用",
+  ].join("\n");
+}

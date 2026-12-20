@@ -99,7 +99,7 @@ describe("改写请求沿用第一次请求里的总结和知识库", () => {
     await createDeskPlan({ ...voice, knowledge, complete: model });
     assert.equal(model.calls.length, 2);
     assert.match(model.calls[0][1].content, /优秀口播写法/);
-    assert.match(model.calls[1][1].content, /字数不对/);
+    assert.match(model.calls[1][1].content, /朗读时长不对/);
     assert.match(model.calls[1][1].content, /优秀口播写法/);
     assert.match(model.calls[1][1].content, /桌拍结构/);
   });

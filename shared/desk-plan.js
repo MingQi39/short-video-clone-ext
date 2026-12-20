@@ -265,7 +265,8 @@ function round1(n) {
 export function voiceDurationBudget(durationSec) {
   const sec = Math.round(Number(durationSec));
   if (!Number.isInteger(sec) || sec < 1) return null;
-  const tol = sec * VOICE_TIMING.toleranceRatio;
+  // 估算本身有误差。窗口至少留 0.5 秒，避免 16.5 对 16.4 这种差 0.1 秒就整单作废。
+  const tol = Math.max(0.5, sec * VOICE_TIMING.toleranceRatio);
   const ref = voiceBudget(sec);
   return {
     sec,
@@ -419,17 +420,36 @@ function voiceShotOrder(desk) {
 7. 收尾：${hold}。材料里有价格或活动才说抓紧，没有就收到再买一份。`;
 }
 
+function revisionNote(desk) {
+  return String(desk?.extraPrompt || "").trim();
+}
+
+/** 用户写了修改要求，并且手里有上一版配音或历史底稿。 */
+function editingPrevious(desk) {
+  if (!revisionNote(desk)) return false;
+  if (desk?.basedOnVersion && desk.previousPlan) return true;
+  return desk?.form === "voice" && Boolean(String(desk.previousVoice || "").trim());
+}
+
 function revisionBlock(desk) {
-  const note = String(desk.extraPrompt || "").trim();
+  const note = revisionNote(desk);
   const budget = desk.form === "voice" ? voiceBudgetFor(desk) : null;
   const asked = budget?.requested && !budget.relative ? budget.target : null;
   const relative = budget?.relative || null;
   if (!note) return "";
+  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}`;
+  if (editingPrevious(desk)) {
+    return `
+## 这次要改的
+下面是用户对当前这一版的修改要求。只改要求里说到的地方。要求里没提到的分镜、画面、配音、封面、标题、简介和话题，尽量保留原来的写法，不要整条换成另一种说法。
+${note}
+用户要求和上面的默认配音顺序、换说法规则冲突时，以用户这次的要求为准。没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+  }
   return `
 ## 这次重写
 下面是用户刚刚写的要求，和上面的产品事实一起用。画面和配音都要体现。
 ${note}
-没写到的部分，仍按上面的口气、字数和格式。${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
 }
 
 function variationBlock(desk) {
@@ -438,6 +458,12 @@ function variationBlock(desk) {
   const keepBase = prev && desk.form === "voice" && Boolean(voiceBudgetFor(desk)?.relative);
   if (onVersion && !keepBase) {
     return "用「我」，口语自然，事实只用上面这个产品的。底稿是用户选定的那一版历史版本，见下面的「所选历史版本」，在它的基础上改，不要为了换说法而离开那一版。";
+  }
+  if (editingPrevious(desk) && !keepBase && prev) {
+    return `用「我」，口语自然，事实只用上面这个产品的。
+## 上一版
+${prev}
+用户这次写了修改要求。在上一版原文上改，只动要求里说到的地方。要求里没提到的句子、开头、比喻和结尾尽量保留，不要为了换说法而重写。`;
   }
   const previous = keepBase
     ? `
@@ -548,7 +574,7 @@ ${voiceShotOrder(desk)}
 
 标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，用在发现和叫人试。「～」是拖一下、语气软下来，用在还会买和味道说完的地方。逗号、句号照常用。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。封面不要加这些符号。
 
-${desk.shots?.length ? "配音一段接一段，连起来是一条口播，不要每镜各讲各的。" : `配音顺序就这一条：先发现有多好喝或多好吃，再说自己还会不会买，再把产地、做法、配料嵌进嘴里的感觉，最后叫人试。${desk.durationSec <= 18 ? "短片收成这四拍。" : "长一点只把产地、配料和活动展开，还是这一条，不要改成报步骤。"}`}
+${desk.shots?.length ? "配音一段接一段，连起来是一条口播，不要每镜各讲各的。" : `配音顺序就这一条：先发现有多好喝或多好吃，再说自己还会不会买，再把产地、做法、配料嵌进嘴里的感觉，最后叫人试。${desk.durationSec <= 18 ? "短片收成这四拍。" : "长一点只把产地、配料和活动展开，还是这一条，不要改成报步骤。"}`}${revisionNote(desk) ? "用户在「这次要改的」里如果要求挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套上面的默认顺序把那句放回去。" : ""}
 
 不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。回购可以说。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
 
@@ -673,8 +699,8 @@ function applyVoiceBudget(plan, budget) {
   if (!plan.voice || !budget) return plan;
   plan.voice.budget = budget;
   if (budget.mode === "duration") {
-    const seconds = estimateVoiceSeconds(plan.voice.text);
-    plan.voice.seconds = round1(seconds);
+    const seconds = round1(estimateVoiceSeconds(plan.voice.text));
+    plan.voice.seconds = seconds;
     plan.voice.fit = seconds < budget.minSec ? "short" : seconds > budget.maxSec ? "long" : "ok";
     return plan;
   }
@@ -786,17 +812,19 @@ function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
 function voiceFixMessages(desk, messages, plan, budget, attempt) {
   const chars = plan.voice.chars;
   const byTime = budget.mode === "duration";
-  const seconds = byTime ? estimateVoiceSeconds(plan.voice.text) : 0;
+  const seconds = byTime ? round1(estimateVoiceSeconds(plan.voice.text)) : 0;
   const short = byTime ? seconds < budget.minSec : chars < budget.min;
   const diff = byTime
     ? Math.max(1, Math.round(Math.abs(budget.targetSec - seconds) / VOICE_TIMING.secPerSyllable))
     : short
       ? budget.target - chars
       : chars - budget.target;
-  const timeNote = byTime ? `读完估计要 ${round1(seconds)} 秒，目标是 ${budget.targetSec} 秒。` : "";
+  const timeNote = byTime ? `读完估计要 ${seconds} 秒，目标是 ${budget.targetSec} 秒。` : "";
   const how = short
     ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的发现、回购、味道、产地配料或收尾说得更具体一点，或者补一句同一条口播里接得上的感受。不要另起一条，不要重复前面的句子。`
-    : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
+    : byTime
+      ? `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。先看是不是「！」「～」和逗号停顿太多：去掉多余的拖音和加重，留下至少一处「！」和一处「～」。还长就删重复的意思和可有可无的话，留下原来的口气和顺序。`
+      : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
   const beats = (plan.beats || [])
     .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
     .join("\n");
@@ -805,7 +833,7 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
     messages[0],
     {
       role: "user",
-      content: withAppendix(`下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。
+      content: withAppendix(`${byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
 
 产品：${desk.name}（${desk.category}）
 卖点：${desk.sellingPoint}
@@ -820,7 +848,7 @@ ${beats}
 只数汉字和数字，标点不算。${budget.relative ? `用户要求在重新生成前那条配音（${budget.relative.base} 个字）的基础上${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`} 个字，也就是 ${budget.target} 个字` : budget.requested ? `用户要求写 ${budget.target} 个字` : byTime ? `${budget.sec} 秒的片子，朗读要接近 ${budget.sec} 秒，估出来在 ${budget.minSec} 到 ${budget.maxSec} 秒之间` : `${budget.sec} 秒要写 ${budget.target} 个字`}${byTime ? "" : `，必须落在 ${budget.min} 到 ${budget.max}`}。
 ${how}
 不要用「然后、其实、就是」灌字。材料里没有的配料、功效、价格、销量、活动不要编。
-保留原来的口播写法和口气：用「我」，「！」和「～」都要留着，标点不要删。画面、时间和镜头顺序不要改，只把每一段配音跟着改。封面、发布、合规照原样保留。${note ? `\n用户这次要改的：${note}` : ""}
+保留原来的口播写法和口气：用「我」，「！」和「～」都要留着${byTime ? (short ? "" : "，但不要堆太多。可以去掉多余的「～」「！」和逗号，把停顿减下来") : "，标点不要删"}。画面、时间和镜头顺序不要改，只把每一段配音跟着改。封面、发布、合规照原样保留。${note ? `\n用户这次要改的：${note}` : ""}
 ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、「～」的停顿和拖音要算进去，不在 ${budget.minSec} 到 ${budget.maxSec} 秒之间就再改。` : `写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。`}这是第 ${attempt} 次改字数。
 
 输出格式必须是：
@@ -843,7 +871,7 @@ ${(plan.compliance || []).map((item) => `- ${item}`).join("\n") || "- 包装上�
 
 function voiceMissDistance(plan, budget) {
   if (budget.mode === "duration") {
-    const seconds = estimateVoiceSeconds(plan.voice.text);
+    const seconds = round1(estimateVoiceSeconds(plan.voice.text));
     if (seconds < budget.minSec) return budget.minSec - seconds;
     if (seconds > budget.maxSec) return seconds - budget.maxSec;
     return 0;

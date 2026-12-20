@@ -29,8 +29,24 @@ const llm = await loadShared("llm.js");
 const providers = await loadShared("providers.js");
 
 export async function runDeskFromBody({ body, settings, complete, llmStore }) {
+  const first = await runDeskOnce({ body, settings, complete, llmStore });
+  // 上次失败的模型结果如果还在缓存里，再点生成会原样失败。不合格时跳过缓存再跑一轮。
+  if (
+    first.status === 400 &&
+    body?.force !== true &&
+    !complete &&
+    llmStore &&
+    /这次没有保存/.test(String(first.json?.error || ""))
+  ) {
+    return runDeskOnce({ body: { ...body, force: true }, settings, complete, llmStore });
+  }
+  return first;
+}
+
+async function runDeskOnce({ body, settings, complete, llmStore }) {
   const prefs = settings && typeof settings === "object" ? settings : {};
   let run = complete;
+  const pendingCache = [];
   if (!run) {
     const apiBaseUrl = providers.resolveApiBaseUrl(prefs);
     const apiKey = String(prefs.apiKey || "").trim();
@@ -42,15 +58,23 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       };
     }
     const force = body?.force === true;
+    const cacheStore = llmStore
+      ? {
+          get: (key) => llmStore.get(key),
+          put: (key, value) => {
+            pendingCache.push([key, value]);
+          },
+        }
+      : null;
     run = (messages) =>
       llm.chatCompletions({
         apiBaseUrl,
         apiKey,
         model,
-        temperature: force ? 0.9 : 0.4,
+        temperature: force && !String(body?.extraPrompt || "").trim() ? 0.9 : 0.4,
         maxTokens: 2000,
         messages,
-        cache: llmStore ? { store: llmStore, force } : undefined,
+        cache: cacheStore ? { store: cacheStore, force } : undefined,
       });
   }
   try {
@@ -95,6 +119,9 @@ export async function runDeskFromBody({ body, settings, complete, llmStore }) {
       knowledge: known,
       complete: run,
     });
+    if (llmStore) {
+      for (const [key, value] of pendingCache) await llmStore.put(key, value);
+    }
     return { status: 200, json: { ok: true, result } };
   } catch (error) {
     if (error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT") {
