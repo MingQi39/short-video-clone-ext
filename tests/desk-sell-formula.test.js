@@ -1,9 +1,21 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildDeskPlanMessages, countVoiceChars, createDeskPlan } from "../shared/desk-plan.js";
+import { buildDeskPlanMessages, countVoiceChars, createDeskPlan, writingRequestMiss } from "../shared/desk-plan.js";
 
-const FORMULA = "我要是不把它卖爆，我都对不起商家给我的价格";
+const LOCKED_LINE = "我要是不把它卖爆，我都对不起商家给我的价格";
 const all = (messages) => messages.map((m) => m.content).join("\n");
+
+function assertFormulaLogic(text) {
+  assert.ok(text.includes("高优先级指的是这套结构逻辑"));
+  assert.ok(text.includes("价格好到这个程度"));
+  assert.ok(text.includes("便宜得不像话"));
+  assert.ok(text.includes("结尾的逻辑：产品的使用场景"));
+  assert.ok(text.includes("原话和句式每次都要换"));
+  assert.ok(text.includes("优先级高于其他写法"));
+  assert.equal(text.includes(LOCKED_LINE), false);
+  assert.equal(text.includes("意思不能换，也不能换成别的开头"), false);
+  assert.equal(text.includes("跟白给的一样"), false);
+}
 
 const voice = { category: "饮品", name: "阿克苏苹果汁", sellingPoint: "配料只有苹果", durationSec: 18, form: "voice" };
 const snack = { category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 18, form: "voice" };
@@ -48,42 +60,102 @@ function recorder(outputs) {
 }
 
 describe("高优先级带货公式", () => {
-  it("零食、饮品首次生成的提示词都带公式", () => {
-    for (const input of [voice, snack]) {
-      const text = all(buildDeskPlanMessages(input));
-      assert.ok(text.includes(FORMULA));
-      assert.ok(text.includes("跟白给的一样"));
-      assert.ok(text.includes("结尾文案公式：产品的使用场景"));
-      assert.ok(text.includes("优先级高于其他写法"));
-    }
+  it("零食、饮品首次生成的提示词带结构逻辑，不锁原话", () => {
+    for (const input of [voice, snack]) assertFormulaLogic(all(buildDeskPlanMessages(input)));
   });
 
-  it("只展示也带公式", () => {
-    assert.ok(all(buildDeskPlanMessages(show)).includes(FORMULA));
+  it("只展示也带结构逻辑，不锁原话", () => {
+    assertFormulaLogic(all(buildDeskPlanMessages(show)));
   });
 
-  it("重新生成、基于历史版本、写了修改要求时仍带公式", () => {
-    const regen = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版配音。" }));
-    assert.ok(regen.includes(FORMULA));
+  it("重新生成、基于历史版本、写了修改要求时仍带结构逻辑", () => {
+    assertFormulaLogic(all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版配音。" })));
     const edit = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版配音。", extraPrompt: "结尾换一种说法" }));
-    assert.ok(edit.includes(FORMULA));
-    const based = all(buildDeskPlanMessages({
+    assert.ok(edit.includes("高优先级指的是这套结构逻辑"));
+    assert.ok(edit.includes("便宜得不像话"));
+    assert.ok(edit.includes("没提到的开头和句子保留"));
+    assert.equal(edit.includes(LOCKED_LINE), false);
+    assertFormulaLogic(all(buildDeskPlanMessages({
       ...voice,
       basedOnVersion: true,
       previousPlan: { form: "voice", beats: [{ time: "0–18秒", visual: "画面", spoken: "旧配音" }], voice: { text: "旧配音" }, cover: { line: "苹果汁" } },
-    }));
-    assert.ok(based.includes(FORMULA));
+    })));
   });
 
-  it("知识库为空或不带这条笔记时，公式仍在提示词里", () => {
-    assert.ok(all(buildDeskPlanMessages({ ...voice, knowledge: "" })).includes(FORMULA));
-    assert.ok(all(buildDeskPlanMessages({ ...voice, knowledge: "### 别的笔记\n内容" })).includes(FORMULA));
+  it("知识库为空或不带这条笔记时，结构逻辑仍在提示词里", () => {
+    assertFormulaLogic(all(buildDeskPlanMessages({ ...voice, knowledge: "" })));
+    assertFormulaLogic(all(buildDeskPlanMessages({ ...voice, knowledge: "### 别的笔记\n内容" })));
+  });
+
+  it("事实里要求第一句短、不要逗号、把内容放到前面时，不再锁死原来的开头", () => {
+    const request = "第一句短点，就一句不要有逗号，十来块到手十瓶和配料表都放在前面说";
+    const text = all(buildDeskPlanMessages({ ...voice, visibleFacts: request }));
+    assert.ok(text.includes(request));
+    assert.ok(text.includes("开头和顺序按用户这次写的要求"));
+    assert.equal(text.includes("意思不能换，也不能换成别的开头"), false);
+    assert.equal(
+      writingRequestMiss({ ...voice, visibleFacts: request }, "我要是不把它卖爆，都对不起商家给我的价格！十来块到手十瓶，跟白给的一样！"),
+      "第一句里还有逗号。你要求第一句就一句，不要逗号。"
+    );
+    assert.equal(writingRequestMiss({ ...voice, visibleFacts: request }, "十来块到手十瓶！配料表干净，酸甜是凤梨本身的～"), "");
+    assert.equal(
+      writingRequestMiss({ ...voice, visibleFacts: request }, "十来块到手十瓶！跟白给的一样！配料表干净，酸甜是凤梨本身的～"),
+      "「配料表」没有放在前面说。"
+    );
+  });
+
+  it("要求某句放在第二句、后面再说指定内容时，放在第一句就不算做到", () => {
+    const request = "十来块到手十瓶！放在第二句话，然后说一下是100%凤梨汁";
+    const text = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版。", extraPrompt: request }));
+    assert.ok(text.includes(request));
+    assert.ok(text.includes("开头和顺序按用户这次写的要求"));
+    assert.ok(text.includes("第2句必须是「十来块到手十瓶」"));
+    assert.ok(text.includes("第2句的下一句必须接着说「100%凤梨汁」"));
+    assert.equal(text.includes("意思不能换，也不能换成别的开头"), false);
+    assert.equal(
+      writingRequestMiss(
+        { ...voice, extraPrompt: request },
+        "十来块到手十瓶！配料表也干净。这是100%凤梨汁！我本来随手拿的，喝完还想再买～"
+      ),
+      "「十来块到手十瓶」没有放在第2句。"
+    );
+    assert.equal(
+      writingRequestMiss(
+        { ...voice, extraPrompt: request },
+        "这盒我先拆开看看！十来块到手十瓶！这是100%凤梨汁！配料表也干净～"
+      ),
+      ""
+    );
+    assert.equal(
+      writingRequestMiss(
+        { ...voice, extraPrompt: request },
+        "这盒我先拆开看看！十来块到手十瓶！配料表也干净。这是100%凤梨汁！"
+      ),
+      "第2句后面没有接着说「100%凤梨汁」。"
+    );
   });
 
   it("用户明确要随拍开头时，开头让给随拍，中间和结尾仍按公式", () => {
     const text = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版。", extraPrompt: "开头用随拍那种低价买来的写法" }));
     assert.ok(text.includes("开头按用户这次写的随拍开头"));
-    assert.ok(text.includes("跟白给的一样"));
+    assert.ok(text.includes("便宜得不像话"));
+    assert.equal(text.includes(LOCKED_LINE), false);
+  });
+
+  it("结果没按事实里的写法要求时，会再改一次，仍不对就不保存", async () => {
+    const request = "第一句短点，就一句不要有逗号，十来块到手十瓶和配料表都放在前面说";
+    const ignored = "我要是不把它卖爆，都对不起商家给我的价格！" + han(88);
+    const followed = "十来块到手十瓶！配料表干净！" + han(94);
+    const model = recorder([voiceOut(ignored), voiceOut(followed)]);
+    const plan = await createDeskPlan({ ...voice, visibleFacts: request, complete: model });
+    assert.ok(model.calls.length >= 2);
+    assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
+    assert.equal(plan.voice.text, followed);
+    const stuck = recorder([voiceOut(ignored)]);
+    await assert.rejects(
+      () => createDeskPlan({ ...voice, visibleFacts: request, complete: stuck }),
+      /没有按你写的要求生成/
+    );
   });
 
   it("配音字数不对的改写请求仍带公式", async () => {
@@ -91,7 +163,7 @@ describe("高优先级带货公式", () => {
     await createDeskPlan({ ...voice, complete: model });
     assert.ok(model.calls.length >= 2);
     assert.ok(all(model.calls[1]).includes("朗读时长不对"));
-    assert.ok(all(model.calls[1]).includes(FORMULA));
+    assertFormulaLogic(all(model.calls[1]));
   });
 
   it("分镜时间不对的改写请求仍带公式，只展示也一样", async () => {
@@ -99,6 +171,6 @@ describe("高优先级带货公式", () => {
     await createDeskPlan({ ...show, complete: model });
     assert.ok(model.calls.length >= 2);
     assert.ok(all(model.calls[1]).includes("分镜的时间没有对上"));
-    assert.ok(all(model.calls[1]).includes(FORMULA));
+    assertFormulaLogic(all(model.calls[1]));
   });
 });

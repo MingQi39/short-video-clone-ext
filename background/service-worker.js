@@ -34,11 +34,11 @@ async function knowledgeBrief(settings, payload) {
   const cfg = validateSyncConfig(settings);
   if (!cfg.ok) return "";
   try {
-    const res = await fetch(`${cfg.baseUrl}/v1/knowledge`, {
+    const res = await fetch(`${cfg.baseUrl}/v1/knowledge?use=generate`, {
       headers: { Authorization: `Bearer ${cfg.token}`, Accept: "application/json" },
     });
     const json = await res.json();
-    if (!res.ok || !json?.ok) return "";
+    if (!res.ok || !json?.ok) return { brief: "", voiceStyles: {} };
     const cards = selectKnowledgeCards(json.cards, {
       category: payload?.category,
       query: knowledgeQuery(payload),
@@ -50,9 +50,12 @@ async function knowledgeBrief(settings, payload) {
       { category: payload?.category }
     );
     const titles = new Set(cards.map((card) => card.title));
-    return buildKnowledgeBrief(cards.concat(learned.filter((card) => !titles.has(card.title))));
+    return {
+      brief: buildKnowledgeBrief(cards.concat(learned.filter((card) => !titles.has(card.title)))),
+      voiceStyles: json.voiceStyles && typeof json.voiceStyles === "object" ? json.voiceStyles : {},
+    };
   } catch {
-    return "";
+    return { brief: "", voiceStyles: {} };
   }
 }
 
@@ -140,9 +143,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     }
     if (msg?.type === MSG.DESK_PLAN) {
       const known = await knowledgeBrief(settings, msg.payload);
-      const storedStyles = await chrome.storage.local.get("voiceStyles");
       const style = voiceStyleBlock({
-        styles: storedStyles.voiceStyles,
+        styles: known.voiceStyles,
         category: msg.payload?.category,
         form: msg.payload?.form,
       });
@@ -154,7 +156,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         form: msg.payload?.form,
         visibleFacts: msg.payload?.visibleFacts,
         shots: msg.payload?.shots,
-        knowledge: [style, known].filter(Boolean).join("\n\n"),
+        knowledge: [style, known.brief].filter(Boolean).join("\n\n"),
         complete: chatFrom(settings, 0.4),
       });
       return { ok: true, result };

@@ -3,7 +3,7 @@ id: script-wash
 layer: note
 niche: [零食, 饮品]
 status: confirmed
-topics: [脚本, 洗稿, 文案, 卖点, 开头]
+topics: [洗稿]
 source: 用户笔记
 ---
 

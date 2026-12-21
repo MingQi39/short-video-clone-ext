@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { askConfirm } from "../confirm.jsx";
 import { scriptFromCaptionFile, snapshotPayload } from "../../../shared/experience.js";
 import {
   findReviewForPlan,
@@ -207,7 +208,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
   ) : null;
 
   async function removeReview(id) {
-    if (!window.confirm("确定删除这条分析记录？删除后不能恢复。")) return;
+    if (!(await askConfirm("确定删除这条分析记录？删除后不能恢复。"))) return;
     setBusy(true);
     try { await saveSnapshot({ postReviews: reviews.filter((item) => item.id !== id) }); notify?.("已删除"); setMode("list"); }
     catch (error) { setNote(error.message || "没删掉"); } finally { setBusy(false); }
@@ -298,7 +299,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         <h2 className="section-title">发布后分析</h2>
         <p className="hint">各项都可选。先留下也可以，之后再补。补传后不会自动重做，需再点分析。</p>
         {plans.length && !useManual ? (
-          <label className="field">已发布脚本<select value={selectedPlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="">请选择</option>{plans.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.category}</option>)}</select></label>
+          <label className="field">已发布脚本<select value={selectedPlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="">请选择</option>{plans.map((item) => <option key={item.id} value={item.id}>{[item.name, item.cover?.line, item.durationSec ? item.durationSec + "秒" : ""].filter(Boolean).join(" · ")}</option>)}</select></label>
         ) : null}
         <div className="field">
           <span>{plans.length ? "没有对应的已发布脚本时，可以粘贴脚本" : "没有已发布脚本，直接粘贴脚本"}</span>

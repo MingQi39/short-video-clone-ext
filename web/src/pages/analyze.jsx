@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { askConfirm } from "../confirm.jsx";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { fileToWavBase64 } from "../wav.js";
 
@@ -164,7 +165,7 @@ export function AnalysisPage({ item, notify, onDelete }) {
       ) : null}
       <div className="duration">
         <button type="button" className="secondary" onClick={() => copyAnalysis(item, notify)}>复制分析</button>
-        <button type="button" className="text-btn" onClick={() => { if (window.confirm("确定删除这条分析？删除后不能恢复。")) onDelete?.(); }}>删除</button>
+        <button type="button" className="text-btn" onClick={async () => { if (await askConfirm("确定删除这条分析？删除后不能恢复。")) onDelete?.(); }}>删除</button>
       </div>
     </article>
   );

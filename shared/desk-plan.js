@@ -78,9 +78,10 @@ function baseVersionBlock(desk) {
   const note = String(desk.extraPrompt || "").trim();
   const lines = ["## 所选历史版本（这次的底稿）", "## 画面", beatsText(prev, voice)];
   if (voice) lines.push("", "## 配音", "全文：" + (prev.voice?.text || ""));
-  lines.push("", planTail({ ...prev, compliance: prev.compliance }));
+  lines.push("", planTail({ ...prev, compliance: prev.compliance }, { cover: !voice }));
+  const kept = voice ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、配音、封面、标题、简介和话题";
   const how = note
-    ? "用户在「这次要改的」里写了要求。只改要求里说到的地方，要求里没提到的分镜、画面、配音、封面、标题、简介和话题，尽量保留这一版原来的写法，不要整条换成另一种说法。"
+    ? "用户在「这次要改的」里写了要求。只改要求里说到的地方，要求里没提到的" + kept + "，尽量保留这一版原来的写法，不要整条换成另一种说法。"
     : "用户这次没有写修改要求。可以在这一版的基础上重写，但底稿必须是上面这一版，不要拿别的版本当底稿。";
   return lines.join("\n") + "\n\n这次生成是在上面这一版历史版本的基础上，按「这次要改的」来修改。" + how + "字数、时长和分镜时间仍按上面的规定。";
 }
@@ -118,8 +119,13 @@ export function voiceBudget(durationSec) {
   return { sec, target, min: Math.max(1, target - 2), max: target + 2 };
 }
 
+/** 字幕换色标记。念的时候没有这些字，字数和时长都不算进去。 */
+export function stripVoiceColor(text) {
+  return String(text || "").replace(/\{(?:\/)?[黄红]\}/g, "");
+}
+
 export function countVoiceChars(text) {
-  const matched = String(text || "").match(/[\p{Script=Han}\p{N}]/gu);
+  const matched = stripVoiceColor(text).match(/[\p{Script=Han}\p{N}]/gu);
   return matched ? matched.length : 0;
 }
 
@@ -212,7 +218,7 @@ function latinSyllables(word) {
 
 /** 把配音按读出来的样子算音节数，并累计标点的停顿或拖音秒数。 */
 export function voiceSyllables(text) {
-  const src = String(text || "");
+  const src = stripVoiceColor(text);
   let syllables = 0;
   let pauseSec = 0;
   const han = /\p{Script=Han}/u;
@@ -395,29 +401,29 @@ function voiceShotOrder(desk) {
   if (desk.shots?.length) {
     return `${customShotList(desk)}
 画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。
-配音跟着这些镜头往下说，连成一条安利。哪一镜适合说发现、回购、味道或收尾，就在那一镜说，不要为了套固定四拍而改镜头。`;
+配音跟着这些镜头往下说，连成一条。说什么按下面的带货公式，不要为了套「发现、回购、叫人试」而改镜头。`;
   }
   const drink = desk.category === "饮品";
   const open = drink ? "拉开、倒出，或罐口、瓶口冒泡" : "撕开、拉丝或掉渣";
   const taste = drink ? "沿杯壁倒入，液面升起、气泡或杯壁水珠" : "断面、颗粒，或咬下一口";
   const hold = drink ? "手扶这一罐、这一袋或整箱" : "手持这一包";
-  const shared = "画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。";
+  const shared = "画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。配音连成一条，说什么只按下面的带货公式。";
   const sec = desk.durationSec;
   if (sec <= 18) {
     return `写 4 段，时间铺满 ${sec} 秒。${shared}
-1. 0–2秒：${open}。配音是自己怎么发现的，加上一句好不好喝、好不好吃。
-2. 卖点：包装上的字、配料或产地停够看清。配音说自己还会不会再买。
-3. 味道：${taste}。配音说闻起来、入口、像在吃什么。
-4. 收尾：${hold}。配音叫没喝过的人试一次。`;
+1. 0–2秒：${open}。
+2. 卖点：包装上的字、配料或产地停够看清。
+3. 味道：${taste}。
+4. 收尾：${hold}。`;
   }
   return `写 6 到 8 段，时间铺满 ${sec} 秒。${shared}
-1. 0–2秒：${open}。配音是自己怎么发现的，加上一句好不好喝、好不好吃。
-2. 产品在手里转一下，或整箱、整包露出来。配音说自己会不会继续买。
-3. 产地或做法：包装上相应的字停清楚。配音把这件事说进味道里。
+1. 0–2秒：${open}。
+2. 产品在手里转一下，或整箱、整包露出来。
+3. 产地或做法：包装上相应的字停清楚。
 4. 配料或数量：配料表或规格停清楚。只说材料里有的。
-5. 味道：${taste}。配音说气味和入口。
-6. 再近一点看液面、断面、挂壁或果肉感。配音用一个比喻把味道说完。
-7. 收尾：${hold}。材料里有价格或活动才说抓紧，没有就收到再买一份。`;
+5. 味道：${taste}。
+6. 再近一点看液面、断面、挂壁或果肉感。
+7. 收尾：${hold}。材料里有价格或活动，画面可以停在价格上；没有就停在使用场景。`;
 }
 
 function revisionNote(desk) {
@@ -439,11 +445,12 @@ function revisionBlock(desk) {
   if (!note) return "";
   const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}`;
   if (editingPrevious(desk)) {
+    const kept = desk.form === "voice" ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、配音、封面、标题、简介和话题";
     return `
 ## 这次要改的
-下面是用户对当前这一版的修改要求。只改要求里说到的地方。要求里没提到的分镜、画面、配音、封面、标题、简介和话题，尽量保留原来的写法，不要整条换成另一种说法。
+下面是用户对当前这一版的修改要求。只改要求里说到的地方。要求里没提到的${kept}，尽量保留原来的写法，不要整条换成另一种说法。
 ${note}
-用户要求和上面的默认配音顺序、换说法规则冲突时，以用户这次的要求为准。没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+用户要求和带货公式冲突时，以用户这次的要求为准。没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
   }
   return `
 ## 这次重写
@@ -476,37 +483,174 @@ ${prev}
 ${prev}
 这一版不要复述上一版的开头、比喻和最后一句。事实可以还在，说法要换。`
     : "";
-  return `每条都要像换了一个人在说。顺序可以是发现、回购、味道、叫人试，但句子不能套同一套。
-不要用这些原话：居然现在才喝到、好喝得离谱、像生啃、没喝过的先试试、这个味道我记住了、天啊、天！
-开头从这几样里挑一种，而且不要总挑同一种：先骂自己发现得晚、先说一口的感觉、先说配料干净、先说价格或数量。结尾换一种收法，不要每条都叫人试一罐。
-示范句只说明一口气和标点，禁止把示范句换个产品再写一遍。${previous}`;
+  return `每条都要像换了一个人在说。句子不能套同一套，开头、便宜的感觉和收尾都换说法。不要从固定的几种开头里挑。
+不要用这些原话：居然现在才喝到、好喝得离谱、像生啃、没喝过的先试试、这个味道我记住了、天啊、天！、随手拆了一罐、一口就停不下来、我随手拆的。${previous}`;
 }
 
-/**
- * 用户指定的高优先级带货公式。首次生成、重新生成、只展示、基于历史版本，
- * 以及改字数、改分镜时间的重试，都直接写进提示词，不依赖知识库按话题检索。
- */
 function wantsSuipaiOpening(desk) {
-  const note = String(desk?.extraPrompt || "");
+  const note = userWritingRequest(desk);
   return /随拍|低价买来|很便宜买|没抱多大希望/.test(note);
 }
 
+/** 「这次要改的」，以及写在其他事实里的写法要求。事实栏里的改稿要求也算用户要求。 */
+export function userWritingRequest(desk) {
+  const extra = String(desk?.extraPrompt || "").trim();
+  const facts = String(desk?.visibleFacts || "").trim();
+  const looksLikeOrder = /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说/;
+  const parts = [];
+  if (extra) parts.push(extra);
+  if (facts && looksLikeOrder.test(facts)) parts.push(facts);
+  return parts.join("\n");
+}
+
+function userOverridesOpening(desk) {
+  return /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说/.test(userWritingRequest(desk));
+}
+
+function firstSpokenSentence(text) {
+  return spokenSentences(text)[0] || "";
+}
+
+function spokenSentences(text) {
+  return String(text || "")
+    .split(/[！!。？?\n]/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function plainSpoken(text) {
+  return String(text || "").replace(/[！!。？?，,、\s]/g, "");
+}
+
+function sentenceNumber(raw) {
+  const map = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  if (/^\d+$/.test(raw)) return Number(raw);
+  return map[raw] || 0;
+}
+
+/** 「某句放在第二句话，然后说一下……」 */
+function placedSentenceRequest(note) {
+  const match = String(note || "").match(/(.+?)[！!。]?\s*放在第([一二三四五六七八九十两\d]+)句话?/);
+  if (!match) return null;
+  const line = match[1].replace(/^[把将]\s*/, "").split(/[，,。]/).pop().trim();
+  const index = sentenceNumber(match[2]);
+  if (!line || !index) return null;
+  const afterMatch = String(note || "").match(/(?:然后说|接着说)(?:一下)?(.+)$/);
+  const after = afterMatch ? afterMatch[1].replace(/^[是的\s]+/, "").trim() : "";
+  return { line, index, after };
+}
+
+function mentionsFollowup(sentence, after) {
+  const want = plainSpoken(after);
+  const got = plainSpoken(sentence);
+  if (!want || !got) return false;
+  if (got.includes(want)) return true;
+  const juice = want.match(/100[%％]?(.+汁)|百分之?百(.+汁)/);
+  if (juice) {
+    const name = juice[1] || juice[2] || "";
+    const hasJuice = name ? got.includes(name) : /汁/.test(got);
+    const hasFull = /100|百分之?百|百分百/.test(got);
+    return hasJuice && hasFull;
+  }
+  return false;
+}
+
+/** 这次有没有写下要核对的开头、逗号或先后顺序。 */
+export function writingRequestChecked(desk) {
+  return userOverridesOpening(desk);
+}
+
+/** 用户写了开头、逗号或先后顺序时，结果有没有照做。没写这类要求就返回空。 */
+export function writingRequestMiss(desk, voiceText) {
+  const note = userWritingRequest(desk);
+  const text = String(voiceText || "").trim();
+  if (!note || !text) return "";
+  const first = firstSpokenSentence(text);
+  if (/不要有逗号|不要逗号|就一句/.test(note) && /[，,]/.test(first)) {
+    return "第一句里还有逗号。你要求第一句就一句，不要逗号。";
+  }
+  if (/短点|短一点|变成一句话/.test(note) && /我要是不把它卖爆/.test(first)) {
+    return "第一句还是原来那句长开头。你要求第一句短一点。";
+  }
+  if (/放在前面/.test(note) && /^我要是不把它卖爆/.test(text)) {
+    return "开头还是原来那句，你要求放到前面的内容没有先说。";
+  }
+  if (/放在前面/.test(note)) {
+    const named = note.split(/放在前面/)[0].split(/[，,。]/).pop() || "";
+    const items = named
+      .replace(/都$/, "")
+      .split(/和|、/)
+      .map((item) => item.trim())
+      .filter((item) => item.length >= 2 && item.length <= 16);
+    const head = text.split(/[！!。？?\n]/).slice(0, 2).join("！");
+    const late = items.find((item) => !head.includes(item) && !(item.includes("配料") && head.includes("配料")));
+    if (late) return "「" + late + "」没有放在前面说。";
+  }
+  const placed = placedSentenceRequest(note);
+  if (placed) {
+    const sentences = spokenSentences(text);
+    const target = sentences[placed.index - 1] || "";
+    if (!plainSpoken(target).includes(plainSpoken(placed.line))) {
+      return "「" + placed.line + "」没有放在第" + placed.index + "句。";
+    }
+    if (placed.after) {
+      const next = sentences[placed.index] || "";
+      if (!mentionsFollowup(next, placed.after)) {
+        return "第" + placed.index + "句后面没有接着说「" + placed.after + "」。";
+      }
+    }
+  }
+  return "";
+}
+
+function writingRequestBlock(desk) {
+  const note = userWritingRequest(desk);
+  if (!note) return "";
+  const placed = placedSentenceRequest(note);
+  const order = placed
+    ? `\n第${placed.index}句必须是「${placed.line}」，不要把这句提前到第${placed.index}句前面。${placed.after ? `第${placed.index}句的下一句必须接着说「${placed.after}」。` : ""}`
+    : "";
+  return `## 这次的写法要求
+${note}
+这段是用户对这条脚本怎么写的要求。和下面的带货公式冲突时，按这段要求写，不要改回去。${order}`;
+}
+
+/**
+ * 高优先级带货公式。写进提示词的是三段结构逻辑，不是某一句原话。
+ * 首次生成、重新生成、只展示、基于历史版本，以及改字数、改分镜时间的重试都带上。
+ * 不依赖知识库按话题检索。
+ */
 function sellingFormulaBlock(desk) {
   const show = desk.form !== "voice";
+  const editing = editingPrevious(desk);
   const opening = wantsSuipaiOpening(desk)
-    ? "用户这次明确要随拍的开头（低价买来，加上超预期的结果）。只有这一次，开头按用户这次写的随拍开头，不要改成下面这句。中间和结尾仍按下面的公式。"
-    : "开头文案公式：我要是不把它卖爆，我都对不起商家给我的价格。可以带口语语气词，也可以把「商家」换成材料里出现的具体称呼，但意思不能换，也不能换成别的开头。";
+    ? "用户这次明确要随拍的开头（低价买来，加上超预期的结果）。只有这一次，开头按用户这次写的随拍开头。中间和结尾仍按下面的逻辑，说法另写。"
+    : userOverridesOpening(desk)
+      ? "用户这次写了第一句、第几句、开头或先后顺序。开头和顺序按用户这次写的要求。用户要求第一句短、不要逗号，把某句放到前面，或把某句放在第几句、后面接着说什么时，以用户这次写的为准。没写到的部分仍按下面的逻辑，不要写回同一句原话。"
+      : editing
+        ? "用户这次是在改上一版。只改要求里说到的地方，没提到的开头和句子保留，不要为了套下面的逻辑改写法。"
+        : "开头的逻辑：价格好到这个程度，不把它卖出去就觉得对不起给这个价的人。人可以是商家，也可以是材料里出现的具体称呼。每次换一句、换一种句式。不要用同一句原话，也不要只在同一句上加语气词或换个称呼。";
   const where = show
-    ? "只展示没有配音。封面主文案仍只写产品短名称，不要把这套公式整句写进封面。这条片子的画面顺序和发布里的简介要按这套公式过一遍：开头对应不卖爆就对不起价格的意思，中间是数量、跟白给的一样、卖点和体验，结尾落到使用场景。"
-    : "这套公式写进配音，从开头到结尾按这个顺序走。每一段配音按它在这条口播里的位置接着说。";
+    ? "只展示没有配音。封面主文案仍只写产品短名称，不要把这套逻辑写成一整句封面。画面顺序和发布里的简介按这个顺序过一遍：开头是价格好到不卖就亏心，中间是数量、便宜感、卖点和体验，结尾落到使用场景。说法每次换。"
+    : editing
+      ? "改配音里用户点到的地方。没点到的句子保留，画面顺序也不要为了公式重排。"
+      : "这套逻辑写进配音，从开头到结尾按这个顺序走。画面按上面的镜头拍，配音接着上一段说，不要改去念镜头动作。每条换说法、换句式。";
+  const lead = editing
+    ? "高优先级指的是这套结构逻辑优先，不是把某一句原话或同一种句式每次都写进去。它的优先级高于其他写法。这次是在改上一版：要求里说到的按用户的要求，没说到的句子保留。不要再套「怎么发现的、好不好吃、还会不会买、叫人试」。"
+    : "高优先级指的是这套结构逻辑优先，不是把某一句原话或同一种句式每次都写进去。它的优先级高于其他写法。不要再套「怎么发现的、好不好吃、还会不会买、叫人试」这套旧顺序。只有用户在这次修改要求里明确要随拍开头，或明确要求改第一句、开头、逗号或先后顺序时，要求里说到的按用户的要求，没说到的部分仍按这套逻辑。原话和句式每次都要换。";
+  const tail = userOverridesOpening(desk)
+    ? "用户这次已经要求改开头或顺序，凑字数、凑时长或改分镜时间时，也不要把开头改回用户没要求的那句，也不要把用户要求放到前面的内容再挪回去。"
+    : editing
+      ? "凑字数、凑时长或改分镜时间时，也不要改写用户没要求动的句子。"
+      : "为了凑字数、凑时长或改分镜时间，也不要丢掉开头、中间、结尾这三段的意思和顺序。说法可以换，顺序不要打乱。";
   return `## 高优先级带货公式
-以后生成的脚本都要先过这套公式。它的优先级高于其他写法，包括上面的默认配音顺序、开头换说法，以及「低价买来加超预期的结果」那条随拍开头。两套开头冲突时，用这套公式，除非用户在这次修改要求里明确要随拍开头。用户这次写了修改要求时，要求里没说到的部分仍按这套公式。
+${lead}
 ${opening}
-中间按公式：多少数量的产品，加上「跟白给的一样」，再加上产品的卖点，再加上产品的使用体验。数量只写材料里有的规格或数量；材料没写数量时，用「这一箱」「这一包」这类看得见的说法，不要编数量。卖点和体验只用材料里有的。
-结尾文案公式：产品的使用场景。可以说平时什么时候、怎么用这个产品。
-例子里的乌龙茶、抽纸、百福园是别的品类，只学结构，不要把这些品名写进零食或饮品脚本，除非这个产品本身就是它。
+中间的逻辑：先说多少数量的产品，再说这个价便宜得不像话，再加上产品的卖点，再加上产品的使用体验。数量只写材料里有的规格或数量；材料没写数量时，用「这一箱」「这一包」这类看得见的说法，不要编数量。卖点和体验只用材料里有的。便宜的感觉每次换说法，不要总用同一句。
+结尾的逻辑：产品的使用场景。可以说平时什么时候、怎么用这个产品。收法每次换。
+别人的成片只学这三段怎么接，不要把别人的原话、句式和品名写进来。
 ${where}
-为了凑字数、凑时长或改分镜时间，也不要删掉这个开头、中间的顺序或结尾的使用场景。`;
+${tail}`;
 }
 
 function coverRule() {
@@ -559,6 +703,7 @@ ${shotOrder(desk)}
 画面上从头到尾只显示一条文案，不要给每一段再写脚本。${coverRule()}
 ${revisionBlock(desk)}
 ${baseVersionBlock(desk)}
+${writingRequestBlock(desk)}
 
 ${sellingFormulaBlock(desk)}
 发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
@@ -601,21 +746,20 @@ ${voiceShotOrder(desk)}
 
 每一段写这一镜里接着说的那句，连起来是一条口播，不要各讲各的。只数汉字和数字，标点不算。${countLine}少了不算写完，多了就删。不能只在第一段把话说完。
 
-标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，用在发现和叫人试。「～」是拖一下、语气软下来，用在还会买和味道说完的地方。逗号、句号照常用。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。封面不要加这些符号。
+标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，「～」是拖一下、语气软下来。放在这句真正想强调的地方，不要每条都放在同样的意思上。逗号、句号照常用。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。标题和简介不要加这些符号。
 
-${desk.shots?.length ? "配音一段接一段，连起来是一条口播，不要每镜各讲各的。" : `配音顺序就这一条：先发现有多好喝或多好吃，再说自己还会不会买，再把产地、做法、配料嵌进嘴里的感觉，最后叫人试。${desk.durationSec <= 18 ? "短片收成这四拍。" : "长一点只把产地、配料和活动展开，还是这一条，不要改成报步骤。"}`}${revisionNote(desk) ? "用户在「这次要改的」里如果要求挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套上面的默认顺序把那句放回去。" : ""}
+字幕颜色也写进每一段配音和全文，给剪字幕的人看哪里要换颜色。没包起来的是白字。只用这两种：{黄}价格、数量、规格、卖点词{/黄}，{红}反差、否定、最想让人记住的那一下{/红}。只包短词，不要整句涂色，每句最多两处，一条里黄和红都要有。标记不念出来，不算字。全文里某几个字是什么颜色，对应那一段配音里也是同样的颜色。标题、简介不要加这些标记。
 
-不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。回购可以说。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
+配音一段接一段，连起来是一条，不要每镜各讲各的。说的顺序只按下面的带货公式。${revisionNote(desk) ? "用户在「这次要改的」里如果要求挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套公式把那句放回去。" : ""}
 
-不好的配音：拉环一开，气泡先冒出来。包装上写着配料很干净。倒进杯子，搅一搅更顺口。
-标点示范：好喝！不涨价我还回购～入口像刚咬开，汁一下就出来了～
-这句只说明「！」和「～」怎么放，不学它的用词。${budget.mode === "duration" ? `时长只按上面的 ${budget.sec} 秒` : `字数只按上面的 ${budget.target} 个字`}。不要用「然后、其实、就是」灌字。事实换成上面这个产品。材料里没有的价格和功效，不要借这个句式编出来。
+不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
+
+不好的配音：拉环一开，气泡先冒出来。包装上写着配料很干净。倒进杯子，搅一搅更顺口。这些是报幕，不要学。${budget.mode === "duration" ? `时长只按上面的 ${budget.sec} 秒` : `字数只按上面的 ${budget.target} 个字`}。不要用「然后、其实、就是」灌字。事实换成上面这个产品。材料里没有的价格和功效，不要借句式编出来。
 
 ${variationBlock(desk)}
-
-${coverRule()}
 ${revisionBlock(desk)}
 ${baseVersionBlock(desk)}
+${writingRequestBlock(desk)}
 
 ${sellingFormulaBlock(desk)}
 发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
@@ -624,15 +768,10 @@ ${sellingFormulaBlock(desk)}
 - 0–2秒 | 画面动作 | 这一段配音
 ## 配音
 全文：
-## 封面
-主文案：
-为什么：
 ## 发布
 标题：
 简介：
-话题：
-## 合规
-- 一条一个需要核对包装的点；没有就写：包装上的字够用`,
+话题：`,
     },
   ];
 }
@@ -678,7 +817,7 @@ export function parseDeskPlan(raw, form) {
   const coverBlock = section(text, "封面");
   const line = coverBlock.match(/主文案\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
   const reason = coverBlock.match(/为什么\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
-  if (!line) fail("没有封面主文案", "BAD_OUTPUT");
+  if (!line && mode !== "voice") fail("没有封面主文案", "BAD_OUTPUT");
   const compliance = section(text, "合规")
     .split("\n")
     .map((item) => item.replace(/^[-*•]\s*/, "").trim())
@@ -758,18 +897,29 @@ function beatsText(plan, voice) {
     .join("\n");
 }
 
-function planTail(plan) {
-  return [
-    "## 封面",
-    "主文案：" + (plan.cover?.line || ""),
-    "为什么：" + (plan.cover?.reason || ""),
+function planTail(plan, options = {}) {
+  const cover = options.cover !== false;
+  const lines = [];
+  if (cover) {
+    lines.push(
+      "## 封面",
+      "主文案：" + (plan.cover?.line || ""),
+      "为什么：" + (plan.cover?.reason || ""),
+    );
+  }
+  lines.push(
     "## 发布",
     "标题：" + (plan.postTitle || ""),
     "简介：" + (plan.brief || ""),
     "话题：" + (plan.topics || ""),
-    "## 合规",
-    (plan.compliance || []).map((item) => "- " + item).join("\n") || "- 包装上的字够用",
-  ].join("\n");
+  );
+  if (cover) {
+    lines.push(
+      "## 合规",
+      (plan.compliance || []).map((item) => "- " + item).join("\n") || "- 包装上的字够用",
+    );
+  }
+  return lines.join("\n");
 }
 
 /** 一段分镜时间里的起止秒数。认不出两个数就返回空。 */
@@ -833,11 +983,48 @@ function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
     beatsText(plan, voice),
   ];
   if (voice) lines.push("", "## 配音", "全文：" + (plan.voice?.text || ""));
-  lines.push(voiceNote, "封面、发布、合规照原样保留。\n\n" + sellingFormulaBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
+  lines.push(voiceNote, (voice ? "发布照原样保留。" : "封面、发布、合规照原样保留。") + "\n\n" + writingRequestBlock(desk) + "\n\n" + sellingFormulaBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
   lines.push(voice ? "- 0–2秒 | 画面动作 | 这一段配音" : "- 0–2秒 | 画面动作");
   if (voice) lines.push("## 配音", "全文：");
-  lines.push(planTail(plan));
+  lines.push(planTail(plan, { cover: !voice }));
   return [messages[0], { role: "user", content: withAppendix(lines.join("\n"), messages) }];
+}
+
+function requestFixMessages(desk, messages, plan, miss, attempt) {
+  const beats = (plan.beats || [])
+    .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
+    .join("\n");
+  return [
+    messages[0],
+    {
+      role: "user",
+      content: withAppendix(`下面这条没有按用户写的要求生成，用不了。${miss}
+只改要求里说到的地方。用户要求第一句短、不要逗号，第一句就写成一句，句子里不要逗号。用户要求把某些内容放到前面，就先说那些，不要先说原来的固定开头。用户要求某句放在第几句，就只放在那一句，不要提前，也不要推后。用户要求这句后面接着说什么，下一句就说那件事。改完以后，后面的句子补回朗读时长，整条仍要落在所选秒数的合适范围。分镜时间保持能用。
+
+产品：${desk.name}（${desk.category}）
+
+## 画面
+${beats}
+
+## 配音
+全文：${plan.voice?.text || ""}
+
+${writingRequestBlock(desk)}
+
+${sellingFormulaBlock(desk)}
+这是第 ${attempt} 次按用户的要求改。
+
+输出格式必须是：
+## 画面
+- 0–2秒 | 画面动作 | 这一段配音
+## 配音
+全文：
+## 发布
+标题：${plan.postTitle || ""}
+简介：${plan.brief || ""}
+话题：${plan.topics || ""}`, messages),
+    },
+  ];
 }
 
 function voiceFixMessages(desk, messages, plan, budget, attempt) {
@@ -852,7 +1039,7 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
       : chars - budget.target;
   const timeNote = byTime ? `读完估计要 ${seconds} 秒，目标是 ${budget.targetSec} 秒。` : "";
   const how = short
-    ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的发现、回购、味道、产地配料或收尾说得更具体一点，或者补一句同一条口播里接得上的感受。不要另起一条，不要重复前面的句子。`
+    ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的数量、便宜感、卖点、体验或使用场景说得更具体一点，或者补一句同一条里接得上的感受。不要另起一条，不要重复前面的句子，也不要补进禁掉的原话。`
     : byTime
       ? `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。先看是不是「！」「～」和逗号停顿太多：去掉多余的拖音和加重，留下至少一处「！」和一处「～」。还长就删重复的意思和可有可无的话，留下原来的口气和顺序。`
       : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
@@ -879,7 +1066,7 @@ ${beats}
 只数汉字和数字，标点不算。${budget.relative ? `用户要求在重新生成前那条配音（${budget.relative.base} 个字）的基础上${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`} 个字，也就是 ${budget.target} 个字` : budget.requested ? `用户要求写 ${budget.target} 个字` : byTime ? `${budget.sec} 秒的片子，朗读要接近 ${budget.sec} 秒，估出来在 ${budget.minSec} 到 ${budget.maxSec} 秒之间` : `${budget.sec} 秒要写 ${budget.target} 个字`}${byTime ? "" : `，必须落在 ${budget.min} 到 ${budget.max}`}。
 ${how}
 不要用「然后、其实、就是」灌字。材料里没有的配料、功效、价格、销量、活动不要编。
-保留原来的口播写法和口气：用「我」，「！」和「～」都要留着${byTime ? (short ? "" : "，但不要堆太多。可以去掉多余的「～」「！」和逗号，把停顿减下来") : "，标点不要删"}。画面、时间和镜头顺序不要改，只把每一段配音跟着改。封面、发布、合规照原样保留。${note ? `\n用户这次要改的：${note}` : ""}
+字幕颜色标记 {黄}{/黄}、{红}{/红} 要留着。改字时标记不算字，也不要整句涂色。保留原来的口播写法和口气：用「我」，「！」和「～」都要留着${byTime ? (short ? "" : "，但不要堆太多。可以去掉多余的「～」「！」和逗号，把停顿减下来") : "，标点不要删"}。画面、时间和镜头顺序不要改，只把每一段配音跟着改。发布照原样保留。${String(desk.extraPrompt || "").trim() ? `\n用户这次要改的：${String(desk.extraPrompt).trim()}` : ""}${userWritingRequest(desk) ? `\n用户这次的写法要求：${userWritingRequest(desk)}\n没做到的地方按这个要求改，不要改回固定开头，也不要把用户要求放到前面的内容挪回去。补时长或补字数时，用户指定的句子和位置保持不动，在其他句子里补。` : ""}
 
 ${sellingFormulaBlock(desk)}
 ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、「～」的停顿和拖音要算进去，不在 ${budget.minSec} 到 ${budget.maxSec} 秒之间就再改。` : `写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。`}这是第 ${attempt} 次改字数。
@@ -889,15 +1076,10 @@ ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、�
 - 0–2秒 | 画面动作 | 这一段配音
 ## 配音
 全文：
-## 封面
-主文案：${plan.cover?.line || ""}
-为什么：${plan.cover?.reason || ""}
 ## 发布
 标题：${plan.postTitle || ""}
 简介：${plan.brief || ""}
-话题：${plan.topics || ""}
-## 合规
-${(plan.compliance || []).map((item) => `- ${item}`).join("\n") || "- 包装上的字够用"}`, messages),
+话题：${plan.topics || ""}`, messages),
     },
   ];
 }
@@ -941,23 +1123,27 @@ export async function createDeskPlan({ complete, ...input }) {
   if (voice && plan.voice) applyVoiceBudget(plan, budget);
   const voiceOk = (p) => !voice || !p.voice || p.voice.fit === "ok";
   const timeProblem = (p) => beatTimelineProblem(p.beats, desk.durationSec);
+  const requestMiss = (p) => (voice ? writingRequestMiss(desk, p.voice?.text) : "");
   const score = (p) => ({
-    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1),
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (requestMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
     voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : 0,
   });
   const better = (a, b) =>
     a.bad !== b.bad ? a.bad < b.bad : a.time !== b.time ? a.time < b.time : a.voiceDist < b.voiceDist;
   let best = { plan, raw, score: score(plan) };
-  for (let attempt = 1; attempt <= VOICE_FIX_ATTEMPTS; attempt += 1) {
-    if (!timeProblem(best.plan) && voiceOk(best.plan)) break;
+  const fixAttempts = writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS;
+  for (let attempt = 1; attempt <= fixAttempts; attempt += 1) {
+    if (!timeProblem(best.plan) && voiceOk(best.plan) && !requestMiss(best.plan)) break;
     const problem = timeProblem(best.plan);
     let nextRaw;
     let next;
     try {
       const fix = problem
         ? timelineFixMessages(desk, messages, best.plan, problem, budget, attempt)
-        : voiceFixMessages(desk, messages, best.plan, budget, attempt);
+        : !voiceOk(best.plan)
+          ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
+          : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
     } catch (error) {
@@ -974,23 +1160,13 @@ export async function createDeskPlan({ complete, ...input }) {
   const finalProblem = timeProblem(best.plan);
   if (finalProblem) {
     fail(
-      "分镜时间改了 " + VOICE_FIX_ATTEMPTS + " 次，仍没有从 0 秒连续铺到所选的 " + desk.durationSec + " 秒（" + finalProblem + "）。这次没有保存，请再点一次生成。",
+      "分镜时间改了 " + fixAttempts + " 次，仍没有从 0 秒连续铺到所选的 " + desk.durationSec + " 秒（" + finalProblem + "）。这次没有保存，请再点一次生成。",
       "BAD_OUTPUT"
     );
   }
-  if (voice && best.plan.voice && best.plan.voice.fit !== "ok") {
-    const v = best.plan.voice;
-    const gap = v.fit === "short" ? "偏短" : "偏长";
-    const want = budget.relative
-      ? "你要求的字数（原来 " + budget.relative.base + " 个字" + (budget.relative.delta > 0 ? "加 " + budget.relative.delta : "减 " + -budget.relative.delta) + "，即 " + budget.target + " 个字）"
-      : budget.requested ? "你要求的 " + budget.target + " 个字" : budget.sec + " 秒规定的字数";
-    const range = budget.mode === "duration"
-      ? budget.sec + " 秒的时长（估计 " + budget.minSec + " 到 " + budget.maxSec + " 秒算合适），估计要读 " + v.seconds + " 秒"
-      : want + "（" + budget.min + " 到 " + budget.max + " 个字）";
-    fail(
-      "配音改了 " + VOICE_FIX_ATTEMPTS + " 次，仍是 " + v.chars + " 个字，没" + (budget.mode === "duration" ? "达到" : "落在") + range + "，" + gap + "。这次没有保存，请再点一次生成。",
-      "BAD_OUTPUT"
-    );
+  const finalMiss = requestMiss(best.plan);
+  if (finalMiss) {
+    fail("这次没有按你写的要求生成：" + finalMiss + " 这次没有保存，请再点一次生成。", "BAD_OUTPUT");
   }
   plan = best.plan;
   raw = best.raw;
@@ -1013,12 +1189,15 @@ export function renderDeskPlanText(plan) {
   const spoken = voice ? `\n\n配音\n${plan?.voice?.text || ""}` : "";
   const compliance = (plan?.compliance || []).map((item) => `- ${item}`).join("\n");
   const citations = (plan?.citations || []).map((item) => citationLabel(item)).join("\n");
-  const cited = citations ? `\n\n引用\n${citations}` : "";
-  const coverLabel = voice ? "封面" : "全程文案";
+  const cited = !voice && citations ? `\n\n引用\n${citations}` : "";
+  const cover = voice
+    ? ""
+    : `\n\n全程文案\n${plan?.cover?.line || ""}\n${plan?.cover?.reason || ""}`;
+  const notes = voice ? "" : `\n\n合规\n${compliance}`;
   const publish = [plan?.postTitle, plan?.brief, plan?.topics].some(Boolean)
     ? `\n\n发布\n标题：${plan?.postTitle || ""}\n简介：${plan?.brief || ""}\n话题：${displayTopics(plan?.topics)}`
     : "";
-  return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}\n\n${coverLabel}\n${plan?.cover?.line || ""}\n${plan?.cover?.reason || ""}${publish}\n\n合规\n${compliance}${cited}`.trim();
+  return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}${cover}${publish}${notes}${cited}`.trim();
 }
 
 export function voiceFitText(voice) {
@@ -1090,6 +1269,10 @@ export function snapshotDeskPlanVersion(plan, at = new Date().toISOString()) {
       snap[key] = cloneJson(plan[key]);
     }
   }
+  if (plan && plan.published === true) {
+    snap.published = true;
+    if (plan.publishedAt) snap.publishedAt = String(plan.publishedAt);
+  }
   return snap;
 }
 
@@ -1108,11 +1291,11 @@ export function archiveCurrentDeskPlanVersion(plan, at = new Date().toISOString(
 
 /**
  * 用新的生成结果替换当前内容，并先把旧的当前版归档。
- * 同一条脚本 id 不变；published 标记保留。
+ * 同一条产品 id 不变。旧的当前版带着自己的已发布标记进历史，新生成的这一版先不当成已发布。
  */
 export function applyDeskPlanRegeneration(plan, nextFields = {}, at = new Date().toISOString()) {
   if (!plan || typeof plan !== "object") {
-    return { ...(nextFields && typeof nextFields === "object" ? nextFields : {}), savedAt: at, versions: [] };
+    return { ...(nextFields && typeof nextFields === "object" ? nextFields : {}), savedAt: at, versions: [], published: false };
   }
   const archived = archiveCurrentDeskPlanVersion(plan, at);
   const next = {
@@ -1121,9 +1304,10 @@ export function applyDeskPlanRegeneration(plan, nextFields = {}, at = new Date()
     id: plan.id,
     savedAt: at,
     versions: archived.versions,
+    formerIds: Array.isArray(plan.formerIds) ? plan.formerIds.slice() : [],
   };
-  if (Object.prototype.hasOwnProperty.call(plan, "published")) next.published = plan.published;
-  if (Object.prototype.hasOwnProperty.call(plan, "publishedAt")) next.publishedAt = plan.publishedAt;
+  next.published = false;
+  delete next.publishedAt;
   return next;
 }
 
@@ -1151,8 +1335,13 @@ export function restoreDeskPlanVersion(plan, versionId, at = new Date().toISOStr
       delete next[field];
     }
   }
-  if (Object.prototype.hasOwnProperty.call(plan, "published")) next.published = plan.published;
-  if (Object.prototype.hasOwnProperty.call(plan, "publishedAt")) next.publishedAt = plan.publishedAt;
+  if (found.published === true) {
+    next.published = true;
+    next.publishedAt = found.publishedAt || found.savedAt || at;
+  } else {
+    next.published = false;
+    delete next.publishedAt;
+  }
   return { plan: next, found: true };
 }
 
@@ -1188,15 +1377,152 @@ export function removeDeskPlanVersion(plan, versionId) {
   return { plan: { ...plan, versions: nextVersions }, found: true };
 }
 
+/** 删掉当前这一版。还有更早的版本时，最近的那一版变成当前；没有了就整条产品删掉。 */
+export function removeCurrentDeskPlanVersion(plan) {
+  if (!plan || typeof plan !== "object") return { plan: null, removed: false };
+  const versions = deskPlanVersions(plan);
+  if (!versions.length) return { plan: null, removed: true };
+  const nextSource = versions[0];
+  const next = {
+    ...plan,
+    versions: versions.slice(1),
+    savedAt: nextSource.savedAt || plan.savedAt,
+  };
+  for (const field of DESK_PLAN_VERSION_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(nextSource, field)) next[field] = cloneJson(nextSource[field]);
+    else delete next[field];
+  }
+  if (nextSource.published === true) {
+    next.published = true;
+    next.publishedAt = nextSource.publishedAt || nextSource.savedAt || next.savedAt;
+  } else {
+    next.published = false;
+    delete next.publishedAt;
+  }
+  return { plan: next, removed: true };
+}
+
+/** 产品名相同就算同一个产品。空名字不合并。 */
+export function productNameKey(name) {
+  return String(name || "").trim().replace(/\s+/g, " ");
+}
+
+function generationKey(item) {
+  const voice = item?.voice && item.voice.text ? item.voice.text : "";
+  const cover = item?.cover && item.cover.line ? item.cover.line : "";
+  return [item?.savedAt || "", voice, cover, JSON.stringify(item?.beats || [])].join("\n");
+}
+
+function generationFromVersion(version) {
+  const snap = cloneJson(version) || {};
+  if (!snap.id) snap.id = newVersionId();
+  return snap;
+}
+
+/**
+ * 同一个用户里，产品名相同的生成收成一条。
+ * 最新的一版放在当前，其余放进版本列表。各版自己的已发布标记保留。
+ * 再跑一次不会把同一版复制两份。
+ */
+export function mergeDeskPlansByProduct(plans) {
+  const list = (Array.isArray(plans) ? plans : []).filter((item) => item && typeof item === "object");
+  const groups = new Map();
+  const order = [];
+  for (const plan of list) {
+    const named = productNameKey(plan.name);
+    const key = named || "\0" + String(plan.id ?? "");
+    if (!groups.has(key)) {
+      groups.set(key, []);
+      order.push(key);
+    }
+    groups.get(key).push(plan);
+  }
+  return order.map((key) => combineProductPlans(groups.get(key)));
+}
+
+function combineProductPlans(group) {
+  const generations = [];
+  const seen = new Set();
+  for (const plan of group) {
+    const current = snapshotDeskPlanVersion(plan);
+    const currentKey = generationKey(current);
+    if (!seen.has(currentKey)) {
+      seen.add(currentKey);
+      generations.push(current);
+    }
+    for (const version of deskPlanVersions(plan)) {
+      const snap = generationFromVersion(version);
+      const versionKey = generationKey(snap);
+      if (seen.has(versionKey)) continue;
+      seen.add(versionKey);
+      generations.push(snap);
+    }
+  }
+  generations.sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")));
+  const newest = generations[0];
+  const shell = group
+    .slice()
+    .sort((a, b) => String(b.savedAt || "").localeCompare(String(a.savedAt || "")))[0];
+  const formerIds = [];
+  for (const plan of group) {
+    if (plan.id != null && String(plan.id) !== String(shell.id)) formerIds.push(plan.id);
+    for (const id of Array.isArray(plan.formerIds) ? plan.formerIds : []) {
+      if (id != null && String(id) !== String(shell.id)) formerIds.push(id);
+    }
+  }
+  const next = {
+    ...shell,
+    id: shell.id,
+    savedAt: newest?.savedAt || shell.savedAt,
+    versions: generations.slice(1),
+    formerIds: [...new Set(formerIds.map((id) => String(id)))],
+  };
+  if (newest) {
+    for (const field of DESK_PLAN_VERSION_FIELDS) {
+      if (Object.prototype.hasOwnProperty.call(newest, field)) next[field] = newest[field];
+      else delete next[field];
+    }
+  }
+  if (newest?.published === true) {
+    next.published = true;
+    next.publishedAt = newest.publishedAt || newest.savedAt || next.savedAt;
+  } else {
+    delete next.published;
+    delete next.publishedAt;
+  }
+  return next;
+}
+
+/** 按 id，或合并前的旧 id，找到这条产品。 */
+export function findDeskPlan(plans, id) {
+  const key = String(id ?? "");
+  if (!key) return null;
+  for (const plan of mergeDeskPlansByProduct(plans)) {
+    if (String(plan.id) === key) return plan;
+    if ((plan.formerIds || []).some((item) => String(item) === key)) return plan;
+  }
+  return null;
+}
+
+/** 历史列表上显示这条配音估出来要读多少秒。没有配音就不显示。 */
+function versionSecondsLabel(version) {
+  if (!version || version.form !== "voice" || !version.voice) return "";
+  const text = String(version.voice.text || "").trim();
+  const seconds = text
+    ? round1(estimateVoiceSeconds(text))
+    : Number(version.voice.seconds);
+  if (!Number.isFinite(seconds) || seconds <= 0) return "";
+  return seconds + "秒";
+}
+
 /** 历史版本列表用的短说明。 */
 export function deskPlanVersionLabel(version) {
   if (!version || typeof version !== "object") return "";
   const form = version.form === "voice" ? "口播" : version.form === "show" ? "只展示" : "";
-  const chars = version.form === "voice" && version.voice && version.voice.chars != null
-    ? version.voice.chars + "字"
-    : "";
+  const seconds = versionSecondsLabel(version);
   const line = version.cover && version.cover.line ? String(version.cover.line) : "";
-  return [form, chars, line].filter(Boolean).join(" · ");
+  const published = version.published === true ? "已发布" : "";
+  return [form, seconds, line, published].filter(Boolean).join(" · ");
 }
 
 /** 历史记录最多留这么多条脚本。已发布的不因为超出条数被挤掉。嵌在脚本里的生成历史版本不占用这个条数。 */
@@ -1207,33 +1533,71 @@ export function isDeskPlanPublished(plan) {
   return Boolean(plan && typeof plan === 'object' && plan.published === true);
 }
 
-/** 之后上传截图时，从这里读已发布的脚本。顺序和历史记录一致，新的在前。 */
+/** 之后上传截图时，从这里读已发布的脚本。一个产品里发布了几版，就各算一条。 */
 export function publishedDeskPlans(plans) {
-  return (Array.isArray(plans) ? plans : []).filter(isDeskPlanPublished);
+  const out = [];
+  for (const plan of mergeDeskPlansByProduct(plans)) {
+    if (isDeskPlanPublished(plan)) out.push(plan);
+    for (const version of deskPlanVersions(plan)) {
+      if (version.published !== true) continue;
+      out.push({
+        ...deskPlanVersionAsPlan(plan, version),
+        id: String(plan.id) + ":" + String(version.id),
+        name: plan.name,
+        published: true,
+        publishedAt: version.publishedAt || version.savedAt || "",
+      });
+    }
+  }
+  return out;
 }
 
-/** 把一条方案标成已发布，或取消已发布。不改动方案的其他内容，也不改原数组。 */
-export function setDeskPlanPublished(plans, id, published, at = new Date().toISOString()) {
-  const list = Array.isArray(plans) ? plans : [];
-  const key = String(id ?? '');
+/** 标当前这一版，或某一条历史版本为已发布。互不影响。 */
+export function setDeskPlanVersionPublished(plans, planId, versionId, published, at = new Date().toISOString()) {
+  const list = mergeDeskPlansByProduct(plans);
+  const key = String(planId ?? "");
+  const versionKey = String(versionId ?? "");
   let found = false;
   const next = list.map((item) => {
-    if (!item || typeof item !== 'object' || item.id == null || String(item.id) !== key) return item;
-    found = true;
-    if (published) {
-      return { ...item, published: true, publishedAt: item.publishedAt || at };
+    if (!item || String(item.id) !== key && !(item.formerIds || []).some((id) => String(id) === key)) return item;
+    if (!versionKey) {
+      found = true;
+      if (published) return { ...item, published: true, publishedAt: item.publishedAt || at };
+      const copy = { ...item, published: false };
+      delete copy.publishedAt;
+      return copy;
     }
-    const copy = { ...item, published: false };
-    delete copy.publishedAt;
-    return copy;
+    const versions = deskPlanVersions(item);
+    if (!versions.some((version) => String(version.id) === versionKey)) return item;
+    found = true;
+    return {
+      ...item,
+      versions: versions.map((version) => {
+        if (String(version.id) !== versionKey) return version;
+        if (published) return { ...version, published: true, publishedAt: version.publishedAt || at };
+        const copy = { ...version, published: false };
+        delete copy.publishedAt;
+        return copy;
+      }),
+    };
   });
   return { plans: next, found };
 }
 
-/** 只留最新的 limit 条，但已发布的即使更早也保留。 */
+/** 把一条方案标成已发布，或取消已发布。不改动方案的其他内容，也不改原数组。 */
+export function setDeskPlanPublished(plans, id, published, at = new Date().toISOString()) {
+  return setDeskPlanVersionPublished(plans, id, "", published, at);
+}
+
+function productKeepsHistory(plan) {
+  if (isDeskPlanPublished(plan)) return true;
+  return deskPlanVersions(plan).some((version) => version && version.published === true);
+}
+
+/** 只留最新的 limit 条产品。当前版或任一历史版本已发布的，即使更早也保留。 */
 export function trimDeskPlans(plans, limit = DESK_PLAN_HISTORY_LIMIT) {
-  const list = Array.isArray(plans) ? plans : [];
-  return list.filter((item, index) => index < limit || isDeskPlanPublished(item));
+  const list = mergeDeskPlansByProduct(plans);
+  return list.filter((item, index) => index < limit || productKeepsHistory(item));
 }
 
 export function renderDeskPlanHtml(plan) {
@@ -1251,17 +1615,18 @@ export function renderDeskPlanHtml(plan) {
     : "";
   const notes = (plan?.compliance || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
   const citations = (plan?.citations || []).map((item) => `<li>${escapeHtml(citationLabel(item))}</li>`).join("");
-  const cited = citations ? `<h3>引用</h3><ul>${citations}</ul>` : "";
+  const cited = !voice && citations ? `<h3>引用</h3><ul>${citations}</ul>` : "";
+  const cover = voice
+    ? ""
+    : `<h3>全程文案</h3><p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p><p class="hint">${escapeHtml(plan?.cover?.reason || "")}</p>`;
+  const compliance = voice ? "" : `<h3>合规</h3><ul>${notes}</ul>`;
   return `<section class="desk-plan">
     <h3>${voice ? "画面和配音" : "画面"}</h3>
     <table class="desk-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
     ${spoken}
-    <h3>${voice ? "封面" : "全程文案"}</h3>
-    <p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p>
-    <p class="hint">${escapeHtml(plan?.cover?.reason || "")}</p>
+    ${cover}
     ${plan?.postTitle || plan?.brief || plan?.topics ? `<h3>发布</h3><p>标题：${escapeHtml(plan?.postTitle || "")}</p><p>简介：${escapeHtml(plan?.brief || "")}</p><p>话题：${escapeHtml(displayTopics(plan?.topics))}</p>` : ""}
-    <h3>合规</h3>
-    <ul>${notes}</ul>
+    ${compliance}
     ${cited}
   </section>`;
 }

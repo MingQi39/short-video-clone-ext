@@ -86,7 +86,8 @@ describe("buildDeskPlanMessages", () => {
     assert.equal(budget.max, 91);
     assert.match(text, /15 秒的片子，配音朗读出来要接近 15 秒/);
     assert.doesNotMatch(text, /必须落在 87 到 91/);
-    assert.match(text, /阿克苏苹果汁/);
+    assert.doesNotMatch(text, /## 封面/);
+    assert.doesNotMatch(text, /封面主文案/);
     assert.doesNotMatch(text, /只写这一个卖点/);
     assert.doesNotMatch(text, /这次重写/);
     assert.match(text, /配音/);
@@ -94,10 +95,13 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /不要把这一镜的动作再念一遍/);
     assert.match(text, /包装上写着/);
     assert.match(text, /不要用这些原话/);
+    assert.match(text, /一口就停不下来/);
     assert.doesNotMatch(text, /可以说「好喝得离谱」/);
-    assert.match(text, /回购～/);
+    assert.doesNotMatch(text, /配音是自己怎么发现的/);
+    assert.doesNotMatch(text, /先说一口的感觉/);
+    assert.doesNotMatch(text, /标点示范/);
     assert.match(text, /「！」和「～」都要出现/);
-    assert.match(text, /不写人/);
+    assert.match(text, /不要露脸/);
     assert.doesNotMatch(text, /不要写配音/);
   });
 
@@ -179,7 +183,9 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /这么大一桶量足；这句话能往前挪一句吗/);
     assert.match(text, /在上一版原文上改，只动要求里说到的地方/);
     assert.match(text, /以用户这次的要求为准/);
-    assert.match(text, /不要为了套上面的默认顺序把那句放回去/);
+    assert.match(text, /不要为了套公式把那句放回去/);
+    assert.match(text, /没提到的开头和句子保留/);
+    assert.doesNotMatch(text, /原话和句式每次都要换/);
     assert.doesNotMatch(text, /说法要换/);
     assert.doesNotMatch(text, /不要复述上一版的开头/);
     assert.doesNotMatch(text, /每条都要像换了一个人在说/);

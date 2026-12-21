@@ -55,9 +55,11 @@ describe("基于历史版本重新生成", () => {
   it("把所选历史版本的分镜、配音、封面和发布信息作为底稿写进提示词", () => {
     const t = text({ ...input, extraPrompt: "开头短一点" });
     assert.match(t, /所选历史版本（这次的底稿）/);
-    for (const piece of ["历史画面甲", "历史画面乙", "历史配音甲！历史配音乙～", "历史封面", "历史理由", "历史标题", "历史简介", "历史话题"]) {
+    for (const piece of ["历史画面甲", "历史画面乙", "历史配音甲！历史配音乙～", "历史标题", "历史简介", "历史话题"]) {
       assert.ok(t.includes(piece), piece);
     }
+    assert.ok(!t.includes("历史封面"));
+    assert.ok(!t.includes("历史理由"));
     assert.match(t, /在上面这一版历史版本的基础上/);
     assert.match(t, /只改要求里说到的地方/);
     assert.match(t, /尽量保留这一版原来的写法/);

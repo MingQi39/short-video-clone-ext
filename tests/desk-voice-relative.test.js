@@ -113,12 +113,11 @@ describe("相对字数调整", () => {
     assert.equal(model.calls.length, 1);
   });
 
-  it("相对调整多次仍不到位，报错里写原来的字数和要加的字数，不保存", async () => {
+  it("相对调整多次仍不到位，仍保存最接近的一版", async () => {
     const model = fakeModel([output(99)]);
-    await assert.rejects(
-      createDeskPlan({ ...base, extraPrompt: "现在的基础上再加7个字", previousVoice: previous, complete: model }),
-      /原来 99 个字加 7，即 106 个字/
-    );
+    const plan = await createDeskPlan({ ...base, extraPrompt: "现在的基础上再加7个字", previousVoice: previous, complete: model });
+    assert.equal(plan.voice.chars, 99);
+    assert.notEqual(plan.voice.fit, "ok");
   });
 
   it("没有上一版配音时，相对说法不生效，仍按时长区间", () => {

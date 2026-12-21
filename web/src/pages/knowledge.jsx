@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
+import { askConfirm } from "../confirm.jsx";
 import { learnedKnowledgeFiles, snapshotPayload } from "../../../shared/experience.js";
 import { knowledgeSection } from "../../../shared/knowledge.js";
-import { knowledgeFiles as bundledFiles } from "virtual:knowledge-files";
 
-const bundled = (Array.isArray(bundledFiles) ? bundledFiles : []).filter(visibleFile);
 const GROUPS = [
   ["principles", "原则"],
   ["structures", "结构"],
@@ -31,10 +30,9 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
       })
       .catch((error) => {
         if (stop) return;
-        // 只有连不上服务端时才用打包进来的共用知识库。
-        setFiles(bundled);
-        setOpen((current) => current || (desktop() ? firstDoc(bundled) : ""));
-        if (!bundled.length) setNote(error.message || "知识库没有打开");
+        setFiles([]);
+        setOpen("");
+        setNote(error.message || "知识库没有打开");
       });
     return () => {
       stop = true;
@@ -47,7 +45,7 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
 
   async function removeFile(file) {
     if (!file || busy) return;
-    if (!window.confirm("确定删除这条知识？删除后不能恢复。")) return;
+    if (!(await askConfirm("确定删除这条知识？删除后不能恢复。"))) return;
     setBusy(true);
     setNote("");
     try {

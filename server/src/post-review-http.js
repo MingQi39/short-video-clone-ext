@@ -32,7 +32,11 @@ function makeRunner({ settings, complete, llmStore, temperature = 0.2, maxTokens
 }
 
 async function knowledgeBrief(category, query, scope, hidden) {
-  const all = scope?.userId ? await loadUserKnowledgeCards(scope.pool, scope.userId, hidden) : await loadKnowledgeCards();
+  const all = typeof scope?.loadCards === "function"
+    ? await scope.loadCards()
+    : scope?.userId
+      ? await loadUserKnowledgeCards(scope.pool, scope.userId, hidden)
+      : await loadKnowledgeCards();
   const cards = knowledge.selectKnowledgeCards(all, { category, query: query || category || "" });
   return knowledge.buildKnowledgeBrief(cards);
 }

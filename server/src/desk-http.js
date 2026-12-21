@@ -82,9 +82,11 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
     let known = String(body?.knowledge || "").trim();
     if (!known) {
       const hidden = new Set(Array.isArray(body?.hiddenKnowledge) ? body.hiddenKnowledge : []);
-      const allCards = body?.knowledgeUserId
-        ? await loadUserKnowledgeCards(body.knowledgePool, body.knowledgeUserId, body?.hiddenKnowledge)
-        : await loadKnowledgeCards();
+      const allCards = Array.isArray(body?.knowledgeCards)
+        ? body.knowledgeCards
+        : body?.knowledgeUserId
+          ? await loadUserKnowledgeCards(body.knowledgePool, body.knowledgeUserId, body?.hiddenKnowledge)
+          : await loadKnowledgeCards();
       const cards = knowledge.selectKnowledgeCards(allCards, {
         category,
         query: knowledge.knowledgeQuery(body),

@@ -7,6 +7,7 @@ import { LoginPage } from "./pages/login.jsx";
 import { PickPage } from "./pages/pick.jsx";
 import { SettingsPage } from "./pages/settings.jsx";
 import { ReviewPage } from "./pages/review.jsx";
+import { findDeskPlan } from "../../shared/desk-plan.js";
 
 const TABS = [
   { id: "desk", label: "脚本" },
@@ -152,7 +153,7 @@ export function App() {
 
   const payload = snapshot?.payload && typeof snapshot.payload === "object" ? snapshot.payload : {};
   const plans = Array.isArray(payload.deskPlans) ? payload.deskPlans : [];
-  const openPlanItem = planId ? plans.find((item) => item.id === planId) || null : null;
+  const openPlanItem = planId ? findDeskPlan(plans, planId) : null;
   const detail = Boolean(planId);
   const current = TABS.find((item) => item.id === tab) || TABS[0];
   const title = planId ? (openPlanItem?.name || "方案") : scripts ? "字幕脚本" : reviewsView ? "发布后分析" : current.label;
@@ -171,7 +172,10 @@ export function App() {
             </button>
           ))}
         </nav>
-        <p className="sidebar-user">{session.userName || "已登录"}</p>
+        <div className="sidebar-account">
+          <p className="sidebar-user">{session.userName || "已登录"}</p>
+          <button type="button" className="text-btn" onClick={logout}>退出登录</button>
+        </div>
       </aside>
       <div className="stage">
         <header className="page-head">
@@ -201,6 +205,7 @@ export function App() {
                 刷新
               </button>
             )}
+            <button type="button" className="text-btn head-logout" onClick={logout}>退出登录</button>
           </div>
         </header>
         <main className="page">

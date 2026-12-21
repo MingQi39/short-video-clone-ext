@@ -90,6 +90,14 @@ export async function withLearnedNotes(files, entries) {
   return (Array.isArray(files) ? files : []).concat(learned);
 }
 
+export async function cardsFromKnowledgeFiles(files) {
+  const { parseKnowledgeCard } = await loadParser();
+  return (Array.isArray(files) ? files : [])
+    .filter((item) => !SKIP.has(path.basename(item.file)))
+    .map((item) => parseKnowledgeCard(item.raw, item.file))
+    .filter((card) => card.title && card.body);
+}
+
 export async function loadKnowledgeCards() {
   const { parseKnowledgeCard } = await loadParser();
   const files = await loadKnowledgeFiles();
@@ -172,10 +180,10 @@ async function seedUserKnowledge(pool, userId, hidden) {
   }
 }
 
-export async function loadUserKnowledgeFiles(pool, userId, hidden = []) {
+export async function loadUserKnowledgeFiles(pool, userId, hidden = [], { seed = true } = {}) {
   if (!pool) throw new Error("pool required");
   const uid = normalizeUserId(userId);
-  await seedUserKnowledge(pool, uid, hidden);
+  if (seed) await seedUserKnowledge(pool, uid, hidden);
   const res = await pool.query(
     "SELECT file_path, content FROM knowledge_files WHERE user_id = $1 ORDER BY file_path ASC",
     [uid]
@@ -189,9 +197,9 @@ export async function loadUserKnowledgeFiles(pool, userId, hidden = []) {
     .sort((a, b) => a.file.localeCompare(b.file, "zh"));
 }
 
-export async function loadUserKnowledgeCards(pool, userId, hidden = []) {
+export async function loadUserKnowledgeCards(pool, userId, hidden = [], options = {}) {
   const { parseKnowledgeCard } = await loadParser();
-  const files = await loadUserKnowledgeFiles(pool, userId, hidden);
+  const files = await loadUserKnowledgeFiles(pool, userId, hidden, options);
   return files
     .filter((item) => !SKIP.has(path.basename(item.file)))
     .map((item) => parseKnowledgeCard(item.raw, item.file))

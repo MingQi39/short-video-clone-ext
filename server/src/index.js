@@ -16,7 +16,33 @@ import { runScriptAnalysis } from "./script-http.js";
 import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
 import { runPostReview, runPostCompare } from "./post-review-http.js";
 import { runAsrFromBody } from "./asr-http.js";
-import { deleteUserKnowledgeFile, loadUserKnowledgeCards, loadUserKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
+import { cardsFromKnowledgeFiles, deleteUserKnowledgeFile, loadUserKnowledgeCards, loadUserKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
+import {
+  DEFAULT_LIBRARY_USERNAME,
+  mergeExemplars,
+  mergeExperiences,
+  mergeLibraryCards,
+  ownKnowledgeFiles,
+} from "./default-library.js";
+import { access } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+async function loadShared(name) {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [path.resolve(here, "../../shared", name), path.resolve(here, "../shared", name)];
+  for (const file of candidates) {
+    try {
+      await access(file);
+      return import(pathToFileURL(file).href);
+    } catch {
+      /* 本地仓库在上两级，Docker 镜像在上一级 */
+    }
+  }
+  throw new Error("找不到 shared/" + name);
+}
+
+const { mergeDeskPlansByProduct } = await loadShared("desk-plan.js");
 
 const PORT = Number(process.env.PORT || 8787);
 const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
@@ -77,6 +103,86 @@ function asrForUser(userId) {
 
 await userStore.ensureSeedUser({ username: DEFAULT_USERNAME, password: DEFAULT_PASSWORD });
 const seedUser = await userStore.authenticate(DEFAULT_USERNAME, DEFAULT_PASSWORD);
+
+async function loadExperienceModule() {
+  const { pathToFileURL } = await import("node:url");
+  const { access } = await import("node:fs/promises");
+  const path = await import("node:path");
+  const { fileURLToPath } = await import("node:url");
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  for (const file of [path.resolve(here, "../../shared/experience.js"), path.resolve(here, "../shared/experience.js")]) {
+    try {
+      await access(file);
+      return import(pathToFileURL(file).href);
+    } catch {
+      /* 本地仓库和镜像的 shared 位置不同 */
+    }
+  }
+  throw new Error("找不到 shared/experience.js");
+}
+
+function hiddenOf(payload) {
+  return Array.isArray(payload?.hiddenKnowledge) ? payload.hiddenKnowledge : [];
+}
+
+function removedOf(payload) {
+  return Array.isArray(payload?.removedExperienceIds) ? payload.removedExperienceIds : [];
+}
+
+async function accountLibrary(userId, { seed = true } = {}) {
+  const snap = await storeForUser(userId).getSnapshot();
+  const payload = snap.payload || {};
+  const hidden = hiddenOf(payload);
+  const [cards, files] = await Promise.all([
+    loadUserKnowledgeCards(pool, userId, hidden, { seed }),
+    loadUserKnowledgeFiles(pool, userId, hidden, { seed }),
+  ]);
+  return { snap, payload, cards, files };
+}
+
+async function defaultAccount() {
+  return userStore.findByUsername(DEFAULT_LIBRARY_USERNAME);
+}
+
+async function ownKnowledge(auth) {
+  const viewerIsDefault = String(auth.username || "").toLowerCase() === DEFAULT_LIBRARY_USERNAME.toLowerCase();
+  const own = await accountLibrary(auth.userId, { seed: viewerIsDefault });
+  const defaults = viewerIsDefault ? null : await defaultAccount();
+  const defaultFiles = defaults ? (await accountLibrary(defaults.id, { seed: true })).files : [];
+  const files = ownKnowledgeFiles(own.files, defaultFiles, { viewerIsDefault });
+  const removed = removedOf(own.payload);
+  const learned = (Array.isArray(own.payload.experiences) ? own.payload.experiences : []).filter(
+    (item) => item && !removed.includes(String(item.id))
+  );
+  const merged = await withLearnedNotes(files, learned);
+  return { cards: await cardsFromKnowledgeFiles(merged), files: merged };
+}
+
+async function generationKnowledge(auth) {
+  const defaults = await defaultAccount();
+  const viewerIsDefault = defaults && Number(defaults.id) === Number(auth.userId);
+  const own = await accountLibrary(auth.userId, { seed: viewerIsDefault });
+  const base = defaults ? await accountLibrary(defaults.id, { seed: true }) : own;
+  const ownFiles = ownKnowledgeFiles(own.files, base.files, { viewerIsDefault: Boolean(viewerIsDefault) });
+  const ownCards = own.cards.filter((card) => ownFiles.some((item) => item.file === card.file));
+  const cards = mergeLibraryCards(base.cards, ownCards);
+  const analyses = mergeExperiences(base.payload.experiences, own.payload.experiences, [
+    ...removedOf(base.payload),
+    ...removedOf(own.payload),
+  ]);
+  const { analysesAsCards } = await loadExperienceModule();
+  const learnedCards = analysesAsCards(analyses, { limit: 8 });
+  const titles = new Set(cards.map((card) => card.title));
+  return {
+    cards: cards.concat(learnedCards.filter((card) => !titles.has(card.title))),
+    files: [],
+    voiceStyles: base.payload.voiceStyles && typeof base.payload.voiceStyles === "object" ? base.payload.voiceStyles : {},
+    exemplars: mergeExemplars(base.payload.exemplars, viewerIsDefault ? [] : own.payload.exemplars),
+    defaultUserId: defaults?.id || auth.userId,
+    viewerIsDefault: Boolean(viewerIsDefault),
+    ownExemplarCount: Array.isArray(own.payload.exemplars) ? own.payload.exemplars.length : 0,
+  };
+}
 
 function sendJson(res, status, body) {
   const raw = JSON.stringify(body);
@@ -270,22 +376,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && pathName === "/v1/knowledge") {
-      const snap = await store.getSnapshot();
-      const hiddenList = Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : [];
-      const [cards, files] = await Promise.all([
-        loadUserKnowledgeCards(pool, auth.userId, hiddenList),
-        loadUserKnowledgeFiles(pool, auth.userId, hiddenList),
-      ]);
-      const hidden = new Set(Array.isArray(snap.payload?.hiddenKnowledge) ? snap.payload.hiddenKnowledge : []);
-      const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
-      const learned = (Array.isArray(snap.payload?.experiences) ? snap.payload.experiences : []).filter(
-        (item) => item && !removed.has(String(item.id))
-      );
-      const merged = (await withLearnedNotes(files, learned)).filter((item) => !hidden.has(item.file));
-      const visibleCards = cards.filter((card) => !hidden.has(card.file));
+      const forGenerate = url.searchParams.get("use") === "generate";
+      const shown = forGenerate ? await generationKnowledge(auth) : await ownKnowledge(auth);
       sendJson(res, 200, {
         ok: true,
-        cards: visibleCards.map((card) => ({
+        cards: shown.cards.map((card) => ({
           id: card.id,
           title: card.title,
           layer: card.layer,
@@ -293,18 +388,21 @@ const server = http.createServer(async (req, res) => {
           file: card.file,
           body: card.body,
         })),
-        files: merged.map((item) => ({ file: item.file, raw: item.raw })),
+        files: shown.files.map((item) => ({ file: item.file, raw: item.raw })),
+        ...(forGenerate ? { voiceStyles: shown.voiceStyles || {} } : {}),
       });
       return;
     }
 
     if (req.method === "GET" && pathName === "/v1/snapshot") {
       const snap = await store.getSnapshot();
+      const payload = snap.payload && typeof snap.payload === "object" ? { ...snap.payload } : snap.payload;
+      if (payload && Array.isArray(payload.deskPlans)) payload.deskPlans = mergeDeskPlansByProduct(payload.deskPlans);
       sendJson(res, 200, {
         ok: true,
         revision: snap.revision,
         updatedAt: snap.updatedAt,
-        payload: snap.payload,
+        payload,
       });
       return;
     }
@@ -345,6 +443,7 @@ const server = http.createServer(async (req, res) => {
           if (keepLessons && Array.isArray(prev.postLessons)) payload.postLessons = prev.postLessons;
           if (keepComparisons && Array.isArray(prev.postComparisons)) payload.postComparisons = prev.postComparisons;
         }
+        if (Array.isArray(payload.deskPlans)) payload.deskPlans = mergeDeskPlansByProduct(payload.deskPlans);
         const before = await store.getSnapshot();
         const snap = await store.putSnapshot({
           expectedRevision: body.revision,
@@ -460,13 +559,17 @@ const server = http.createServer(async (req, res) => {
       }
       const snap = await store.getSnapshot();
       try {
-        const removed = new Set(Array.isArray(snap.payload?.removedExperienceIds) ? snap.payload.removedExperienceIds : []);
         const payload = snap.payload || {};
+        const generated = await generationKnowledge(auth);
+        const styleOwnerIsDefault = !generated.viewerIsDefault && generated.ownExemplarCount === 0;
+        const styleStore = styleOwnerIsDefault ? storeForUser(generated.defaultUserId) : store;
+        const styleSnap = styleOwnerIsDefault ? await styleStore.getSnapshot() : snap;
+        const stylePayload = styleSnap.payload || {};
         const refreshed = await refreshVoiceStyle({
           form: body?.form,
           category: body?.category,
-          library: payload.exemplars,
-          voiceStyles: payload.voiceStyles,
+          library: generated.exemplars,
+          voiceStyles: styleOwnerIsDefault ? stylePayload.voiceStyles : payload.voiceStyles,
           settings: payload.settings || {},
           llmStore,
         });
@@ -476,20 +579,21 @@ const server = http.createServer(async (req, res) => {
         }
         let voiceStyles = refreshed.voiceStyles;
         if (refreshed.changed) {
-          await store.putSnapshot({
-            expectedRevision: snap.revision,
-            payload: { ...payload, voiceStyles },
-          });
+          try {
+            await styleStore.putSnapshot({
+              expectedRevision: styleSnap.revision,
+              payload: { ...stylePayload, voiceStyles },
+            });
+          } catch (error) {
+            if (error?.code !== "CONFLICT") throw error;
+          }
         }
         const out = await runDeskFromBody({
           body: {
             ...body,
-            analyses: (Array.isArray(payload.experiences) ? payload.experiences : []).filter(
-              (item) => item && !removed.has(String(item.id))
-            ),
-            hiddenKnowledge: payload.hiddenKnowledge || [],
-            knowledgeUserId: auth.userId,
-            knowledgePool: pool,
+            analyses: [],
+            knowledgeCards: generated.cards,
+            hiddenKnowledge: [],
             voiceStyles,
             postLessons: payload.postLessons || [],
           },
@@ -575,7 +679,7 @@ const server = http.createServer(async (req, res) => {
       catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
       const snap = await store.getSnapshot();
       try {
-        const out = await runPostReview({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { pool, userId: auth.userId } });
+        const out = await runPostReview({ body: { ...(body || {}), hiddenKnowledge: [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { loadCards: async () => (await generationKnowledge(auth)).cards } });
         sendJson(res, out.status, out.json);
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;
@@ -587,7 +691,7 @@ const server = http.createServer(async (req, res) => {
       catch { sendJson(res, 400, { ok: false, error: "invalid json" }); return; }
       const snap = await store.getSnapshot();
       try {
-        const out = await runPostCompare({ body: { ...(body || {}), hiddenKnowledge: snap.payload?.hiddenKnowledge || [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { pool, userId: auth.userId } });
+        const out = await runPostCompare({ body: { ...(body || {}), hiddenKnowledge: [] }, settings: snap.payload?.settings || {}, llmStore, knowledgeScope: { loadCards: async () => (await generationKnowledge(auth)).cards } });
         sendJson(res, out.status, out.json);
       } catch (error) { sendJson(res, 502, { ok: false, error: String(error?.message || error) }); }
       return;

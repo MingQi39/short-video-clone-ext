@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { askConfirm } from "../confirm.jsx";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { compressPickImage } from "../../../shared/pick-image.js";
 import {
@@ -129,7 +130,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
 
   async function removeExemplar(id) {
     if (!id || busy) return;
-    if (!window.confirm("确定删除这条脚本？删除后不能恢复。")) return;
+    if (!(await askConfirm("确定删除这条脚本？删除后不能恢复。"))) return;
     setBusy(true);
     setNote("");
     try {

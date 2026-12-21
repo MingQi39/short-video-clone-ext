@@ -81,12 +81,14 @@ describe("desk plan generation versions", () => {
       voice: { text: "三", chars: 1, fit: "ok" },
       extraPrompt: "第三次",
     }, "2026-12-20T04:00:00.000Z");
-    assert.equal(twice.published, true);
-    assert.equal(twice.publishedAt, "2026-12-19T00:00:00.000Z");
+    assert.equal(twice.published, false);
     assert.equal(twice.cover.line, "三");
     assert.equal(twice.versions.length, 2);
     assert.equal(twice.versions[0].cover.line, "二");
+    assert.equal(twice.versions[0].published, undefined);
     assert.equal(twice.versions[1].cover.line, "软糯一口");
+    assert.equal(twice.versions[1].published, true);
+    assert.equal(twice.versions[1].publishedAt, "2026-12-19T00:00:00.000Z");
   });
 
   it("restores a historical version as current and archives the previous current", () => {
@@ -141,7 +143,8 @@ describe("desk plan generation versions", () => {
     const snap = snapshotDeskPlanVersion(basePlan);
     const label = deskPlanVersionLabel(snap);
     assert.match(label, /口播/);
-    assert.match(label, /8字/);
+    assert.match(label, /\d+(\.\d)?秒/);
+    assert.doesNotMatch(label, /字/);
     assert.match(label, /软糯一口/);
     assert.equal(deskPlanVersionLabel(null), "");
   });

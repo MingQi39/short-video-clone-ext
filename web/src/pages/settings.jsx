@@ -176,7 +176,7 @@ export function SettingsPage({ client, session, payload, snapshot, setSnapshot, 
           <button type="button" className="ghost" onClick={() => setShowKey((value) => !value)}>{showKey ? "隐藏密钥" : "显示密钥"}</button>
         </div>
       </details>
-      <details className="fold">
+      <details className="fold" open>
         <summary>
           <span className="fold-title">账号</span>
           <span className="fold-meta">{session.userName || "已登录"}</span>

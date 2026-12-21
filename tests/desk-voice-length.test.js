@@ -4,7 +4,9 @@ import {
   buildDeskPlanMessages,
   countVoiceChars,
   createDeskPlan,
+  estimateVoiceSeconds,
   requestedVoiceChars,
+  stripVoiceColor,
   voiceBudget,
   voiceBudgetFor,
   voiceFitText,
@@ -100,12 +102,11 @@ describe("配音字数卡进区间", () => {
     assert.equal(plan.cover.line, "阿克苏苹果汁");
   });
 
-  it("改了三次仍不在区间，明确报错，不交出不可用的字数", async () => {
+  it("改了三次时长仍差一点，也保存最接近的一版", async () => {
     const model = fakeModel([output(99)]);
-    await assert.rejects(
-      createDeskPlan({ ...base, complete: model }),
-      (error) => error.code === "BAD_OUTPUT" && /仍是 99 个字/.test(error.message) && /17\.5 到 18\.5 秒/.test(error.message)
-    );
+    const plan = await createDeskPlan({ ...base, complete: model });
+    assert.equal(plan.voice.chars, 99);
+    assert.notEqual(plan.voice.fit, "ok");
     assert.equal(model.calls.length, 4);
   });
 
@@ -158,11 +159,20 @@ describe("重新生成按用户写的字数", () => {
     assert.equal(voiceFitText(plan.voice), "129 个字。这次要求 130 个字，按 128 到 132 个字算。");
   });
 
-  it("用户指定字数但多次改不进去，报错里写的是用户要求的字数", async () => {
+  it("字幕颜色标记不算字，也不占朗读时长", () => {
+    const plain = "十来块到手十瓶！";
+    const marked = "{黄}十来块{/黄}到手{红}十瓶{/红}！";
+    assert.equal(stripVoiceColor(marked), plain);
+    assert.equal(countVoiceChars(marked), countVoiceChars(plain));
+    assert.equal(estimateVoiceSeconds(marked), estimateVoiceSeconds(plain));
+    const messages = buildDeskPlanMessages(base);
+    assert.match(messages.map((item) => item.content).join("\n"), /\{黄\}/);
+  });
+
+  it("用户指定字数但多次改不进去，仍保存最接近的一版", async () => {
     const model = fakeModel([output(107)]);
-    await assert.rejects(
-      createDeskPlan({ ...base, extraPrompt: "增加到130个字", complete: model }),
-      /你要求的 130 个字（128 到 132 个字）/
-    );
+    const plan = await createDeskPlan({ ...base, extraPrompt: "增加到130个字", complete: model });
+    assert.equal(plan.voice.chars, 107);
+    assert.equal(plan.voice.fit, "short");
   });
 });

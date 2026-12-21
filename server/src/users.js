@@ -31,6 +31,18 @@ export function createUserStore({ pool }) {
       return { id: Number(user.id), username: user.username };
     },
 
+    async findByUsername(username) {
+      const name = String(username || "").trim();
+      if (!name) return null;
+      const res = await pool.query(
+        "SELECT id, username FROM users WHERE lower(username) = lower($1) LIMIT 1",
+        [name]
+      );
+      const user = res.rows[0];
+      if (!user) return null;
+      return { id: Number(user.id), username: user.username };
+    },
+
     async getById(userId) {
       const res = await pool.query(
         "SELECT id, username, password_hash, created_at FROM users WHERE id = $1 LIMIT 1",
