@@ -14,7 +14,8 @@ import {
 import { intentsToOperations, mergeIntentOperations, parseIntentInstructions, pendingInstructionsFromFields, validateIntentOperations } from "./knowledge-intent.js";
 import { contentHash, estimateTokens } from "./knowledge-eval.js";
 import { PROMPT_MANIFEST, verifyPromptManifest } from "./prompt-manifest.js";
-import { compileKnowledgeRelease, compiledRuleActive, loadDefaultKnowledgeMarkdown, verifyCompiledManifest } from "./knowledge-compiler.js";
+import { compileKnowledgeRelease, compiledRuleActive, verifyCompiledManifest } from "./knowledge-compiler.js";
+import { loadDefaultKnowledgeMarkdown } from "./knowledge-fs.js";
 import { buildLexicalCorpus, cosine, includesTerm, ngrams, noteEligible, saturateScore, scoreNote, tokenize } from "./knowledge-score.js";
 import { evaluateStructureSearch, missingRequiredSlots, pickStructures, renderStructureCard } from "./knowledge-structure.js";
 import { mergeKnowledgeClaims } from "./knowledge-merge.js";
@@ -32,7 +33,8 @@ export { auditCitations, detectRestatement, evaluateKnowledgeUse } from "./knowl
 export { CONCEPTS, CONCEPT_DICT_VERSION, expandConcepts } from "./knowledge-concepts.js";
 export { parseIntentInstructions, pendingInstructionsFromFields, intentsToOperations, validateIntentOperations, mergeIntentOperations } from "./knowledge-intent.js";
 export { PROMPT_MANIFEST, verifyPromptManifest } from "./prompt-manifest.js";
-export { compileKnowledgeRelease, loadDefaultKnowledgeMarkdown } from "./knowledge-compiler.js";
+export { compileKnowledgeRelease } from "./knowledge-compiler.js";
+export { loadDefaultKnowledgeMarkdown } from "./knowledge-fs.js";
 export { mergeKnowledgeClaims } from "./knowledge-merge.js";
 export { saturateScore } from "./knowledge-score.js";
 export { aggregateEvidence } from "./knowledge-evidence.js";

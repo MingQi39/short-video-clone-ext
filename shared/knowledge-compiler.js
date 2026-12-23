@@ -2,49 +2,13 @@
  * 知识编译：规则卡片是业务文本的唯一来源，生成模板只保留稳定骨架。
  */
 
-import { readdirSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { contentHash } from "./knowledge-eval.js";
 import { buildLexicalCorpus } from "./knowledge-score.js";
-
-const SKIP = new Set(["README.md", "INDEX.md"]);
 
 function stripHeading(body) {
   return String(body || "")
     .replace(/^#\s+.+\n*/, "")
     .trim();
-}
-
-function knowledgeRoot() {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  return path.resolve(here, "../knowledge");
-}
-
-export function loadDefaultKnowledgeMarkdown() {
-  const root = knowledgeRoot();
-  const files = [];
-  const walk = (dir) => {
-    for (const entry of readdirSync(dir, { withFileTypes: true })) {
-      if (entry.name.startsWith(".")) continue;
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) {
-        walk(full);
-        continue;
-      }
-      if (!entry.name.endsWith(".md") || SKIP.has(entry.name)) continue;
-      files.push({
-        file: path.relative(root, full).split(path.sep).join("/"),
-        raw: readFileSync(full, "utf8"),
-      });
-    }
-  };
-  try {
-    walk(root);
-  } catch {
-    return [];
-  }
-  return files.sort((a, b) => a.file.localeCompare(b.file, "zh"));
 }
 
 function compiledDelivery(card) {

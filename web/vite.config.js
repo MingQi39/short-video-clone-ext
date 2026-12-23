@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const knowledgeDir = path.resolve(root, "../knowledge");
+const knowledgeFs = path.resolve(root, "../shared/knowledge-fs.js");
+const knowledgeFsBrowser = path.resolve(root, "../shared/knowledge-fs-browser.js");
 
 async function readKnowledgeFiles(dir, base = "") {
   const out = [];
@@ -25,6 +27,19 @@ async function readKnowledgeFiles(dir, base = "") {
   return out.sort((a, b) => a.file.localeCompare(b.file, "zh"));
 }
 
+function knowledgeFsBrowserPlugin() {
+  return {
+    name: "knowledge-fs-browser",
+    enforce: "pre",
+    resolveId(source) {
+      if (source === "./knowledge-fs.js" || source === knowledgeFs || source.endsWith("/knowledge-fs.js")) {
+        return knowledgeFsBrowser;
+      }
+      return null;
+    },
+  };
+}
+
 function knowledgeFilesPlugin() {
   const id = "virtual:knowledge-files";
   return {
@@ -42,7 +57,7 @@ function knowledgeFilesPlugin() {
 }
 
 export default defineConfig({
-  plugins: [react(), knowledgeFilesPlugin()],
+  plugins: [react(), knowledgeFsBrowserPlugin(), knowledgeFilesPlugin()],
   base: "./",
   build: {
     outDir: path.resolve(root, "../server/web/dist"),
