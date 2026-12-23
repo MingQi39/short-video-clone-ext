@@ -6,6 +6,7 @@ niche: [零食, 饮品]
 tasks: [generate, rewrite, analyze]
 topics: [自然流, 选品, 创意, 低客单]
 aliases: [非粉丝成交]
+concepts: [traffic.natural_flow]
 status: confirmed
 source: 用户笔记
 ---

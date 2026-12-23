@@ -5,6 +5,7 @@ slot: body
 enforcement: preferred
 niche: [饮品]
 tasks: [generate, rewrite]
+concepts: [proof.pour_texture]
 status: confirmed
 source: shared/desk-plan.js
 ---

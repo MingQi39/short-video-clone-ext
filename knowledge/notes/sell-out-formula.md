@@ -1,8 +1,10 @@
 ---
 id: sell-out-formula
 layer: policy
-enforcement: required
+enforcement: preferred
+override_mode: user_allowed
 inject: prompt
+version: 2
 niche: [零食, 饮品]
 tasks: [generate, rewrite]
 topics: [公式, 高优先级]

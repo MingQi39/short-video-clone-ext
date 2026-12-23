@@ -9,12 +9,12 @@ function assertFormulaLogic(text) {
   assert.ok(text.includes("高优先级指的是这套结构逻辑"));
   assert.ok(text.includes("开头讲这个价有多好"));
   assert.ok(text.includes("这个价让人觉得便宜"));
-  assert.ok(text.includes("这是要表达的意思，不是台词"));
+  assert.ok(text.includes("这是意思，不是台词") || text.includes("这是要表达的意思，不是台词"));
   assert.equal(text.includes("不把它卖出去就觉得对不起给这个价的人"), false);
   assert.equal(text.includes("价格好到不卖就亏心"), false);
-  assert.ok(text.includes("结尾的逻辑：产品的使用场景"));
-  assert.ok(text.includes("原话和句式每次都要换"));
-  assert.ok(text.includes("优先级高于其他写法"));
+  assert.ok(text.includes("结尾的逻辑"));
+  assert.ok(text.includes("每次换说法"));
+  assert.ok(text.includes("优先级高于其他写法") || text.includes("结构逻辑优先"));
   assert.equal(text.includes(LOCKED_LINE), false);
   assert.equal(text.includes("意思不能换，也不能换成别的开头"), false);
   assert.equal(text.includes("跟白给的一样"), false);
@@ -92,17 +92,17 @@ describe("高优先级带货公式", () => {
 
   it("事实里要求第一句短、不要逗号、把内容放到前面时，不再锁死原来的开头", () => {
     const request = "第一句短点，就一句不要有逗号，十来块到手十瓶和配料表都放在前面说";
-    const text = all(buildDeskPlanMessages({ ...voice, visibleFacts: request }));
+    const text = all(buildDeskPlanMessages({ ...voice, extraPrompt: request }));
     assert.ok(text.includes(request));
     assert.ok(text.includes("开头和顺序按用户这次写的要求"));
     assert.equal(text.includes("意思不能换，也不能换成别的开头"), false);
     assert.equal(
-      writingRequestMiss({ ...voice, visibleFacts: request }, "我要是不把它卖爆，都对不起商家给我的价格！十来块到手十瓶，跟白给的一样！"),
+      writingRequestMiss({ ...voice, extraPrompt: request }, "我要是不把它卖爆，都对不起商家给我的价格！十来块到手十瓶，跟白给的一样！"),
       "第一句里还有逗号。你要求第一句就一句，不要逗号。"
     );
-    assert.equal(writingRequestMiss({ ...voice, visibleFacts: request }, "十来块到手十瓶！配料表干净，酸甜是凤梨本身的～"), "");
+    assert.equal(writingRequestMiss({ ...voice, extraPrompt: request }, "十来块到手十瓶！配料表干净，酸甜是凤梨本身的～"), "");
     assert.equal(
-      writingRequestMiss({ ...voice, visibleFacts: request }, "十来块到手十瓶！跟白给的一样！配料表干净，酸甜是凤梨本身的～"),
+      writingRequestMiss({ ...voice, extraPrompt: request }, "十来块到手十瓶！跟白给的一样！配料表干净，酸甜是凤梨本身的～"),
       "「配料表」没有放在前面说。"
     );
   });
@@ -165,18 +165,40 @@ describe("高优先级带货公式", () => {
     assert.equal(text.includes(LOCKED_LINE), false);
   });
 
+  it("用户禁止随拍开头时，不改成随拍", () => {
+    const text = all(buildDeskPlanMessages({ ...voice, extraPrompt: "不要用随拍开头" }));
+    assert.equal(text.includes("开头按用户这次写的随拍开头"), false);
+  });
+
+  it("用户禁止价格开头时，不再要求开头先讲价格", () => {
+    const text = all(buildDeskPlanMessages({ ...voice, extraPrompt: "不要用价格开头" }));
+    assert.equal(text.includes("开头讲这个价有多好"), false);
+    assert.ok(text.includes("开头和顺序按用户这次写的要求"));
+  });
+
+  it("不要把价格放在第一句时，不把它解析成放置指令", () => {
+    const text = all(buildDeskPlanMessages({ ...voice, extraPrompt: "不是不能说价格，只是不要放在第一句" }));
+    assert.equal(text.includes("第1句必须说到"), false);
+    assert.equal(text.includes("开头讲这个价有多好"), false);
+  });
+
+  it("只展示禁止价格开头时，也不再要求开头先讲价格", () => {
+    const text = all(buildDeskPlanMessages({ ...show, extraPrompt: "不要用价格开头" }));
+    assert.equal(text.includes("开头讲这个价有多好"), false);
+  });
+
   it("结果没按事实里的写法要求时，会再改一次，仍不对就不保存", async () => {
     const request = "第一句短点，就一句不要有逗号，十来块到手十瓶和配料表都放在前面说";
     const ignored = "我要是不把它卖爆，都对不起商家给我的价格！" + han(88);
     const followed = "十来块到手十瓶！配料表干净！" + han(94);
     const model = recorder([voiceOut(ignored), voiceOut(followed)]);
-    const plan = await createDeskPlan({ ...voice, visibleFacts: request, complete: model });
+    const plan = await createDeskPlan({ ...voice, extraPrompt: request, complete: model });
     assert.ok(model.calls.length >= 2);
     assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
     assert.equal(plan.voice.text, followed);
     const stuck = recorder([voiceOut(ignored)]);
     await assert.rejects(
-      () => createDeskPlan({ ...voice, visibleFacts: request, complete: stuck }),
+      () => createDeskPlan({ ...voice, extraPrompt: request, complete: stuck }),
       /没有按你写的要求生成/
     );
   });

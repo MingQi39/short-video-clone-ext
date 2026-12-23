@@ -5,6 +5,7 @@ slot: body
 enforcement: preferred
 niche: [零食]
 tasks: [generate, rewrite]
+concepts: [proof.texture_cut]
 status: confirmed
 source: skills/snack-desk-astra-edit
 ---

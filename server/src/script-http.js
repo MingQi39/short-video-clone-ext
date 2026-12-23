@@ -40,6 +40,11 @@ export async function runScriptAnalysis({ body, settings, complete, llmStore }) 
       script: body?.script,
       summary: parsed.summary,
       patterns: parsed.patterns,
+      concepts: parsed.concepts,
+      applicableWhen: parsed.applicableWhen,
+      avoidWhen: parsed.avoidWhen,
+      entities: parsed.entities,
+      evidence: parsed.evidence,
     });
     return { status: 200, json: { ok: true, result } };
   } catch (error) {

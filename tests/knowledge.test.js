@@ -240,24 +240,9 @@ status: confirmed
     assert.ok(picked.includes("洗出一条能用的脚本"));
   });
 
-  it("keeps the sell formula out of retrieval when the prompt already injects it", () => {
-    const cards = [
-      parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [零食]\nstatus: confirmed\n---\n# 画面\n\n一条文案。"),
-      parseKnowledgeCard(`---
-id: sell-out-formula
-layer: policy
-enforcement: required
-inject: prompt
-niche: [零食, 饮品]
-tasks: [generate, rewrite]
-topics: [公式]
-status: confirmed
----
-# 卖爆公式：开头、中间、结尾
-
-开头讲这个价有多好。
-`),
-    ];
+  it("keeps the sell formula out of retrieval when the prompt already injects it", async () => {
+    const { loadKnowledgeCards } = await import("../server/src/knowledge-files.js");
+    const cards = await loadKnowledgeCards();
     const picked = selectKnowledgeCards(cards, {
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
@@ -270,7 +255,8 @@ status: confirmed
       parseKnowledgeCard(`---
 id: sell-out-formula
 layer: policy
-enforcement: required
+enforcement: preferred
+override_mode: user_allowed
 inject: prompt
 niche: [零食]
 conflict_group: opening
@@ -558,7 +544,8 @@ source_type: analysis
 - 先讲日常麻烦
 - 再自然引出产品
 `, "notes/learned-ex1.md");
-    assert.ok(card.topics.length > 0);
+    assert.equal(card.topics.length, 0);
+    assert.ok((card.topicsAuto || []).length + (card.entities || []).length > 0);
     const picked = retrieveKnowledge([
       parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [零食]\nstatus: confirmed\n---\n# 画面\n\n一条文案。"),
       card,

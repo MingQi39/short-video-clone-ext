@@ -5,6 +5,7 @@ enforcement: advisory
 niche: [零食, 饮品]
 tasks: [generate, rewrite, analyze]
 topics: [音效, 声音, 敲击, 停留, 完播]
+concepts: [audio.action_sync]
 status: confirmed
 source: 用户笔记
 ---

@@ -6,6 +6,7 @@ niche: [零食, 饮品]
 tasks: [rewrite]
 topics: [洗稿]
 aliases: [改写, 仿写]
+concepts: [writing.script_wash]
 activation:
   mode: always
 status: confirmed

@@ -4,7 +4,11 @@ import { displayTopics } from "./exemplars.js";
  * 只展示时 1 到 3 句展示文案全程贴着。口播时人在说感受，画面负责证明。
  */
 
-import { citationLabel, parseCitations, resolveCitations } from "./knowledge.js";
+import { auditCitations, buildQueryPlan, citationLabel, compileKnowledgeRelease, contentHash, defaultKnowledgeCards, detectRestatement, evaluateKnowledgeUse, parseCitations, parseCitationsRaw, parseIntentInstructions, resolveCitations } from "./knowledge.js";
+import { PROMPT_MANIFEST } from "./prompt-manifest.js";
+import { verifyCompiledManifest } from "./knowledge-compiler.js";
+
+export { PROMPT_MANIFEST };
 
 export const DESK_CATEGORIES = ["零食", "饮品"];
 export const DESK_DURATIONS = [15, 28];
@@ -629,24 +633,32 @@ ${prev}
 不要用这些原话：居然现在才喝到、好喝得离谱、像生啃、没喝过的先试试、这个味道我记住了、天啊、天！、随手拆了一罐、一口就停不下来、我随手拆的。${previous}`;
 }
 
-function wantsSuipaiOpening(desk) {
+function suipaiOpeningMode(desk) {
   const note = userWritingRequest(desk);
-  return /随拍|低价买来|很便宜买|没抱多大希望/.test(note);
+  const intents = parseIntentInstructions({ requirements: note ? [note] : [] });
+  if (intents.some((item) => item.intent === "opening.casual_surprise" && item.mode === "forbidden")) return "";
+  const hit = intents.find((item) => item.intent === "opening.casual_surprise" && item.polarity === "positive" && !item.ambiguous);
+  return hit?.mode || "";
 }
 
-/** 「这次要改的」，以及写在其他事实里的写法要求。事实栏里的改稿要求也算用户要求。 */
+function wantsSuipaiOpening(desk) {
+  return suipaiOpeningMode(desk) === "required";
+}
+
+/** 只有「这次要改的」具有写作指令权限。事实和源脚本不自动升级成要求。 */
 export function userWritingRequest(desk) {
-  const extra = String(desk?.extraPrompt || "").trim();
-  const facts = String(desk?.visibleFacts || "").trim();
-  const looksLikeOrder = /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说/;
-  const parts = [];
-  if (extra) parts.push(extra);
-  if (facts && looksLikeOrder.test(facts)) parts.push(facts);
-  return parts.join("\n");
+  return String(desk?.extraPrompt || desk?.explicitInstruction || "").trim();
 }
 
 function userOverridesOpening(desk) {
-  return /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说/.test(userWritingRequest(desk));
+  const note = userWritingRequest(desk);
+  if (!note) return false;
+  const intents = parseIntentInstructions({ requirements: [note] });
+  if (intents.some((item) => item.intent === "opening.price" && item.mode === "forbidden")) return true;
+  if (/不要|别用|禁止|勿/.test(note) && !/第一句|第[一二三四五六七八九十两\d]+句|放在前面|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|价格开头|报价格/.test(note)) {
+    return false;
+  }
+  return /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说/.test(note);
 }
 
 function firstSpokenSentence(text) {
@@ -725,6 +737,7 @@ function placementRequests(note) {
   for (let i = 0; i < parts.length; i += 1) {
     const part = parts[i];
     const previous = i > 0 ? parts[i - 1] : "";
+    if (/不要|别把|别放|禁止/.test(part) && /放在第|放到第|放在最后/.test(part)) continue;
     const nth = part.match(/^(.*?)(?:放在前面第|放到前面第|放在第|放到第)([一二三四五六七八九十两\d]+)句话?/);
     const last = !nth && part.match(/^(.*?)(?:放在最后|放到最后|放最后)/);
     if (!nth && !last) continue;
@@ -748,6 +761,7 @@ function placementRequests(note) {
 function placedSentenceRequest(note) {
   const found = placementRequests(note).find((item) => item.kind === "sentence");
   if (found) return { line: found.line, index: found.index, after: found.after };
+  if (/不要放在第|别放在第|不要把.+放在第/.test(String(note || ""))) return null;
   const match = String(note || "").match(/(.+?)[！!。]?\s*放在第([一二三四五六七八九十两\d]+)句话?/);
   if (!match) return null;
   const line = match[1].replace(/^[把将]\s*/, "").split(/[，,。]/).pop().trim();
@@ -861,27 +875,45 @@ ${note}
  * 首次生成、重新生成、只展示、基于历史版本，以及改字数、改分镜时间的重试都带上。
  * 不依赖知识库按话题检索。
  */
+function compiledFormulaText(desk) {
+  const release = desk?.knowledgeRelease;
+  let text = String(release?.promptFragments?.["sell-out-formula"] || "").trim();
+  if (!text) fail("缺少可用的强制规则快照", "BAD_KNOWLEDGE");
+  const openingForbidden = parseIntentInstructions({ requirements: [userWritingRequest(desk)] })
+    .some((item) => item.intent === "opening.price" && item.mode === "forbidden");
+  if (userOverridesOpening(desk) || wantsSuipaiOpening(desk) || suipaiOpeningMode(desk) === "preferred" || openingForbidden) {
+    text = text.replace(/开头讲这个价有多好[\s\S]*?(?=\n\n|$)/, "开头按用户这次写的要求，不要再用默认的价格开头。");
+  }
+  return text;
+}
+
 function sellingFormulaBlock(desk) {
   if (desk.sourceScript) {
     return `## 这次按用户贴的脚本改写
 开头、中间、结尾按「要改写的脚本」的顺序和意思走，说法另写。不要改成别的开头，也不要为了套别的顺序重排。凑时长时也保持这条脚本的顺序和意思。`;
   }
+  let compiled = compiledFormulaText(desk);
+  if (userOverridesOpening(desk) || wantsSuipaiOpening(desk) || suipaiOpeningMode(desk) === "preferred") {
+    compiled = compiled.replace(/开头讲这个价有多好[^\n]*/g, "开头按用户这次写的要求，不要再用默认的价格开头。");
+  }
   const show = desk.form !== "voice";
   const editing = editingPrevious(desk);
   const opening = wantsSuipaiOpening(desk)
     ? "用户这次明确要随拍的开头（低价买来，加上超预期的结果）。只有这一次，开头按用户这次写的随拍开头。中间和结尾仍按下面的逻辑，说法另写。"
+    : suipaiOpeningMode(desk) === "preferred"
+      ? "用户这次倾向随拍开头。可以按低价买来加超预期的结果来写开头，但不要写成用户强制要求。中间和结尾仍按下面的逻辑，说法另写。"
     : userOverridesOpening(desk)
       ? "用户这次写了第一句、第几句、开头或先后顺序。开头和顺序按用户这次写的要求。用户要求第一句短、不要逗号，把某句放到前面，或把某句放在第几句、后面接着说什么时，以用户这次写的为准。没写到的部分仍按下面的逻辑，不要写回同一句原话。"
       : editing
         ? "用户这次是在改上一版。只改要求里说到的地方，没提到的开头和句子保留，不要为了套下面的逻辑改写法。"
-        : "开头讲这个价有多好：好到卖不动，会觉得对不住给出这个价的人。人可以是商家，也可以是材料里出现的具体称呼。这是要表达的意思，不是台词。用口语另说一句，像在跟朋友说话。每次换说法，也换句子怎么起头、谁先谁后。不要把这句说明改两三个字就念出来。";
+        : "";
   const showBudget = show ? showCopyBudget(desk) : null;
   const where = show
     ? showBudget
       ? "只展示没有配音。全程文案写 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "。只数汉字和数字，标点不算。字数以用户这次写的为准，公式里的意思能放进这些字就放，放不下就收短，不要超出字数。不要收成产品短名称。"
       : editing
         ? "只展示没有配音。只改全程文案里用户点到的地方，没点到的句子保留。全程文案仍是 1 到 3 句描述商品，不要收成产品短名称。"
-        : "只展示没有配音。全程文案写 1 到 3 句，按这个顺序过一遍：开头讲这个价有多好，中间是数量、便宜感、卖点和体验，结尾落到使用场景。说法每次换。这不是封面，不要写成产品短名称。"
+        : "只展示没有配音。全程文案写 1 到 3 句，按编译后的带货公式过一遍。说法每次换。这不是封面，不要写成产品短名称。"
     : editing
       ? "改配音里用户点到的地方。没点到的句子保留，画面顺序也不要为了公式重排。"
       : "这套逻辑写进配音，从开头到结尾按这个顺序走。画面按上面的镜头拍，配音接着上一段说，不要改去念镜头动作。每条换说法、换句式。";
@@ -896,11 +928,43 @@ function sellingFormulaBlock(desk) {
   return `## 高优先级带货公式
 ${lead}
 ${opening}
-中间的逻辑：先说多少数量的产品，再说这个价让人觉得便宜，再加上产品的卖点，再加上产品的使用体验。数量只写材料里有的规格或数量；材料没写数量时，用「这一箱」「这一包」这类看得见的说法，不要编数量。卖点和体验只用材料里有的。便宜的感觉每次换说法，不要总用同一句。
-结尾的逻辑：产品的使用场景。可以说平时什么时候、怎么用这个产品。收法每次换。
+${compiled}
 别人的成片只学这三段怎么接，不要把别人的原话、句式和品名写进来。
 ${where}
 ${tail}`;
+}
+
+function attachKnowledgeRelease(desk, input = {}) {
+  const compilePool = Array.isArray(input.knowledgeCompileCards) ? input.knowledgeCompileCards : null;
+  const incoming = Array.isArray(input.knowledgeCards) ? input.knowledgeCards : [];
+  const cards = compilePool
+    ? compilePool
+    : incoming.some((card) => (card.logicalId || card.id) === "sell-out-formula")
+      ? incoming
+      : defaultKnowledgeCards();
+  if (input.knowledgeRelease) {
+    if (!input.knowledgeRelease?.promptFragments?.["sell-out-formula"]) {
+      fail("缺少可用的强制规则快照", "BAD_KNOWLEDGE");
+    }
+    const formula = cards.find((card) => (card.logicalId || card.id) === "sell-out-formula");
+    const snapshot = (input.knowledgeRelease.compiledRules || []).find((rule) => rule.logicalId === "sell-out-formula");
+    const manifestOk = input.knowledgeRelease.manifest
+      ? verifyCompiledManifest(input.knowledgeRelease.manifest, cards).ok
+      : Boolean(snapshot && formula && snapshot.sourceHash === contentHash(formula.body));
+    const current = compileKnowledgeRelease(cards);
+    const fragmentOk = current.promptFragments?.["sell-out-formula"] === input.knowledgeRelease.promptFragments?.["sell-out-formula"];
+    const compiledOk = !snapshot?.compiledHash || snapshot.compiledHash === current.compiledRules.find((rule) => rule.logicalId === "sell-out-formula")?.compiledHash;
+    if (manifestOk && snapshot && formula && snapshot.sourceHash === contentHash(formula.body) && fragmentOk && compiledOk) {
+      desk.knowledgeRelease = input.knowledgeRelease;
+      return desk;
+    }
+  }
+  const release = compileKnowledgeRelease(cards);
+  if (!release?.ok || !release?.promptFragments?.["sell-out-formula"]) {
+    fail("缺少可用的强制规则快照", "BAD_KNOWLEDGE");
+  }
+  desk.knowledgeRelease = release;
+  return desk;
 }
 
 function showCopyRule(desk) {
@@ -936,7 +1000,7 @@ function withReferences(messages, knowledge) {
 }
 
 export function buildDeskPlanMessages(input) {
-  const desk = normalizeDeskInput(input);
+  const desk = attachKnowledgeRelease(normalizeDeskInput(input), input);
   const messages = desk.form === "voice" ? voiceMessages(desk) : showMessages(desk);
   const withKnown = withReferences(messages, input?.knowledge);
   if (desk.form !== "voice") {
@@ -1109,6 +1173,7 @@ export function parseDeskPlan(raw, form) {
     topics: topics.slice(0, 200),
     compliance,
     citations: parseCitations(text),
+    citationsRaw: parseCitationsRaw(text),
   };
 }
 
@@ -1502,7 +1567,7 @@ function carryOver(next, prev) {
 
 export async function createDeskPlan({ complete, ...input }) {
   if (typeof complete !== "function") fail("缺少生成函数");
-  const desk = normalizeDeskInput(input);
+  const desk = attachKnowledgeRelease(normalizeDeskInput(input), input);
   const messages = buildDeskPlanMessages(input);
   let raw = await complete(messages);
   let plan = parseDeskPlan(raw, desk.form);
@@ -1582,10 +1647,46 @@ export async function createDeskPlan({ complete, ...input }) {
   }
   plan = best.plan;
   raw = best.raw;
+  const citationsRaw = Array.isArray(plan.citationsRaw) ? plan.citationsRaw : parseCitationsRaw(raw);
   const citations = Array.isArray(input.knowledgeCards)
     ? resolveCitations(plan.citations, input.knowledgeCards)
     : plan.citations;
-  return { ...plan, citations, form: desk.form, raw: String(raw || "").trim() };
+  const outputText = [plan.voice?.text, plan.cover?.line, ...(plan.beats || []).map((beat) => `${beat.visual || ""} ${beat.spoken || ""}`)].filter(Boolean).join("\n");
+  const planIntents = buildQueryPlan({
+    extraPrompt: desk.extraPrompt,
+    visibleFacts: desk.visibleFacts,
+    name: desk.name,
+    sellingPoint: desk.sellingPoint,
+    sourceScript: desk.sourceScript,
+  }).intents;
+  const use = evaluateKnowledgeUse({
+    output: outputText,
+    cards: input.knowledgeCards || [],
+    intents: planIntents,
+  });
+  const injectedIds = (input.knowledgeCards || []).map((card) => card.id);
+  const resolveCited = (items) => items
+    .filter((item) => item.source === "knowledge")
+    .map((item) => {
+      const key = String(item.id || item.title || "").trim();
+      const card = (input.knowledgeCards || []).find((entry) => entry.id === key || entry.title === key);
+      return card?.id || key;
+    });
+  const citationAudit = auditCitations({
+    retrieved: input.knowledgeTrace?.retrieved || injectedIds,
+    selected: input.knowledgeTrace?.selected || injectedIds,
+    injected: injectedIds,
+    citedRaw: resolveCited(citationsRaw),
+    cited: resolveCited(citations),
+    used: use.used,
+    unknown: use.unknown,
+  });
+  const restatement = detectRestatement({
+    generated: outputText,
+    exemplars: Array.isArray(input.exemplarScripts) ? input.exemplarScripts : [],
+    entities: [desk.name, desk.sellingPoint].filter(Boolean),
+  });
+  return { ...plan, citations, citationsRaw, citationAudit, knowledgeUse: use, restatement, form: desk.form, raw: String(raw || "").trim() };
 }
 
 function escapeHtml(value) {

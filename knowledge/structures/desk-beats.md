@@ -5,6 +5,20 @@ slot: global
 enforcement: preferred
 niche: [零食, 饮品]
 tasks: [generate, rewrite]
+covers:
+  - slot: opening
+    mode: default
+    overridable: true
+  - slot: body
+    mode: shared
+    overridable: true
+  - slot: closing
+    mode: default
+    overridable: true
+sections:
+  opening: 开头先给一个停人的动作，配音按默认带货逻辑起头。
+  body: 中间按品类给质感、卖点和体验。
+  closing: 最后手持产品，落到使用场景。
 status: confirmed
 source: shared/desk-plan.js
 ---

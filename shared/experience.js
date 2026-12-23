@@ -100,13 +100,32 @@ ${body}
 - 能用的写 4 到 6 行。每行一个下次开拍可以直接做的点，36 个字以内。
 - 可以写钩子、画面、节奏、贴在画面上的那句怎么写、什么情况下不要用。
 - 不要编脚本里没有的情节，也不要摘抄原句。
+- 概念只填可复用方法，不要填价格、品牌和具体商品名。
 
-只输出下面两段，小标题必须一字不差：
+只输出下面这些段，小标题必须一字不差：
 收获：
-能用的：`,
+能用的：
+概念：
+适用：
+不要用：
+实体：
+证据：`,
     },
   ];
 }
+
+const KNOWN_CONCEPTS = new Set([
+  "purchase.low_decision_cost",
+  "writing.reduce_ad_feeling",
+  "writing.scene_first",
+  "writing.result_first",
+  "writing.script_wash",
+  "proof.before_after",
+  "proof.texture_cut",
+  "proof.pour_texture",
+  "audio.action_sync",
+  "traffic.natural_flow",
+]);
 
 export function parseScriptAnalysis(raw) {
   const text = String(raw || "").replace(/\r\n/g, "\n").trim();
@@ -114,17 +133,32 @@ export function parseScriptAnalysis(raw) {
     /(?:^|\n)\s*(?:#{1,3}\s*)?(?:可复用结论|一句话结论|结论|收获)\s*[:：]\s*([^\n]+)/
   );
   const patternsMatch = text.match(
-    /(?:^|\n)\s*(?:#{1,3}\s*)?(?:可复用套路|套路|能用的)\s*[:：]?\s*([\s\S]*)$/
+    /(?:^|\n)\s*(?:#{1,3}\s*)?(?:可复用套路|套路|能用的)\s*[:：]?\s*([\s\S]*?)(?=\n\s*(?:概念|适用|不要用|实体|证据)\s*[:：]|$)/
   );
   const patterns = String(patternsMatch?.[1] || "")
     .split(/\n/)
     .map(cleanPattern)
     .filter(Boolean)
     .slice(0, 6);
-  return { summary: tighten(summaryMatch?.[1] || ""), patterns };
+  const listAfter = (label) => {
+    const block = text.match(new RegExp(`(?:^|\\n)\\s*${label}\\s*[:：]\\s*([^\\n]*(?:\\n\\s*[-*•]\\s*[^\\n]+)*)`));
+    return String(block?.[1] || "")
+      .split(/\n|[,，、]/)
+      .map((item) => item.replace(/^[-*•]\s*/, "").trim())
+      .filter(Boolean);
+  };
+  return {
+    summary: tighten(summaryMatch?.[1] || ""),
+    patterns,
+    concepts: listAfter("概念").filter((item) => KNOWN_CONCEPTS.has(item)).slice(0, 6),
+    applicableWhen: listAfter("适用").slice(0, 4),
+    avoidWhen: listAfter("不要用").slice(0, 4),
+    entities: listAfter("实体").slice(0, 6),
+    evidence: listAfter("证据").slice(0, 4),
+  };
 }
 
-export function createExperience({ category, title, script, summary, patterns, id, createdAt } = {}) {
+export function createExperience({ category, title, script, summary, patterns, id, createdAt, concepts, applicableWhen, avoidWhen, entities, evidence, topicsAuto } = {}) {
   const track = String(category || "").trim();
   if (!CATEGORIES.includes(track)) fail("品类只能是零食或饮品");
   const body = String(script || "").trim();
@@ -140,6 +174,12 @@ export function createExperience({ category, title, script, summary, patterns, i
     script: clip(body, 2000),
     summary: line,
     patterns: rows,
+    concepts: (Array.isArray(concepts) ? concepts : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 6),
+    applicableWhen: (Array.isArray(applicableWhen) ? applicableWhen : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 4),
+    avoidWhen: (Array.isArray(avoidWhen) ? avoidWhen : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 4),
+    entities: (Array.isArray(entities) ? entities : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 6),
+    evidence: (Array.isArray(evidence) ? evidence : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 4),
+    topicsAuto: (Array.isArray(topicsAuto) ? topicsAuto : []).map((item) => String(item || "").trim()).filter(Boolean).slice(0, 5),
     createdAt: createdAt || new Date().toISOString(),
   };
 }
@@ -191,7 +231,13 @@ export function experienceToKnowledgeFile(entry) {
     "tasks: [generate, rewrite]",
     "status: confirmed",
     `topics: [${(Array.isArray(entry?.topics) ? entry.topics : []).join(", ")}]`,
+    `topics_auto: [${(Array.isArray(entry?.topicsAuto) ? entry.topicsAuto : []).join(", ")}]`,
     `aliases: [${(Array.isArray(entry?.aliases) ? entry.aliases : []).join(", ")}]`,
+    `concepts: [${(Array.isArray(entry?.concepts) ? entry.concepts : []).join(", ")}]`,
+    `entities: [${(Array.isArray(entry?.entities) ? entry.entities : []).join(", ")}]`,
+    `applies_when: [${(Array.isArray(entry?.applicableWhen) ? entry.applicableWhen : []).join(", ")}]`,
+    `avoid_when: [${(Array.isArray(entry?.avoidWhen) ? entry.avoidWhen : []).join(", ")}]`,
+    `evidence: [${(Array.isArray(entry?.evidence) ? entry.evidence : []).join(", ")}]`,
     "source: 脚本分析",
     "source_type: analysis",
     "confidence: 0.7",
@@ -232,7 +278,12 @@ export function analysesAsCards(list, { category = "", limit = 3 } = {}) {
       layer: "note",
       niche: item.category ? [item.category] : [],
       topics: Array.isArray(item.topics) ? item.topics : [],
+      topicsAuto: Array.isArray(item.topicsAuto) ? item.topicsAuto : [],
       aliases: Array.isArray(item.aliases) ? item.aliases : [],
+      concepts: Array.isArray(item.concepts) ? item.concepts : [],
+      entities: Array.isArray(item.entities) ? item.entities : [],
+      appliesWhen: Array.isArray(item.applicableWhen) ? item.applicableWhen : [],
+      avoidWhen: Array.isArray(item.avoidWhen) ? item.avoidWhen : [],
       tasks: ["generate", "rewrite"],
       enforcement: "advisory",
       status: "confirmed",

@@ -1,8 +1,9 @@
 import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
 import { createDeskPlan } from "../../shared/desk-plan.js";
-import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief, assembleGenerationContext } from "../../shared/knowledge.js";
+import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief, assembleGenerationContext, compileKnowledgeRelease } from "../../shared/knowledge.js";
 import { analysesAsCards } from "../../shared/experience.js";
 import { voiceStyleBlock } from "../../shared/exemplars.js";
+import { PROMPT_MANIFEST } from "../../shared/prompt-manifest.js";
 import { postLessonBlock } from "../../shared/post-review.js";
 import { chatCompletions } from "../../shared/llm.js";
 import { resolveApiBaseUrl } from "../../shared/providers.js";
@@ -58,7 +59,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
   }
   try {
     const category = body?.category || prefs.defaultNiche;
-    let known = String(body?.knowledge || "").trim();
+    let known = "";
     let knowledgeCards = Array.isArray(body?.knowledgeCards) ? body.knowledgeCards : [];
     if (!known) {
       const hidden = new Set(Array.isArray(body?.hiddenKnowledge) ? body.hiddenKnowledge : []);
@@ -69,12 +70,14 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
           : await loadKnowledgeCards();
       assertRetrievableCards(allCards);
       const learned = analysesAsCards(body?.analyses, { category });
-      const pool = allCards.concat(learned);
+      const pool = allCards.concat(learned).filter((card) => !hidden.has(card.file));
       assertRetrievableCards(pool);
-      const retrieved = retrieveKnowledge(pool, { category, input: { ...body, category } });
-      const selected = (retrieved.injected || retrieved.selected).filter((card) => !hidden.has(card.file));
+      const release = compileKnowledgeRelease(pool);
+      const retrieved = retrieveKnowledge(pool, { category, input: { ...body, category }, promptManifest: release.manifest });
+      const selected = retrieved.injected || retrieved.selected;
       known = buildKnowledgeBrief(selected);
       knowledgeCards = selected;
+      body = { ...body, knowledgeTrace: retrieved.trace, knowledgeRelease: release, knowledgeCompileCards: pool };
     }
     const style = voiceStyleBlock({
       styles: body?.voiceStyles,
@@ -107,6 +110,10 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
       previousPlan: body?.previousPlan,
       knowledge: known,
       knowledgeCards,
+      knowledgeCompileCards: body?.knowledgeCompileCards,
+      knowledgeRelease: body?.knowledgeRelease,
+      knowledgeTrace: body?.knowledgeTrace,
+      exemplarScripts: Array.isArray(body?.exemplarScripts) ? body.exemplarScripts : [],
       complete: run,
     });
     if (llmStore) {
@@ -114,7 +121,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
     }
     return { status: 200, json: { ok: true, result } };
   } catch (error) {
-    if (error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT") {
+    if (error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT" || error?.code === "BAD_KNOWLEDGE") {
       return { status: 400, json: { ok: false, error: error.message } };
     }
     throw error;
