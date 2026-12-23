@@ -64,11 +64,31 @@ const body = {
 };
 
 describe("脚本生成失败不锁死下一次", () => {
-  it("时长始终不合格时不写入缓存，再点生成会重新请求模型", async () => {
+  it("配音偏短时保存最接近的一版", async () => {
     const short = spoken(40);
     assert.equal(countVoiceChars(short), 40);
     assert.ok(estimateVoiceSeconds(short) < 15.5);
     const output = planText(short, 16);
+    const store = memoryStore();
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ choices: [{ message: { content: output } }] }),
+      text: async () => "",
+    });
+    try {
+      const first = await runDeskFromBody({ body, settings, llmStore: store });
+      assert.equal(first.status, 200);
+      assert.equal(first.json.result.voice.fit, "short");
+      assert.equal(first.json.result.voice.chars, 40);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("分镜时间始终不合格时不写入缓存，再点生成会重新请求模型", async () => {
+    const text = spoken(90);
+    const output = planText(text, 10);
     const store = memoryStore();
     let calls = 0;
     const originalFetch = globalThis.fetch;

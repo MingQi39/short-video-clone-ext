@@ -1,9 +1,11 @@
 ---
 id: sound-fx
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [generate, rewrite, analyze]
 topics: [音效, 声音, 敲击, 停留, 完播]
+status: confirmed
 source: 用户笔记
 ---
 

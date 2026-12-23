@@ -15,7 +15,7 @@ export function mergeLibraryCards(defaultCards, ownCards) {
   const out = [];
   const seen = new Set();
   for (const card of [...(Array.isArray(defaultCards) ? defaultCards : []), ...(Array.isArray(ownCards) ? ownCards : [])]) {
-    const key = `${card?.file || ""}\n${card?.title || ""}`;
+    const key = String(card?.file || card?.id || card?.title || "");
     if (!card?.title || seen.has(key)) continue;
     seen.add(key);
     out.push(card);

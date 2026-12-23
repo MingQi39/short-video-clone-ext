@@ -5,7 +5,9 @@ import {
   countVoiceChars,
   createDeskPlan,
   estimateVoiceSeconds,
+  tightenVoiceEmphasis,
   voiceDurationBudget,
+  voiceFitParts,
   voiceFitText,
   voiceSyllables,
 } from "../shared/desk-plan.js";
@@ -105,15 +107,67 @@ describe("按估算朗读时长判断", () => {
     const long = han(108, "～") + "～～～～～～～～～～～～～～～～～～～～";
     const model = fakeModel([output(long), output(han(106, "。"))]);
     const plan = await createDeskPlan({ ...base, complete: model });
-    assert.equal(model.calls.length, 2);
-    assert.match(model.calls[1][1].content, /读完估计要/);
+    assert.equal(model.calls.length, 1);
     assert.equal(plan.voice.fit, "ok");
+    assert.ok((plan.voice.text.match(/～/g) || []).length < 10);
+    assert.equal(countVoiceChars(plan.voice.text), 108);
+    assert.ok(plan.voice.seconds >= 17.5 && plan.voice.seconds <= 18.5);
+  });
+
+  it("差到 2 秒以上时，改写要求整句删，不只删一两个字", async () => {
+    const long = "啊".repeat(160) + "！～";
+    assert.ok(Math.round(estimateVoiceSeconds(long) * 10) / 10 - 18 >= 2);
+    const model = fakeModel([output(long), output(han(106, "。"))]);
+    await createDeskPlan({ ...base, complete: model });
+    assert.ok(model.calls.length >= 2);
+    assert.match(model.calls[1][1].content, /读完比片子长了太多/);
+    assert.match(model.calls[1][1].content, /整句删/);
+    assert.doesNotMatch(model.calls[1][1].content, /内容和写法尽量不动/);
+  });
+
+  it("改上一版时，差距大也不要求整句删掉没点名的话", async () => {
+    const long = "啊".repeat(160) + "！～";
+    const model = fakeModel([output(long)]);
+    await createDeskPlan({
+      ...base,
+      previousVoice: "上一版的配音原文！～",
+      extraPrompt: "味道再说具体一点",
+      complete: model,
+    });
+    assert.ok(model.calls.length >= 2);
+    assert.match(model.calls[1][1].content, /内容和写法尽量不动/);
+    assert.doesNotMatch(model.calls[1][1].content, /整句删/);
+  });
+
+  it("收拖音时留下颜色标记和前两处重音", () => {
+    assert.equal(
+      tightenVoiceEmphasis("先说！再说！再喊！拖一下～再拖～还拖～{黄}20%{/黄}！", 2),
+      "先说！再说！再喊拖一下～再拖～还拖{黄}20%{/黄}",
+    );
   });
 
   it("提示词按朗读时长要求，不再要求固定字数区间", () => {
     const text = buildDeskPlanMessages(base).map((m) => m.content).join("\n");
     assert.match(text, /朗读出来要接近 18 秒/);
     assert.doesNotMatch(text, /必须落在 105 到 109/);
+  });
+
+  it("朗读和成片相差达到 2 秒时，把两处秒数标出来", () => {
+    const long = "啊".repeat(180) + "～".repeat(12);
+    const seconds = Math.round(estimateVoiceSeconds(long) * 10) / 10;
+    assert.ok(Math.abs(seconds - 20) >= 2);
+    const parts = voiceFitParts({ chars: 180, text: long, budget: voiceDurationBudget(20) });
+    const warned = parts.filter((part) => part.warn).map((part) => part.text).join("");
+    assert.equal(warned, `${seconds} 秒。20 秒的片子`);
+    assert.equal(voiceFitText({ chars: 180, text: long, budget: voiceDurationBudget(20) }), parts.map((part) => part.text).join(""));
+
+    let close = "";
+    while (Math.round(estimateVoiceSeconds(close) * 10) / 10 < 20.6) close += "啊";
+    const closeSec = Math.round(estimateVoiceSeconds(close) * 10) / 10;
+    assert.ok(closeSec > 20.5 && closeSec < 22);
+    const mild = voiceFitParts({ chars: close.length, text: close, budget: voiceDurationBudget(20) });
+    assert.equal(mild.some((part) => part.warn), false);
+    assert.match(mild.map((part) => part.text).join(""), /偏长/);
   });
 
   it("结果页显示估计秒数和合适的秒数范围", async () => {

@@ -31,4 +31,12 @@ describe("default library", () => {
     );
     assert.deepEqual(cards.map((card) => card.title), ["音效卡在动作上", "先给断面"]);
   });
+
+  it("keeps one card when the same file title changed", () => {
+    const cards = mergeLibraryCards(
+      [{ file: "principles/on-screen-words.md", title: "画面脚本和展示文案" }],
+      [{ file: "principles/on-screen-words.md", title: "画面脚本和封面" }]
+    );
+    assert.deepEqual(cards.map((card) => card.title), ["画面脚本和展示文案"]);
+  });
 });

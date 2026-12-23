@@ -1,9 +1,12 @@
 ---
 id: natural-flow
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
+tasks: [generate, rewrite, analyze]
+topics: [自然流, 选品, 创意, 低客单]
+aliases: [非粉丝成交]
 status: confirmed
-topics: [脚本, 自然流, 选品, 创意, 低客单]
 source: 用户笔记
 ---
 

@@ -80,6 +80,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
   try {
     const category = body?.category || prefs.defaultNiche;
     let known = String(body?.knowledge || "").trim();
+    let knowledgeCards = Array.isArray(body?.knowledgeCards) ? body.knowledgeCards : [];
     if (!known) {
       const hidden = new Set(Array.isArray(body?.hiddenKnowledge) ? body.hiddenKnowledge : []);
       const allCards = Array.isArray(body?.knowledgeCards)
@@ -87,13 +88,14 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
         : body?.knowledgeUserId
           ? await loadUserKnowledgeCards(body.knowledgePool, body.knowledgeUserId, body?.hiddenKnowledge)
           : await loadKnowledgeCards();
-      const cards = knowledge.selectKnowledgeCards(allCards, {
-        category,
-        query: knowledge.knowledgeQuery(body),
-      }).filter((card) => !hidden.has(card.file));
+      knowledge.assertRetrievableCards(allCards);
       const learned = experience.analysesAsCards(body?.analyses, { category });
-      const titles = new Set(cards.map((card) => card.title));
-      known = knowledge.buildKnowledgeBrief(cards.concat(learned.filter((card) => !titles.has(card.title))));
+      const pool = allCards.concat(learned);
+      knowledge.assertRetrievableCards(pool);
+      const retrieved = knowledge.retrieveKnowledge(pool, { category, input: { ...body, category } });
+      const selected = retrieved.selected.filter((card) => !hidden.has(card.file));
+      known = knowledge.buildKnowledgeBrief(selected);
+      knowledgeCards = selected;
     }
     const style = exemplars.voiceStyleBlock({
       styles: body?.voiceStyles,
@@ -115,10 +117,12 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
       visibleFacts: body?.visibleFacts,
       shots: body?.shots,
       extraPrompt: body?.extraPrompt,
+      sourceScript: body?.sourceScript,
       previousVoice: body?.previousVoice,
       basedOnVersion: body?.basedOnVersion === true,
       previousPlan: body?.previousPlan,
       knowledge: known,
+      knowledgeCards,
       complete: run,
     });
     if (llmStore) {

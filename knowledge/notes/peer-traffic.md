@@ -1,9 +1,11 @@
 ---
 id: peer-traffic
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [analyze]
 topics: [完播, 点赞, 收藏, 转发, 小黄车, 拉流, 同行]
+status: confirmed
 source: 用户笔记
 ---
 

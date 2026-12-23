@@ -1,11 +1,9 @@
-import { fetchLlmFromCloud, putLlmToCloud } from "./llm-cloud.js";
-
 export const LLM_STORAGE_KEY = "llmSuccessCache";
 const STORAGE_KEY = LLM_STORAGE_KEY;
 const MAX_ENTRIES = 120;
 
 function storageApi(storage) {
-  return storage || globalThis.chrome?.storage?.local;
+  return storage;
 }
 
 export async function sha256Hex(text) {
@@ -77,17 +75,10 @@ export async function resolveLlmCache(key, settings, storage = storageApi()) {
   if (!key) return null;
   const local = await getLlmCache(key, storage);
   if (local?.text) return { ...local, source: "local" };
-
-  const cloud = await fetchLlmFromCloud(key, settings);
-  if (cloud?.text) {
-    await setLlmCache(key, cloud, storage);
-    return { ...cloud, source: "cloud" };
-  }
   return null;
 }
 
 export async function persistLlmCache(key, entry, settings, storage = storageApi()) {
   if (!key || !entry?.text) return;
   await setLlmCache(key, entry, storage);
-  putLlmToCloud(key, entry, settings).catch(() => {});
 }

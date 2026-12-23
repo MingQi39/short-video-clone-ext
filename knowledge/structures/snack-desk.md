@@ -1,7 +1,9 @@
 ---
 id: snack-desk
 layer: structure
+enforcement: preferred
 niche: [零食]
+tasks: [generate, rewrite]
 status: confirmed
 source: skills/snack-desk-astra-edit
 ---

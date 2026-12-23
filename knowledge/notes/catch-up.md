@@ -1,9 +1,11 @@
 ---
 id: catch-up
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [analyze]
 topics: [承接, 换脚本, 同音频, 直播, 同类目]
+status: confirmed
 source: 用户笔记
 ---
 

@@ -180,10 +180,25 @@ async function seedUserKnowledge(pool, userId, hidden) {
   }
 }
 
+async function refreshSharedKnowledge(pool, userId) {
+  const uid = normalizeUserId(userId);
+  const shared = await loadKnowledgeFiles();
+  for (const item of shared) {
+    if (!item?.file || item.file.startsWith("notes/learned-") || SKIP.has(path.basename(item.file))) continue;
+    await pool.query(
+      `UPDATE knowledge_files
+       SET content = $3, updated_at = NOW()
+       WHERE user_id = $1 AND file_path = $2 AND content <> $3`,
+      [uid, item.file, item.raw]
+    );
+  }
+}
+
 export async function loadUserKnowledgeFiles(pool, userId, hidden = [], { seed = true } = {}) {
   if (!pool) throw new Error("pool required");
   const uid = normalizeUserId(userId);
   if (seed) await seedUserKnowledge(pool, uid, hidden);
+  await refreshSharedKnowledge(pool, uid);
   const res = await pool.query(
     "SELECT file_path, content FROM knowledge_files WHERE user_id = $1 ORDER BY file_path ASC",
     [uid]

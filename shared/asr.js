@@ -75,7 +75,7 @@ export function explainAsrFailure({ urlError, downloadError } = {}) {
   const dlMsg = String(downloadError?.message || downloadError || "").trim();
   if (/45000006/.test(urlMsg)) {
     if (dlMsg) {
-      return `ASR 失败：豆包服务器下不到这条直链（45000006，抖音防盗链）。扩展改在本机下载也失败：${dlMsg}`;
+      return `ASR 失败：豆包服务器下不到这条直链（45000006，抖音防盗链）。本机下载也失败：${dlMsg}`;
     }
     return (
       "ASR 失败：45000006 豆包服务器下不到音频。抖音直链有防盗链，需要先在本机下载再上传。请刷新作品页后重试。"
@@ -583,5 +583,3 @@ export async function transcribeWithCandidates({
   }
   throw lastError || new Error("ASR 失败");
 }
-
-export { extractMediaUrlFromAweme, collectMediaCandidatesFromAweme } from "./douyin-aweme.js";

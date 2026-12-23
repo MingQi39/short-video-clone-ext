@@ -1,10 +1,10 @@
 import { displayTopics } from "./exemplars.js";
 /**
  * 零食、饮品桌拍：画面脚本和封面。
- * 只展示时一条文案全程贴着。口播时人在说感受，画面负责证明。
+ * 只展示时 1 到 3 句展示文案全程贴着。口播时人在说感受，画面负责证明。
  */
 
-import { citationLabel, parseCitations } from "./knowledge.js";
+import { citationLabel, parseCitations, resolveCitations } from "./knowledge.js";
 
 export const DESK_CATEGORIES = ["零食", "饮品"];
 export const DESK_DURATIONS = [15, 28];
@@ -35,12 +35,13 @@ export function normalizeDeskInput(input = {}) {
   if (!form) fail("成片只能是只展示，或口播加展示");
   const visibleFacts = String(input.visibleFacts || "").trim().slice(0, 300);
   const extraPrompt = String(input.extraPrompt || "").trim().slice(0, 500);
+  const sourceScript = String(input.sourceScript || "").trim().slice(0, 2000);
   const previousVoice = String(input.previousVoice || "").trim().slice(0, 1200);
   const shots = normalizeShots(input.shots);
   // 基于某一条历史版本重新生成时，客户端把那一版整版作为底稿送来。
   const basedOnVersion = input.basedOnVersion === true && input.previousPlan && typeof input.previousPlan === "object";
   const previousPlan = basedOnVersion ? normalizePreviousPlan(input.previousPlan) : null;
-  return { category, name, sellingPoint, durationSec, form, visibleFacts, extraPrompt, previousVoice, shots, basedOnVersion: Boolean(previousPlan), previousPlan };
+  return { category, name, sellingPoint, durationSec, form, visibleFacts, extraPrompt, sourceScript, previousVoice, shots, basedOnVersion: Boolean(previousPlan), previousPlan };
 }
 
 /** 作为底稿的历史版本：只留分镜、配音、封面、发布信息和合规、引用。 */
@@ -60,7 +61,7 @@ function normalizePreviousPlan(value) {
     beats,
     voice: { text: String(voiceText || "").trim().slice(0, 1200) },
     cover: {
-      line: String(cover.line || "").trim().slice(0, 80),
+      line: String(cover.line || "").trim().slice(0, 500),
       reason: String(cover.reason || "").trim().slice(0, 300),
     },
     postTitle: String(value.postTitle || "").trim().slice(0, 80),
@@ -79,7 +80,7 @@ function baseVersionBlock(desk) {
   const lines = ["## 所选历史版本（这次的底稿）", "## 画面", beatsText(prev, voice)];
   if (voice) lines.push("", "## 配音", "全文：" + (prev.voice?.text || ""));
   lines.push("", planTail({ ...prev, compliance: prev.compliance }, { cover: !voice }));
-  const kept = voice ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、配音、封面、标题、简介和话题";
+  const kept = voice ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、全程文案、标题、简介和话题";
   const how = note
     ? "用户在「这次要改的」里写了要求。只改要求里说到的地方，要求里没提到的" + kept + "，尽量保留这一版原来的写法，不要整条换成另一种说法。"
     : "用户这次没有写修改要求。可以在这一版的基础上重写，但底稿必须是上面这一版，不要拿别的版本当底稿。";
@@ -120,8 +121,53 @@ export function voiceBudget(durationSec) {
 }
 
 /** 字幕换色标记。念的时候没有这些字，字数和时长都不算进去。 */
+const voiceColorTag = /\{\s*(\/?)\s*(黄|红)\s*\}/g;
+
+function normalizeVoiceMarkup(text) {
+  return String(text || "")
+    .replace(/｛/g, "{")
+    .replace(/｝/g, "}")
+    .replace(/[／＼]/g, "/");
+}
+
+/** 把配音里的换色标记拆成一段段文字。标记本身不出现，没合上的颜色延续到下一个标记。 */
+export function voiceMarkupParts(text) {
+  const source = normalizeVoiceMarkup(text);
+  const parts = [];
+  let last = 0;
+  let color = "";
+  let buf = "";
+  const flush = () => {
+    if (!buf) return;
+    const prev = parts[parts.length - 1];
+    if (prev && prev.color === color) prev.text += buf;
+    else parts.push({ text: buf, color });
+    buf = "";
+  };
+  voiceColorTag.lastIndex = 0;
+  let mark;
+  while ((mark = voiceColorTag.exec(source))) {
+    buf += source.slice(last, mark.index);
+    flush();
+    color = mark[1] ? "" : mark[2];
+    last = mark.index + mark[0].length;
+  }
+  buf += source.slice(last);
+  flush();
+  return parts;
+}
+
 export function stripVoiceColor(text) {
-  return String(text || "").replace(/\{(?:\/)?[黄红]\}/g, "");
+  return voiceMarkupParts(text).map((part) => part.text).join("");
+}
+
+function voiceMarkupHtml(text) {
+  return voiceMarkupParts(text).map((part) => {
+    const body = escapeHtml(part.text);
+    if (part.color === "红") return `<span class="sub-red">${body}</span>`;
+    if (part.color === "黄") return `<span class="sub-yellow">${body}</span>`;
+    return body;
+  }).join("");
 }
 
 export function countVoiceChars(text) {
@@ -348,6 +394,22 @@ export function requestedVoiceChars(note) {
   return change?.kind === "absolute" ? change.target : null;
 }
 
+/** 只展示全程文案的字数。用户写了「20字左右」这类要求时，按这个数上下留 2 个字。 */
+export function showCopyBudget(desk) {
+  if (desk?.form === "voice") return null;
+  const asked = requestedVoiceChars(desk?.extraPrompt);
+  if (!asked) return null;
+  return { target: asked, min: Math.max(1, asked - 2), max: asked + 2 };
+}
+
+export function showCopyCharMiss(desk, plan) {
+  const budget = showCopyBudget(desk);
+  if (!budget) return "";
+  const chars = countVoiceChars(plan?.cover?.line);
+  if (chars >= budget.min && chars <= budget.max) return "";
+  return "全程文案现在 " + chars + " 个字，这次要求 " + budget.target + " 个字左右，要落在 " + budget.min + " 到 " + budget.max;
+}
+
 /**
  * 这次配音该落在的字数区间。
  * 用户在修改要求里写了字数，就按用户写的，上下留 2 个字；否则按时长算。
@@ -437,15 +499,95 @@ function editingPrevious(desk) {
   return desk?.form === "voice" && Boolean(String(desk.previousVoice || "").trim());
 }
 
+function rewriteBlock(desk) {
+  const source = String(desk?.sourceScript || "").trim();
+  if (!source) return "";
+  const show = desk.form !== "voice";
+  return `
+## 要改写的脚本
+下面是用户贴来的原文。先看它怎么开头留人、中间按什么顺序讲卖点、结尾怎么收。拆出来的顺序和转化意思留着，原句不要照抄，也不要只换两三个字。用新的说法重写，像同一个人换了一次嘴在说。拆解过程不要写进输出。
+${source}
+这条脚本里写到的配料、数量、价格、活动，可以写进新稿。脚本和上面材料都没有的，不要编。用户是按这条脚本改写，开头和先后按这条脚本的意思走，不要改回别的开头。时长仍按上面选的秒数，原文太长就收短，意思留着。${show ? (showCopyBudget(desk) ? "\n这是只展示。画面上全程展示的就是这段改写后的文案，写 " + showCopyBudget(desk).target + " 个字左右，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "，按原文的句子顺序写出来。这不是封面，不要写成产品短名称。" : "\n这是只展示。画面上全程展示的就是这段改写后的文案，写成 1 到 3 句，按原文的句子顺序写出来。这不是封面，不要写成产品短名称，也不要收成四到十二个字的品名。") : ""}`;
+}
+
+function showCopyOverride(desk) {
+  if (desk?.form === "voice") return "";
+  const budget = showCopyBudget(desk);
+  const countLine = budget
+    ? "全程文案按用户这次写的字数来，写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。字数以这次要求为准，不要为了把卖点都写全而超出。"
+    : "";
+  if (String(desk?.sourceScript || "").trim()) {
+    return "这次是按贴来的脚本改写只展示。全程文案就是改写后的展示文案，写成 1 到 3 句，按原文顺序写，说法另写。这不是封面，不要写成产品短名称，也不要只写四到十二个字的品名。知识库里如果写了封面只写短名称，这次不用。" + countLine;
+  }
+  if (editingPrevious(desk)) {
+    if (budget) {
+      return "这次是在当前这一版上改只展示。用户这次要求改全程文案的字数，按这个字数收短或补上，不要保留超长的原句。不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + countLine;
+    }
+    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。全程文案仍是 1 到 3 句描述商品。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。";
+  }
+  return "只展示的全程文案写 1 到 3 句，描述这个商品。这不是封面，不要写成产品短名称或标题。知识库里如果写了封面只写短名称，这次不用。" + countLine;
+}
+
+function compactText(value) {
+  return String(value || "").replace(/\s+/g, "");
+}
+
+function showSentences(line) {
+  return String(line || "")
+    .split(/[\n。！？!?]+/)
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function looksLikeProductTitle(desk, plan) {
+  const line = String(plan?.cover?.line || "").trim();
+  const reason = String(plan?.cover?.reason || "");
+  const lineHan = hanCount(line);
+  const name = compactText(desk?.name);
+  const compactLine = compactText(line);
+  if (!(lineHan > 0 && lineHan <= 12 && showSentences(line).length <= 1)) return false;
+  if (/短名称|顺口叫|产品名|品名|不堆卖点/.test(reason)) return true;
+  if (!name || !compactLine) return false;
+  return compactLine === name || name.includes(compactLine);
+}
+
+/** 只展示的全程文案要写成描述商品的句子，不能收成产品短名称。 */
+export function showRewriteMiss(desk, plan) {
+  if (desk?.form === "voice") return "";
+  const source = String(desk?.sourceScript || "").trim();
+  const line = String(plan?.cover?.line || "").trim();
+  const lineHan = hanCount(line);
+  const sentences = showSentences(line);
+  if (looksLikeProductTitle(desk, plan)) {
+    return source ? "全程文案还是产品短名称，没有按贴来的脚本改写" : "全程文案写成了产品短名称，没有写成描述商品的句子";
+  }
+  if (showCopyBudget(desk)) return "";
+  if (source) {
+    const sourceHan = hanCount(source);
+    if (sourceHan >= 16 && lineHan <= 12 && sentences.length <= 1) return "全程文案太短，没有按贴来的脚本改写";
+    if (sentences.length > 3) return "全程文案超过了 3 句";
+    return "";
+  }
+  if (!line) return "没有全程文案";
+  if (sentences.length > 3) return "全程文案超过了 3 句";
+  if (lineHan <= 12 && sentences.length <= 1 && !/[。！？!?]/.test(line)) return "全程文案太短，要写成 1 到 3 句描述商品";
+  return "";
+}
+
 function revisionBlock(desk) {
   const note = revisionNote(desk);
   const budget = desk.form === "voice" ? voiceBudgetFor(desk) : null;
+  const showBudget = showCopyBudget(desk);
   const asked = budget?.requested && !budget.relative ? budget.target : null;
   const relative = budget?.relative || null;
   if (!note) return "";
-  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}`;
+  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}${showBudget ? `\n这次要求全程文案写 ${showBudget.target} 个字左右，只数汉字和数字，标点不算，落在 ${showBudget.min} 到 ${showBudget.max}。以这个字数为准，不要再按 1 到 3 句把卖点写全。` : ""}`;
   if (editingPrevious(desk)) {
-    const kept = desk.form === "voice" ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、配音、封面、标题、简介和话题";
+    const kept = desk.form === "voice"
+      ? "分镜、画面、配音、标题、简介和话题"
+      : showBudget
+        ? "分镜、画面、标题、简介和话题"
+        : "分镜、画面、全程文案、标题、简介和话题";
     return `
 ## 这次要改的
 下面是用户对当前这一版的修改要求。只改要求里说到的地方。要求里没提到的${kept}，尽量保留原来的写法，不要整条换成另一种说法。
@@ -528,8 +670,84 @@ function sentenceNumber(raw) {
   return map[raw] || 0;
 }
 
+const PLACEMENT_POINTER = /^(这个成分|这些成分|这个|这些|它|它们|价格|价钱|这个价|这个价格)$/;
+
+function cleanPlacementSubject(value) {
+  return String(value || "")
+    .replace(/^[把将]\s*/, "")
+    .replace(/[！!。；;，,\s]+$/g, "")
+    .trim();
+}
+
+function resolvePlacementSubject(subject, previous) {
+  const line = cleanPlacementSubject(subject).split(/[，,。]/).pop().trim();
+  if (!line) return cleanPlacementSubject(previous);
+  if (PLACEMENT_POINTER.test(line)) return cleanPlacementSubject(previous) || line;
+  return line;
+}
+
+function placementFacts(text, priceOnly = false) {
+  const src = String(text || "");
+  const facts = [];
+  for (const item of src.match(/[A-Za-z][A-Za-z0-9]*/g) || []) facts.push(item.toUpperCase());
+  for (const item of src.match(/\d+(?:\.\d+)?/g) || []) facts.push(item);
+  if (priceOnly) return facts;
+  const stop = /^(加了|没有|没加|这个|这些|成分|到手才|到手|价格|价钱|放在|前面|最后|五盒)$/;
+  for (const part of src.split(/[，,、；;\s]+/)) {
+    const word = part.replace(/[A-Za-z0-9.]+/g, "").replace(/加了|没有|没加|到手才/g, "").trim();
+    if (word.length >= 2 && word.length <= 12 && !stop.test(word)) facts.push(word);
+  }
+  if (/五盒|5盒/.test(src)) facts.push("五盒");
+  return [...new Set(facts)];
+}
+
+function factSpoken(text, fact) {
+  const got = plainSpoken(text);
+  const want = String(fact || "");
+  if (!want) return true;
+  if (/^[A-Z0-9]+$/.test(want)) return got.toUpperCase().includes(want);
+  if (/^\d+(?:\.\d+)?$/.test(want)) {
+    if (got.includes(want)) return true;
+    const [yuan, fen] = want.split(".");
+    return Boolean(fen) && got.includes(yuan) && got.includes(fen);
+  }
+  if (want === "五盒") return /五盒|5盒/.test(got);
+  if (want === "蔗糖") return /蔗糖|糖/.test(got);
+  return got.includes(want);
+}
+
+/** 用户写的先后顺序：第几句、放在前面、价格放在最后。 */
+function placementRequests(note) {
+  const text = String(note || "").trim();
+  if (!text) return [];
+  const parts = text.split(/[；;]/).map((item) => item.trim()).filter(Boolean);
+  const out = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    const part = parts[i];
+    const previous = i > 0 ? parts[i - 1] : "";
+    const nth = part.match(/^(.*?)(?:放在前面第|放到前面第|放在第|放到第)([一二三四五六七八九十两\d]+)句话?/);
+    const last = !nth && part.match(/^(.*?)(?:放在最后|放到最后|放最后)/);
+    if (!nth && !last) continue;
+    const subject = resolvePlacementSubject(nth ? nth[1] : last[1], previous);
+    const priceOnly = /价格|价钱|这个价/.test(cleanPlacementSubject(nth ? nth[1] : last[1]));
+    const facts = placementFacts(subject, priceOnly);
+    if (!facts.length && !subject) continue;
+    const afterMatch = part.match(/(?:然后说|接着说)(?:一下)?(.+)$/) || (i === parts.length - 1 ? text.match(/(?:然后说|接着说)(?:一下)?(.+)$/) : null);
+    out.push({
+      kind: nth ? "sentence" : "last",
+      index: nth ? sentenceNumber(nth[2]) : 0,
+      line: subject,
+      facts: facts.length ? facts : [subject],
+      after: afterMatch ? afterMatch[1].replace(/^[是的\s]+/, "").split(/[；;]/)[0].trim() : "",
+    });
+  }
+  return out.filter((item) => item.kind === "last" || item.index > 0);
+}
+
 /** 「某句放在第二句话，然后说一下……」 */
 function placedSentenceRequest(note) {
+  const found = placementRequests(note).find((item) => item.kind === "sentence");
+  if (found) return { line: found.line, index: found.index, after: found.after };
   const match = String(note || "").match(/(.+?)[！!。]?\s*放在第([一二三四五六七八九十两\d]+)句话?/);
   if (!match) return null;
   const line = match[1].replace(/^[把将]\s*/, "").split(/[，,。]/).pop().trim();
@@ -575,7 +793,8 @@ export function writingRequestMiss(desk, voiceText) {
   if (/放在前面/.test(note) && /^我要是不把它卖爆/.test(text)) {
     return "开头还是原来那句，你要求放到前面的内容没有先说。";
   }
-  if (/放在前面/.test(note)) {
+  const placements = placementRequests(note);
+  if (/放在前面/.test(note) && !/放在前面第/.test(note)) {
     const named = note.split(/放在前面/)[0].split(/[，,。]/).pop() || "";
     const items = named
       .replace(/都$/, "")
@@ -586,17 +805,38 @@ export function writingRequestMiss(desk, voiceText) {
     const late = items.find((item) => !head.includes(item) && !(item.includes("配料") && head.includes("配料")));
     if (late) return "「" + late + "」没有放在前面说。";
   }
-  const placed = placedSentenceRequest(note);
-  if (placed) {
-    const sentences = spokenSentences(text);
-    const target = sentences[placed.index - 1] || "";
-    if (!plainSpoken(target).includes(plainSpoken(placed.line))) {
-      return "「" + placed.line + "」没有放在第" + placed.index + "句。";
+  const sentences = spokenSentences(text);
+  for (const placed of placements) {
+    const target = placed.kind === "last" ? (sentences[sentences.length - 1] || "") : (sentences[placed.index - 1] || "");
+    const missing = placed.facts.find((fact) => !factSpoken(target, fact));
+    if (missing) {
+      return placed.kind === "last"
+        ? "「" + placed.line + "」没有放在最后一句。"
+        : "「" + placed.line + "」没有放在第" + placed.index + "句。";
+    }
+    if (placed.kind === "last") {
+      const absent = placementFacts(placed.line).find((fact) => !factSpoken(text, fact));
+      if (absent) return "「" + absent + "」没有写进配音。";
     }
     if (placed.after) {
       const next = sentences[placed.index] || "";
       if (!mentionsFollowup(next, placed.after)) {
         return "第" + placed.index + "句后面没有接着说「" + placed.after + "」。";
+      }
+    }
+  }
+  if (!placements.length) {
+    const placed = placedSentenceRequest(note);
+    if (placed) {
+      const target = sentences[placed.index - 1] || "";
+      if (!plainSpoken(target).includes(plainSpoken(placed.line))) {
+        return "「" + placed.line + "」没有放在第" + placed.index + "句。";
+      }
+      if (placed.after) {
+        const next = sentences[placed.index] || "";
+        if (!mentionsFollowup(next, placed.after)) {
+          return "第" + placed.index + "句后面没有接着说「" + placed.after + "」。";
+        }
       }
     }
   }
@@ -606,10 +846,11 @@ export function writingRequestMiss(desk, voiceText) {
 function writingRequestBlock(desk) {
   const note = userWritingRequest(desk);
   if (!note) return "";
-  const placed = placedSentenceRequest(note);
-  const order = placed
-    ? `\n第${placed.index}句必须是「${placed.line}」，不要把这句提前到第${placed.index}句前面。${placed.after ? `第${placed.index}句的下一句必须接着说「${placed.after}」。` : ""}`
-    : "";
+  const placements = placementRequests(note);
+  const order = placements.map((placed) => {
+    if (placed.kind === "last") return `\n最后一句必须说到「${placed.line}」，不要把价格放到前面。`;
+    return `\n第${placed.index}句必须说到「${placed.line}」，不要把这句提前到第${placed.index}句前面，也不要推后。${placed.after ? `第${placed.index}句的下一句必须接着说「${placed.after}」。` : ""}`;
+  }).join("");
   return `## 这次的写法要求
 ${note}
 这段是用户对这条脚本怎么写的要求。和下面的带货公式冲突时，按这段要求写，不要改回去。${order}`;
@@ -621,6 +862,10 @@ ${note}
  * 不依赖知识库按话题检索。
  */
 function sellingFormulaBlock(desk) {
+  if (desk.sourceScript) {
+    return `## 这次按用户贴的脚本改写
+开头、中间、结尾按「要改写的脚本」的顺序和意思走，说法另写。不要改成别的开头，也不要为了套别的顺序重排。凑时长时也保持这条脚本的顺序和意思。`;
+  }
   const show = desk.form !== "voice";
   const editing = editingPrevious(desk);
   const opening = wantsSuipaiOpening(desk)
@@ -629,9 +874,14 @@ function sellingFormulaBlock(desk) {
       ? "用户这次写了第一句、第几句、开头或先后顺序。开头和顺序按用户这次写的要求。用户要求第一句短、不要逗号，把某句放到前面，或把某句放在第几句、后面接着说什么时，以用户这次写的为准。没写到的部分仍按下面的逻辑，不要写回同一句原话。"
       : editing
         ? "用户这次是在改上一版。只改要求里说到的地方，没提到的开头和句子保留，不要为了套下面的逻辑改写法。"
-        : "开头的逻辑：价格好到这个程度，不把它卖出去就觉得对不起给这个价的人。人可以是商家，也可以是材料里出现的具体称呼。每次换一句、换一种句式。不要用同一句原话，也不要只在同一句上加语气词或换个称呼。";
+        : "开头讲这个价有多好：好到卖不动，会觉得对不住给出这个价的人。人可以是商家，也可以是材料里出现的具体称呼。这是要表达的意思，不是台词。用口语另说一句，像在跟朋友说话。每次换说法，也换句子怎么起头、谁先谁后。不要把这句说明改两三个字就念出来。";
+  const showBudget = show ? showCopyBudget(desk) : null;
   const where = show
-    ? "只展示没有配音。封面主文案仍只写产品短名称，不要把这套逻辑写成一整句封面。画面顺序和发布里的简介按这个顺序过一遍：开头是价格好到不卖就亏心，中间是数量、便宜感、卖点和体验，结尾落到使用场景。说法每次换。"
+    ? showBudget
+      ? "只展示没有配音。全程文案写 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "。只数汉字和数字，标点不算。字数以用户这次写的为准，公式里的意思能放进这些字就放，放不下就收短，不要超出字数。不要收成产品短名称。"
+      : editing
+        ? "只展示没有配音。只改全程文案里用户点到的地方，没点到的句子保留。全程文案仍是 1 到 3 句描述商品，不要收成产品短名称。"
+        : "只展示没有配音。全程文案写 1 到 3 句，按这个顺序过一遍：开头讲这个价有多好，中间是数量、便宜感、卖点和体验，结尾落到使用场景。说法每次换。这不是封面，不要写成产品短名称。"
     : editing
       ? "改配音里用户点到的地方。没点到的句子保留，画面顺序也不要为了公式重排。"
       : "这套逻辑写进配音，从开头到结尾按这个顺序走。画面按上面的镜头拍，配音接着上一段说，不要改去念镜头动作。每条换说法、换句式。";
@@ -646,15 +896,19 @@ function sellingFormulaBlock(desk) {
   return `## 高优先级带货公式
 ${lead}
 ${opening}
-中间的逻辑：先说多少数量的产品，再说这个价便宜得不像话，再加上产品的卖点，再加上产品的使用体验。数量只写材料里有的规格或数量；材料没写数量时，用「这一箱」「这一包」这类看得见的说法，不要编数量。卖点和体验只用材料里有的。便宜的感觉每次换说法，不要总用同一句。
+中间的逻辑：先说多少数量的产品，再说这个价让人觉得便宜，再加上产品的卖点，再加上产品的使用体验。数量只写材料里有的规格或数量；材料没写数量时，用「这一箱」「这一包」这类看得见的说法，不要编数量。卖点和体验只用材料里有的。便宜的感觉每次换说法，不要总用同一句。
 结尾的逻辑：产品的使用场景。可以说平时什么时候、怎么用这个产品。收法每次换。
 别人的成片只学这三段怎么接，不要把别人的原话、句式和品名写进来。
 ${where}
 ${tail}`;
 }
 
-function coverRule() {
-  return "封面主文案写这个产品的短名称，4 到 12 个字，就像人会怎么叫它。产品名很长时只留产地和品类，例如写成「阿克苏苹果汁」，不要照抄整段商品标题，不要写整箱、毫升、规格。不要写成卖点句。不写人群，不写人。";
+function showCopyRule(desk) {
+  const budget = showCopyBudget(desk);
+  if (budget) {
+    return "全程文案写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。描述这个商品。用包装上看得见的卖点，放不下就收短，不要超出字数。这不是封面，不要写成产品短名称，不要只写一个标题。";
+  }
+  return "全程文案写 1 到 3 句，描述这个商品。用包装上看得见的卖点，以及其他看得见的事实。这不是封面，不要写成产品短名称，不要只写一个标题。";
 }
 
 function sharedFacts(desk) {
@@ -667,15 +921,15 @@ function sharedFacts(desk) {
 
 function referenceTail(hasKnowledge) {
   if (!hasKnowledge) return "";
-  return ["## 引用", "- 来自知识库：标题", "只用到的才写。标题必须和上面 ### 后面的字一样。没用到就不要写这一段。"].join("\n");
+  return ["## 引用", "- 来自知识库：卡片id", "只用到的才写。id 必须和上面 id: 后面的字一样。没用到就不要写这一段。"].join("\n");
 }
 
 function withReferences(messages, knowledge) {
-  const known = String(knowledge || "").trim().slice(0, 6400);
+  const known = String(knowledge || "").trim();
   if (!known) return messages;
   const content = [
     messages[1].content,
-    `## 知识库\n${known}\n用得上就用。用到了哪一条，引用里写来自知识库和它的标题。`,
+    `## 知识库\n${known}\n必须遵守的先照做。写作原则和推荐结构用来指导写法。可选经验只在确实适用时用。用到了哪一条，引用里写来自知识库和它的 id。`,
     referenceTail(true),
   ].join("\n\n");
   return [messages[0], { ...messages[1], content }];
@@ -684,15 +938,25 @@ function withReferences(messages, knowledge) {
 export function buildDeskPlanMessages(input) {
   const desk = normalizeDeskInput(input);
   const messages = desk.form === "voice" ? voiceMessages(desk) : showMessages(desk);
-  return withReferences(messages, input?.knowledge);
+  const withKnown = withReferences(messages, input?.knowledge);
+  if (desk.form !== "voice") {
+    return [withKnown[0], { ...withKnown[1], content: `${withKnown[1].content}\n\n${showCopyOverride(desk)}` }];
+  }
+  return withKnown;
 }
 
 function showMessages(desk) {
+  const rewriting = Boolean(String(desk.sourceScript || "").trim());
+  const budget = showCopyBudget(desk);
+  const copyAsk = budget
+    ? "全程文案写 " + budget.target + " 个字左右，落在 " + budget.min + " 到 " + budget.max + "，只数汉字和数字"
+    : "1 到 3 句全程贴在画面上的展示文案";
   return [
     {
       role: "system",
-      content:
-        "你为零食和饮品桌拍写一条全程贴在画面上的封面文案，并列出拍摄画面。这条片子没有配音。不要写配音、旁白、念白、对白，也不要写让人读出来的句子。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+      content: rewriting
+        ? "你为零食和饮品桌拍改写一条贴在画面上的展示文案，并列出拍摄画面。这条片子没有配音。画面上全程展示的就是改写后的文案，" + (budget ? copyAsk : "写成 1 到 3 句") + "，这不是封面，不要写成产品短名称，也不要另写配音。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。"
+        : "你为零食和饮品桌拍写" + copyAsk + "，并列出拍摄画面。这条片子没有配音。这不是封面，不要写成产品短名称或标题。不要写配音、旁白、念白、对白。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
     },
     {
       role: "user",
@@ -700,7 +964,8 @@ function showMessages(desk) {
 
 ${shotOrder(desk)}
 
-画面上从头到尾只显示一条文案，不要给每一段再写脚本。${coverRule()}
+${rewriting ? "画面上全程展示的文案按「要改写的脚本」改写，" + (budget ? "写 " + budget.target + " 个字左右，落在 " + budget.min + " 到 " + budget.max : "写成 1 到 3 句") + "。顺序和意思留着，说法另写。这不是封面，不要写成产品短名称，也不要给每一段再写另一套脚本。" : `画面上从头到尾显示这段展示文案，不要给每一段再写脚本。${showCopyRule(desk)}`}
+${rewriteBlock(desk)}
 ${revisionBlock(desk)}
 ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
@@ -710,8 +975,8 @@ ${sellingFormulaBlock(desk)}
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作
-## 封面
-主文案：
+## 全程文案
+文案：
 为什么：
 ## 发布
 标题：
@@ -757,6 +1022,7 @@ ${voiceShotOrder(desk)}
 不好的配音：拉环一开，气泡先冒出来。包装上写着配料很干净。倒进杯子，搅一搅更顺口。这些是报幕，不要学。${budget.mode === "duration" ? `时长只按上面的 ${budget.sec} 秒` : `字数只按上面的 ${budget.target} 个字`}。不要用「然后、其实、就是」灌字。事实换成上面这个产品。材料里没有的价格和功效，不要借句式编出来。
 
 ${variationBlock(desk)}
+${rewriteBlock(desk)}
 ${revisionBlock(desk)}
 ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
@@ -814,10 +1080,12 @@ export function parseDeskPlan(raw, form) {
     });
   }
   if (!beats.length) fail(mode === "voice" ? "没有解析出画面和配音" : "没有解析出画面", "BAD_OUTPUT");
-  const coverBlock = section(text, "封面");
-  const line = coverBlock.match(/主文案\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
+  const showCopyBlock = section(text, "全程文案");
+  const coverBlock = showCopyBlock || section(text, "封面");
+  const labeled = coverBlock.match(/(?:主文案|文案)\s*[:：]\s*([\s\S]*?)(?=\n\s*为什么\s*[:：]|$)/)?.[1]?.trim() || "";
+  const line = labeled || (showCopyBlock ? showCopyBlock.replace(/\n\s*为什么\s*[:：][\s\S]*$/, "").trim() : "");
   const reason = coverBlock.match(/为什么\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
-  if (!line && mode !== "voice") fail("没有封面主文案", "BAD_OUTPUT");
+  if (!line && mode !== "voice") fail("没有全程文案", "BAD_OUTPUT");
   const compliance = section(text, "合规")
     .split("\n")
     .map((item) => item.replace(/^[-*•]\s*/, "").trim())
@@ -865,6 +1133,69 @@ function inferDuration(beats) {
 /** 配音字数不对时，最多再让模型按区间改几次。 */
 export const VOICE_FIX_ATTEMPTS = 3;
 
+/** 估计朗读和成片时长相差达到这个秒数，就按大差距处理。 */
+const VOICE_GAP_WARN_SEC = 2;
+
+/**
+ * 朗读明显偏长时，先收掉多余的「！」「～」。字不动，只减停顿。
+ * 每种至少留 1 处，避免把重音和拖音删光。
+ */
+export function tightenVoiceEmphasis(text, keep = 2) {
+  const src = normalizeVoiceMarkup(text);
+  const limits = { "！": keep, "!": keep, "～": keep, "~": keep };
+  const seen = { "！": 0, "!": 0, "～": 0, "~": 0 };
+  const tag = /\{\s*\/?\s*(?:黄|红)\s*\}/y;
+  let out = "";
+  let i = 0;
+  while (i < src.length) {
+    tag.lastIndex = i;
+    const mark = tag.exec(src);
+    if (mark && mark.index === i) {
+      out += mark[0];
+      i += mark[0].length;
+      continue;
+    }
+    const ch = src[i];
+    if (ch in seen) {
+      if (seen[ch] < limits[ch]) {
+        out += ch;
+        seen[ch] += 1;
+      }
+      i += 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function relaxLongVoice(plan, budget) {
+  if (!plan?.voice || budget?.mode !== "duration") return false;
+  const before = round1(estimateVoiceSeconds(plan.voice.text));
+  if (before <= budget.maxSec || before - budget.sec < VOICE_GAP_WARN_SEC) return false;
+  let chosen = null;
+  for (let keep = 6; keep >= 1; keep -= 1) {
+    const nextText = tightenVoiceEmphasis(plan.voice.text, keep);
+    if (nextText === normalizeVoiceMarkup(plan.voice.text)) continue;
+    const after = round1(estimateVoiceSeconds(nextText));
+    if (after < budget.minSec || after >= before) continue;
+    const dist = Math.abs(after - budget.sec);
+    if (!chosen || dist < chosen.dist) chosen = { nextText, after, dist, keep };
+    if (after <= budget.maxSec) break;
+  }
+  if (!chosen) return false;
+  plan.voice.text = chosen.nextText;
+  plan.voice.chars = countVoiceChars(chosen.nextText);
+  for (const beat of plan.beats || []) {
+    if (!beat.spoken) continue;
+    beat.spoken = tightenVoiceEmphasis(beat.spoken, chosen.keep);
+    beat.spokenChars = countVoiceChars(beat.spoken);
+  }
+  applyVoiceBudget(plan, budget);
+  return true;
+}
+
 function applyVoiceBudget(plan, budget) {
   if (!plan.voice || !budget) return plan;
   plan.voice.budget = budget;
@@ -902,8 +1233,8 @@ function planTail(plan, options = {}) {
   const lines = [];
   if (cover) {
     lines.push(
-      "## 封面",
-      "主文案：" + (plan.cover?.line || ""),
+      "## 全程文案",
+      "文案：" + (plan.cover?.line || ""),
       "为什么：" + (plan.cover?.reason || ""),
     );
   }
@@ -983,11 +1314,65 @@ function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
     beatsText(plan, voice),
   ];
   if (voice) lines.push("", "## 配音", "全文：" + (plan.voice?.text || ""));
-  lines.push(voiceNote, (voice ? "发布照原样保留。" : "封面、发布、合规照原样保留。") + "\n\n" + writingRequestBlock(desk) + "\n\n" + sellingFormulaBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
+  const showBudget = showCopyBudget(desk);
+  const keepCopy = voice
+    ? "发布照原样保留。"
+    : showBudget
+      ? "全程文案保持 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "，不要收成产品短名称。发布、合规照原样保留。"
+      : desk.sourceScript
+        ? "全程文案按贴来的脚本改写，写成 1 到 3 句，不要收成产品短名称。发布、合规照原样保留。"
+        : "全程文案保持 1 到 3 句描述商品，不要收成产品短名称。发布、合规照原样保留。";
+  lines.push(voiceNote, keepCopy + "\n\n" + writingRequestBlock(desk) + "\n\n" + sellingFormulaBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
   lines.push(voice ? "- 0–2秒 | 画面动作 | 这一段配音" : "- 0–2秒 | 画面动作");
   if (voice) lines.push("## 配音", "全文：");
   lines.push(planTail(plan, { cover: !voice }));
   return [messages[0], { role: "user", content: withAppendix(lines.join("\n"), messages) }];
+}
+
+function showRewriteFixMessages(desk, messages, plan, miss, attempt) {
+  const beats = (plan.beats || [])
+    .map((beat) => `- ${beat.time} | ${beat.visual}`)
+    .join("\n");
+  const source = String(desk.sourceScript || "").trim();
+  const task = source
+    ? `下面这条只展示没有按贴来的脚本改写，用不了。${miss}
+画面上的全程文案要按下面原文改写，写成 1 到 3 句：顺序和意思留着，说法另写。这不是封面，不要写成产品短名称，不要只写四到十二个字的品名。
+原文：
+${source}`
+    : `下面这条只展示的全程文案不合格，用不了。${miss}
+${showCopyBudget(desk) ? "全程文案按用户这次写的字数改，写 " + showCopyBudget(desk).target + " 个字左右，只数汉字和数字，标点不算，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "。" : "全程文案写 1 到 3 句，描述这个商品。"}这不是封面，不要写成产品短名称，不要只写一个标题。用包装上看得见的卖点，以及其他看得见的事实。`;
+  return [
+    messages[0],
+    {
+      role: "user",
+      content: withAppendix(`${task}
+
+产品：${desk.name}（${desk.category}）
+卖点：${desk.sellingPoint}
+成片时长：${desk.durationSec} 秒
+其他看得见的事实：${desk.visibleFacts || "无"}
+
+## 画面
+${beats}
+
+分镜时间保持能用。发布照原样保留。
+${sellingFormulaBlock(desk)}
+这是第 ${attempt} 次改全程文案。
+
+输出格式必须是：
+## 画面
+- 0–2秒 | 画面动作
+## 全程文案
+文案：
+为什么：
+## 发布
+标题：${plan.postTitle || ""}
+简介：${plan.brief || ""}
+话题：${plan.topics || ""}
+## 合规
+- 包装上的字够用`, messages),
+    },
+  ];
 }
 
 function requestFixMessages(desk, messages, plan, miss, attempt) {
@@ -1038,11 +1423,14 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
       ? budget.target - chars
       : chars - budget.target;
   const timeNote = byTime ? `读完估计要 ${seconds} 秒，目标是 ${budget.targetSec} 秒。` : "";
+  const largeCut = byTime && !short && seconds - budget.targetSec >= VOICE_GAP_WARN_SEC && !editingPrevious(desk);
   const how = short
     ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的数量、便宜感、卖点、体验或使用场景说得更具体一点，或者补一句同一条里接得上的感受。不要另起一条，不要重复前面的句子，也不要补进禁掉的原话。`
-    : byTime
-      ? `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。先看是不是「！」「～」和逗号停顿太多：去掉多余的拖音和加重，留下至少一处「！」和一处「～」。还长就删重复的意思和可有可无的话，留下原来的口气和顺序。`
-      : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
+    : largeCut
+      ? `${timeNote}现在有 ${chars} 个字，大约多了 ${diff} 个字。这不是删一两个字能收住的。先把多余的「！」「～」收掉，一条里各留一两处。还长就删掉重复的数量、重复的卖点和重复的感受，整句删，不要每句都只删一两个字。开头的价格、中间的数量和便宜感、结尾的使用场景各留一遍。`
+      : byTime
+        ? `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。先看是不是「！」「～」和逗号停顿太多：去掉多余的拖音和加重，留下至少一处「！」和一处「～」。还长就删重复的意思和可有可无的话，留下原来的口气和顺序。`
+        : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
   const beats = (plan.beats || [])
     .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
     .join("\n");
@@ -1051,7 +1439,7 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
     messages[0],
     {
       role: "user",
-      content: withAppendix(`${byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
+      content: withAppendix(`${largeCut ? "下面这条配音读完比片子长了太多，用不了。口气、顺序和带货公式的三段留下，把朗读时长收到合适范围。" : byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
 
 产品：${desk.name}（${desk.category}）
 卖点：${desk.sellingPoint}
@@ -1120,30 +1508,42 @@ export async function createDeskPlan({ complete, ...input }) {
   let plan = parseDeskPlan(raw, desk.form);
   const voice = desk.form === "voice";
   const budget = voice ? voiceBudgetFor(desk) : null;
-  if (voice && plan.voice) applyVoiceBudget(plan, budget);
+  if (voice && plan.voice) {
+    applyVoiceBudget(plan, budget);
+    relaxLongVoice(plan, budget);
+  }
   const voiceOk = (p) => !voice || !p.voice || p.voice.fit === "ok";
   const timeProblem = (p) => beatTimelineProblem(p.beats, desk.durationSec);
   const requestMiss = (p) => (voice ? writingRequestMiss(desk, p.voice?.text) : "");
+  const rewriteMiss = (p) => showRewriteMiss(desk, p);
+  const copyMiss = (p) => showCopyCharMiss(desk, p);
   const score = (p) => ({
-    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (requestMiss(p) ? 1 : 0),
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
-    voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : 0,
+    voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countVoiceChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
   });
   const better = (a, b) =>
     a.bad !== b.bad ? a.bad < b.bad : a.time !== b.time ? a.time < b.time : a.voiceDist < b.voiceDist;
   let best = { plan, raw, score: score(plan) };
-  const fixAttempts = writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS;
+  const openingGap = voice && plan.voice && budget?.mode === "duration"
+    ? Math.abs(round1(estimateVoiceSeconds(plan.voice.text)) - budget.sec)
+    : 0;
+  const fixAttempts = (writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS) + (openingGap >= VOICE_GAP_WARN_SEC ? 2 : 0);
   for (let attempt = 1; attempt <= fixAttempts; attempt += 1) {
-    if (!timeProblem(best.plan) && voiceOk(best.plan) && !requestMiss(best.plan)) break;
+    if (!timeProblem(best.plan) && voiceOk(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan)) break;
     const problem = timeProblem(best.plan);
     let nextRaw;
     let next;
     try {
-      const fix = problem
-        ? timelineFixMessages(desk, messages, best.plan, problem, budget, attempt)
-        : !voiceOk(best.plan)
-          ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
-          : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
+      const fix = rewriteMiss(best.plan)
+        ? showRewriteFixMessages(desk, messages, best.plan, rewriteMiss(best.plan), attempt)
+        : copyMiss(best.plan)
+          ? showRewriteFixMessages(desk, messages, best.plan, copyMiss(best.plan), attempt)
+          : problem
+            ? timelineFixMessages(desk, messages, best.plan, problem, budget, attempt)
+            : !voiceOk(best.plan)
+              ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
+              : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
     } catch (error) {
@@ -1151,7 +1551,10 @@ export async function createDeskPlan({ complete, ...input }) {
       throw error;
     }
     if (voice && !next.voice) continue;
-    if (voice) applyVoiceBudget(next, budget);
+    if (voice) {
+      applyVoiceBudget(next, budget);
+      relaxLongVoice(next, budget);
+    }
     carryOver(next, best.plan);
     const nextScore = score(next);
     if (better(nextScore, best.score)) best = { plan: next, raw: nextRaw, score: nextScore };
@@ -1168,9 +1571,21 @@ export async function createDeskPlan({ complete, ...input }) {
   if (finalMiss) {
     fail("这次没有按你写的要求生成：" + finalMiss + " 这次没有保存，请再点一次生成。", "BAD_OUTPUT");
   }
+  const finalRewriteMiss = rewriteMiss(best.plan);
+  if (finalRewriteMiss) {
+    const lead = desk.sourceScript ? "这次没有按贴来的脚本改写：" : "这次只展示的全程文案不合格：";
+    fail(lead + finalRewriteMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+  }
+  const finalCopyMiss = copyMiss(best.plan);
+  if (finalCopyMiss) {
+    fail("这次没有按你写的字数生成：" + finalCopyMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+  }
   plan = best.plan;
   raw = best.raw;
-  return { ...plan, form: desk.form, raw: String(raw || "").trim() };
+  const citations = Array.isArray(input.knowledgeCards)
+    ? resolveCitations(plan.citations, input.knowledgeCards)
+    : plan.citations;
+  return { ...plan, citations, form: desk.form, raw: String(raw || "").trim() };
 }
 
 function escapeHtml(value) {
@@ -1200,24 +1615,40 @@ export function renderDeskPlanText(plan) {
   return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}${cover}${publish}${notes}${cited}`.trim();
 }
 
-export function voiceFitText(voice) {
-  if (!voice?.budget) return "";
+export function voiceFitParts(voice) {
+  if (!voice?.budget) return [];
   if (voice.budget.relative) {
     const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
     const rel = voice.budget.relative;
-    return `${voice.chars} 个字。这次要求在原来 ${rel.base} 个字的基础上${rel.delta > 0 ? `加 ${rel.delta}` : `减 ${-rel.delta}`} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}`;
+    return [{ text: `${voice.chars} 个字。这次要求在原来 ${rel.base} 个字的基础上${rel.delta > 0 ? `加 ${rel.delta}` : `减 ${-rel.delta}`} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}` }];
   }
   if (voice.budget.requested) {
     const gap = voice.fit === "short" ? "，偏短。" : voice.fit === "long" ? "，偏长。" : "。";
-    return `${voice.chars} 个字。这次要求 ${voice.budget.target} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}`;
+    return [{ text: `${voice.chars} 个字。这次要求 ${voice.budget.target} 个字，按 ${voice.budget.min} 到 ${voice.budget.max} 个字算${gap}` }];
   }
   // 没指定字数时按时长判断。旧方案存的是按字数的区间，这里按同一套估时重新算，显示和现在的判断一致。
   const budget = voice.budget.mode === "duration" ? voice.budget : voiceDurationBudget(voice.budget.sec);
-  if (!budget) return "";
+  if (!budget) return [];
   const seconds = round1(estimateVoiceSeconds(voice.text));
   const fit = seconds < budget.minSec ? "short" : seconds > budget.maxSec ? "long" : "ok";
   const gap = fit === "short" ? "，偏短。" : fit === "long" ? "，偏长。" : "，合适。";
-  return `${voice.chars} 个字，估计朗读约 ${seconds} 秒。${budget.sec} 秒的片子，估计 ${budget.minSec} 到 ${budget.maxSec} 秒算合适${gap}估算时按读出来的音节算，逗号、句号、「！」、「～」都另加停顿或拖音，所以合适的字数会随稿子变化。`;
+  const large = Math.abs(seconds - budget.sec) >= VOICE_GAP_WARN_SEC;
+  return [
+    { text: `${voice.chars} 个字，估计朗读约 ` },
+    { text: `${seconds} 秒。${budget.sec} 秒的片子`, warn: large },
+    { text: `，估计 ${budget.minSec} 到 ${budget.maxSec} 秒算合适${gap}估算时按读出来的音节算，逗号、句号、「！」、「～」都另加停顿或拖音，所以合适的字数会随稿子变化。` },
+  ];
+}
+
+export function voiceFitText(voice) {
+  return voiceFitParts(voice).map((part) => part.text).join("");
+}
+
+function voiceFitHtml(voice) {
+  return voiceFitParts(voice).map((part) => {
+    const text = escapeHtml(part.text);
+    return part.warn ? `<strong class="fit-gap" style="color:#e84026;font-weight:600">${text}</strong>` : text;
+  }).join("");
 }
 
 /** 一条脚本里，每次生成结果可单独存成历史版本的字段。 */
@@ -1552,6 +1983,57 @@ export function publishedDeskPlans(plans) {
   return out;
 }
 
+function refreshEditedVoice(target, text) {
+  const prev = target?.voice && typeof target.voice === "object" ? target.voice : {};
+  const chars = countVoiceChars(text);
+  const budget = prev.budget?.requested || prev.budget?.relative
+    ? prev.budget
+    : prev.budget?.mode === "duration"
+      ? prev.budget
+      : voiceDurationBudget(target?.durationSec) || prev.budget || null;
+  const voice = { ...prev, text, chars };
+  if (budget) applyVoiceBudget({ voice }, budget);
+  else {
+    voice.fit = prev.fit || "ok";
+    delete voice.seconds;
+  }
+  return voice;
+}
+
+function applyCopyEdit(target, text) {
+  const nextText = String(text || "").trim();
+  if (target?.form === "voice") {
+    const voiceText = nextText.slice(0, 1200);
+    return {
+      ...target,
+      voice: refreshEditedVoice(target, voiceText),
+    };
+  }
+  const line = nextText.slice(0, 500);
+  return {
+    ...target,
+    cover: { ...(target.cover && typeof target.cover === "object" ? target.cover : {}), line, chars: hanCount(line) },
+  };
+}
+
+/** 在正在看的这一版上直接改文案并保存，不重新生成，也不另存一版。 */
+export function reviseDeskPlanCopy(plan, versionId, text) {
+  if (!plan || typeof plan !== "object") return { plan, found: false };
+  const nextText = String(text || "").trim();
+  if (!nextText) return { plan, found: false };
+  const key = String(versionId ?? "");
+  if (!key) return { plan: applyCopyEdit(plan, nextText), found: true };
+  const versions = deskPlanVersions(plan);
+  if (!versions.some((item) => String(item.id) === key)) return { plan, found: false };
+  return {
+    plan: {
+      ...plan,
+      versions: versions.map((item) => (String(item.id) === key ? applyCopyEdit(item, nextText) : item)),
+    },
+    found: true,
+  };
+}
+
 /** 标当前这一版，或某一条历史版本为已发布。互不影响。 */
 export function setDeskPlanVersionPublished(plans, planId, versionId, published, at = new Date().toISOString()) {
   const list = mergeDeskPlansByProduct(plans);
@@ -1605,13 +2087,13 @@ export function renderDeskPlanHtml(plan) {
   const rows = (plan?.beats || [])
     .map((beat) =>
       voice
-        ? `<tr><td>${escapeHtml(beat.time)}</td><td>${escapeHtml(beat.visual)}</td><td><b>${escapeHtml(beat.spoken)}</b></td></tr>`
+        ? `<tr><td>${escapeHtml(beat.time)}</td><td>${escapeHtml(beat.visual)}</td><td><b>${voiceMarkupHtml(beat.spoken)}</b></td></tr>`
         : `<tr><td>${escapeHtml(beat.time)}</td><td>${escapeHtml(beat.visual)}</td></tr>`
     )
     .join("");
   const head = voice ? "<th>时间</th><th>画面</th><th>配音</th>" : "<th>时间</th><th>画面</th>";
   const spoken = voice
-    ? `<h3>配音</h3><p class="desk-cover">${escapeHtml(plan?.voice?.text || "")}</p><p class="hint">${escapeHtml(voiceFitText(plan?.voice))}</p>`
+    ? `<h3>配音</h3><p class="desk-cover">${voiceMarkupHtml(plan?.voice?.text || "")}</p><p class="hint">${voiceFitHtml(plan?.voice)}</p>`
     : "";
   const notes = (plan?.compliance || []).map((item) => `<li>${escapeHtml(item)}</li>`).join("");
   const citations = (plan?.citations || []).map((item) => `<li>${escapeHtml(citationLabel(item))}</li>`).join("");

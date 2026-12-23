@@ -37,15 +37,10 @@ mkdir -p "$STAGE/server" "$STAGE/shared" "$STAGE/knowledge"
 cp -R "$ROOT/knowledge/." "$STAGE/knowledge/"
 cp "$ROOT/server/Dockerfile" "$ROOT/server/package.json" "$ROOT/server/.env.example" "$ROOT/server/README.md" "$STAGE/server/"
 cp -R "$ROOT/server/src" "$ROOT/server/web" "$STAGE/server/"
-# 服务端会按需加载 shared。用示例文件占位，不要把本机 local-defaults.js 打进镜像。
+# 服务端会按需加载 shared。
 for f in "$ROOT"/shared/*.js; do
-  base="$(basename "$f")"
-  if [ "$base" = "local-defaults.js" ]; then
-    continue
-  fi
-  cp "$f" "$STAGE/shared/$base"
+  cp "$f" "$STAGE/shared/$(basename "$f")"
 done
-cp "$ROOT/shared/local-defaults.example.js" "$STAGE/shared/local-defaults.js"
 cat >"$STAGE/docker-compose.yml" <<'YAML'
 services:
   db:

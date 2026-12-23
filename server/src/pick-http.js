@@ -33,7 +33,7 @@ export async function runPickFromBody({ body, settings, today, complete, llmStor
     if (!apiBaseUrl || !apiKey || !model) {
       return {
         status: 400,
-        json: { ok: false, error: "请先在电脑扩展里填好对话模型和 API Key，并同步到云端" },
+        json: { ok: false, error: "请先在设置里填好对话模型和 API Key，并同步到云端" },
       };
     }
     run = (messages) =>

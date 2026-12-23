@@ -1,9 +1,11 @@
 ---
 id: comment-heat
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [analyze]
 topics: [评论, 热评, 争议, 玩梗, 推流]
+status: confirmed
 source: 用户笔记
 ---
 

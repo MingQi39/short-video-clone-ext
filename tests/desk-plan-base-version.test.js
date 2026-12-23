@@ -81,6 +81,33 @@ describe("基于历史版本重新生成", () => {
     assert.ok(t.includes("历史封面"));
   });
 
+  it("只展示写了这次要改的时，在当前这一版上改，不整条重写", () => {
+    const rewritten = "先别急着划走。这罐又酥又脆，越嚼越香。";
+    const t = text({
+      category: "零食",
+      name: "卷卷土豆罐",
+      sellingPoint: "又酥又脆",
+      durationSec: 15,
+      form: "show",
+      extraPrompt: "再简洁点",
+      basedOnVersion: true,
+      previousPlan: {
+        form: "show",
+        beats: [{ time: "0-15秒", visual: "打开包装" }],
+        cover: { line: rewritten, reason: "改写后的展示文案" },
+        postTitle: "卷卷土豆",
+        brief: "又酥又脆。",
+        topics: "土豆 零食",
+      },
+    });
+    assert.ok(t.includes(rewritten));
+    assert.match(t, /再简洁点/);
+    assert.match(t, /只改要求里说到的地方/);
+    assert.match(t, /在当前这一版上改只展示/);
+    assert.doesNotMatch(t, /这次重写/);
+    assert.doesNotMatch(t, /要改写的脚本/);
+  });
+
   it("相对加减字数时，上一版配音仍是所选历史版本的，并保留原来的改字数规则", () => {
     const t = text({ ...input, extraPrompt: "现在的基础上再加7个字" });
     assert.match(t, /在上一版配音（10 个字）的基础上加 7 个字/);

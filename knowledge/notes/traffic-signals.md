@@ -1,9 +1,11 @@
 ---
 id: traffic-signals
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [analyze]
 topics: [加热, 置顶, 回评, 转化, 流量]
+status: confirmed
 source: 用户笔记
 ---
 

@@ -1,7 +1,9 @@
 ---
 id: drink-desk
 layer: structure
+enforcement: preferred
 niche: [饮品]
+tasks: [generate, rewrite]
 status: confirmed
 source: shared/desk-plan.js
 ---

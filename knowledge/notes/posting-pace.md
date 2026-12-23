@@ -1,9 +1,11 @@
 ---
 id: posting-pace
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [analyze]
 topics: [挂车, 条数, 降车, 投流]
+status: confirmed
 source: 用户笔记
 ---
 

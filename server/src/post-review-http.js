@@ -31,14 +31,19 @@ function makeRunner({ settings, complete, llmStore, temperature = 0.2, maxTokens
   return (messages) => llm.chatCompletions({ apiBaseUrl, apiKey, model, temperature, maxTokens, messages, cache: llmStore ? { store: llmStore } : undefined });
 }
 
-async function knowledgeBrief(category, query, scope, hidden) {
+async function knowledgeBrief(category, query, scope, hidden, maxChars = 2800) {
   const all = typeof scope?.loadCards === "function"
     ? await scope.loadCards()
     : scope?.userId
       ? await loadUserKnowledgeCards(scope.pool, scope.userId, hidden)
       : await loadKnowledgeCards();
-  const cards = knowledge.selectKnowledgeCards(all, { category, query: query || category || "" });
-  return knowledge.buildKnowledgeBrief(cards);
+  knowledge.assertRetrievableCards(all);
+  const retrieved = knowledge.retrieveKnowledge(all, {
+    category,
+    task: "analyze",
+    query: query || category || "",
+  });
+  return knowledge.buildKnowledgeBrief(retrieved.selected, { maxChars });
 }
 
 export async function runPostReview({ body, settings, complete, llmStore, knowledgeScope }) {
@@ -73,7 +78,7 @@ export async function runPostCompare({ body, settings, complete, llmStore, knowl
   try {
     const run = makeRunner({ settings, complete, llmStore, temperature: 0.2, maxTokens: 2200 });
     const reviews = Array.isArray(body?.reviews) ? body.reviews : [];
-    const known = await knowledgeBrief(body?.category, reviews.map((item) => item?.productName || item?.postTitle || "").join(" "), knowledgeScope, body?.hiddenKnowledge);
+    const known = await knowledgeBrief(body?.category, reviews.map((item) => item?.productName || item?.postTitle || "").join(" "), knowledgeScope, body?.hiddenKnowledge, 1800);
     const raw = await run(review.buildCompareMessages({ reviews, knowledge: known }));
     return { status: 200, json: { ok: true, result: review.parseCompareResult(raw, reviews.length) } };
   } catch (error) {

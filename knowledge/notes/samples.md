@@ -1,9 +1,11 @@
 ---
 id: samples
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [analyze]
 topics: [申样, 样品, 团长, 建联, 链接]
+status: confirmed
 source: 用户笔记
 ---
 

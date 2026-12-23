@@ -1,9 +1,12 @@
 ---
 id: script-wash
 layer: note
+enforcement: preferred
 niche: [零食, 饮品]
-status: confirmed
+tasks: [rewrite]
 topics: [洗稿]
+aliases: [改写, 仿写]
+status: confirmed
 source: 用户笔记
 ---
 

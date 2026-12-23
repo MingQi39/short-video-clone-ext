@@ -1,9 +1,13 @@
 ---
 id: low-price-surprise
 layer: note
+enforcement: advisory
 niche: [零食, 饮品]
-status: confirmed
+tasks: [generate, rewrite]
 topics: [低价, 随拍, 超预期]
+conflict_group: opening
+priority: 40
+status: confirmed
 source: 博主讲的写脚本规律
 ---
 

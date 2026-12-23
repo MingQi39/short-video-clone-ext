@@ -213,7 +213,7 @@ export function buildPostReviewMessages({
   );
   if (spoken.length < 8 && !shotLines && !hasOther) fail("先选已发布脚本、粘贴口播，或上传截图");
   const meta = normalizePublishMeta({ postTitle, brief, topics });
-  const known = String(knowledge || "").trim().slice(0, 2800);
+  const known = String(knowledge || "").trim();
   const images = [
     ...normalizeReviewImages(coverImages, { max: 2 }),
     ...normalizeReviewImages(keyframeImages, { max: 4 }),
@@ -443,7 +443,7 @@ export function postLessonBlock({ lessons, category } = {}) {
 export function buildCompareMessages({ reviews, knowledge } = {}) {
   const items = (Array.isArray(reviews) ? reviews : []).filter(Boolean).slice(0, 6);
   if (items.length < 2) fail("至少选两条再对比");
-  const known = String(knowledge || "").trim().slice(0, 1800);
+  const known = String(knowledge || "").trim();
   const body = items
     .map((item, index) => {
       const meta = normalizePublishMeta(item);

@@ -7,8 +7,11 @@ const all = (messages) => messages.map((m) => m.content).join("\n");
 
 function assertFormulaLogic(text) {
   assert.ok(text.includes("高优先级指的是这套结构逻辑"));
-  assert.ok(text.includes("价格好到这个程度"));
-  assert.ok(text.includes("便宜得不像话"));
+  assert.ok(text.includes("开头讲这个价有多好"));
+  assert.ok(text.includes("这个价让人觉得便宜"));
+  assert.ok(text.includes("这是要表达的意思，不是台词"));
+  assert.equal(text.includes("不把它卖出去就觉得对不起给这个价的人"), false);
+  assert.equal(text.includes("价格好到不卖就亏心"), false);
   assert.ok(text.includes("结尾的逻辑：产品的使用场景"));
   assert.ok(text.includes("原话和句式每次都要换"));
   assert.ok(text.includes("优先级高于其他写法"));
@@ -46,7 +49,7 @@ function voiceOut(text) {
 }
 
 function showOut(...times) {
-  return ["## 画面", ...times.map((t) => "- " + t + " | 画面"), "", "## 封面", "主文案：小饼干", "为什么：短名称。"].join("\n");
+  return ["## 画面", ...times.map((t) => "- " + t + " | 画面"), "", "## 全程文案", "文案：这包饼干一掰开就掉渣，咬一口还是酥的。", "为什么：描述这包饼干。"].join("\n");
 }
 
 function recorder(outputs) {
@@ -72,7 +75,7 @@ describe("高优先级带货公式", () => {
     assertFormulaLogic(all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版配音。" })));
     const edit = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版配音。", extraPrompt: "结尾换一种说法" }));
     assert.ok(edit.includes("高优先级指的是这套结构逻辑"));
-    assert.ok(edit.includes("便宜得不像话"));
+    assert.ok(edit.includes("这个价让人觉得便宜"));
     assert.ok(edit.includes("没提到的开头和句子保留"));
     assert.equal(edit.includes(LOCKED_LINE), false);
     assertFormulaLogic(all(buildDeskPlanMessages({
@@ -109,7 +112,7 @@ describe("高优先级带货公式", () => {
     const text = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版。", extraPrompt: request }));
     assert.ok(text.includes(request));
     assert.ok(text.includes("开头和顺序按用户这次写的要求"));
-    assert.ok(text.includes("第2句必须是「十来块到手十瓶」"));
+    assert.ok(text.includes("第2句必须说到「十来块到手十瓶」"));
     assert.ok(text.includes("第2句的下一句必须接着说「100%凤梨汁」"));
     assert.equal(text.includes("意思不能换，也不能换成别的开头"), false);
     assert.equal(
@@ -135,10 +138,30 @@ describe("高优先级带货公式", () => {
     );
   });
 
+  it("成分放在第二句、价格放在最后时，按这个要求核对", () => {
+    const request = "加了MCT椰子油，没有蔗糖；这个成分放在前面第二句话；五盒寸泉生酮速溶黑咖啡，到手才49.9；价格放在最后";
+    const desk = { ...voice, previousVoice: "上一版配音。", extraPrompt: request };
+    const prompt = all(buildDeskPlanMessages(desk));
+    assert.ok(prompt.includes("第2句必须说到「加了MCT椰子油，没有蔗糖」"));
+    assert.ok(prompt.includes("最后一句必须说到「五盒寸泉生酮速溶黑咖啡，到手才49.9」"));
+    assert.equal(
+      writingRequestMiss(desk, "这个价我先说清楚！加了MCT椰子油，没有蔗糖！五盒寸泉生酮速溶黑咖啡，苦香干净～到手才49.9！"),
+      ""
+    );
+    assert.equal(
+      writingRequestMiss(desk, "这个价我先说清楚！五盒寸泉生酮速溶黑咖啡苦香干净！加了MCT椰子油，没有蔗糖！到手才49.9！"),
+      "「加了MCT椰子油，没有蔗糖」没有放在第2句。"
+    );
+    assert.equal(
+      writingRequestMiss(desk, "到手才49.9！加了MCT椰子油，没有蔗糖！五盒寸泉生酮速溶黑咖啡，苦香干净～你也来一盒！"),
+      "「五盒寸泉生酮速溶黑咖啡，到手才49.9」没有放在最后一句。"
+    );
+  });
+
   it("用户明确要随拍开头时，开头让给随拍，中间和结尾仍按公式", () => {
     const text = all(buildDeskPlanMessages({ ...voice, previousVoice: "上一版。", extraPrompt: "开头用随拍那种低价买来的写法" }));
     assert.ok(text.includes("开头按用户这次写的随拍开头"));
-    assert.ok(text.includes("便宜得不像话"));
+    assert.ok(text.includes("这个价让人觉得便宜"));
     assert.equal(text.includes(LOCKED_LINE), false);
   });
 

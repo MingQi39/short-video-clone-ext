@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
-import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, setDeskPlanVersionPublished, trimDeskPlans, voiceFitText, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
+import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
@@ -25,12 +25,13 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
   const [visibleFacts, setVisibleFacts] = useState(saved ? saved.visibleFacts : "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  const [history, setHistory] = useState(false);
   const [customShots, setCustomShots] = useState(saved ? saved.customShots : false);
   const [shots, setShots] = useState(saved ? saved.shots : []);
+  const [rewriteOpen, setRewriteOpen] = useState(saved ? Boolean(saved.rewriteOpen) : false);
+  const [sourceScript, setSourceScript] = useState(saved ? saved.sourceScript || "" : "");
 
   const latestDraft = useRef(null);
-  latestDraft.current = { category, duration, form, name, sellingPoint, visibleFacts, customShots, shots };
+  latestDraft.current = { category, duration, form, name, sellingPoint, visibleFacts, customShots, shots, rewriteOpen, sourceScript };
   useEffect(() => {
     if (!draftRef) return undefined;
     return () => {
@@ -38,20 +39,18 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
     };
   }, [draftRef]);
 
-  useEffect(() => {
-    if (!history) return undefined;
-    function onKey(event) {
-      if (event.key === "Escape") setHistory(false);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [history]);
   const plans = mergeDeskPlansByProduct(payload.deskPlans);
 
-  async function submit(event) {
+  async function submit(event, rewrite = false) {
     event.preventDefault();
+    const script = sourceScript.trim();
+    if (rewrite && !script) {
+      setRewriteOpen(true);
+      setNote("先把要改写的脚本贴进来");
+      return;
+    }
     setBusy(true);
-    setNote("正在生成…");
+    setNote(rewrite ? "正在按这条脚本改写…" : "正在生成…");
     try {
       const shotList = customShots ? shots.map((item) => item.text.trim()).filter(Boolean) : [];
       if (customShots && !shotList.length) {
@@ -67,10 +66,12 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         sellingPoint: sellingPoint.trim(),
         visibleFacts: visibleFacts.trim(),
         shots: shotList,
+        sourceScript: rewrite ? script : "",
       };
       const data = await client.request("/v1/desk-plan", { method: "POST", token: session.current.accessToken, body });
       const generated = {
         ...body,
+        form: data.result.form === "voice" || data.result.form === "show" ? data.result.form : body.form,
         beats: data.result.beats,
         cover: data.result.cover,
         voice: data.result.voice,
@@ -96,62 +97,80 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
   }
 
   return (
-    <div className="stack">
+    <div className="desk-page">
       <div className="desk-top-actions">
         <button type="button" className="secondary" onClick={() => { location.hash = "reviews"; }}>发布后分析</button>
-        <button type="button" className="text-btn" onClick={() => setHistory(true)}>历史记录</button>
       </div>
-      <form className="sheet" onSubmit={submit}>
-        {note ? <p className="status">{note}</p> : null}
-        <BriefFields
-          prefix="desk"
-          form={form}
-          setForm={setForm}
-          category={category}
-          setCategory={setCategory}
-          duration={duration}
-          setDuration={setDuration}
-          name={name}
-          setName={setName}
-          sellingPoint={sellingPoint}
-          setSellingPoint={setSellingPoint}
-          visibleFacts={visibleFacts}
-          setVisibleFacts={setVisibleFacts}
-          customShots={customShots}
-          setCustomShots={setCustomShots}
-          shots={shots}
-          setShots={setShots}
-        />
-        <button className="primary" disabled={busy}>{busy ? "正在生成…" : form === "voice" ? "生成配音和脚本" : "生成脚本和封面"}</button>
-      </form>
-      {history ? (
-        <div className="history-layer" onClick={() => setHistory(false)}>
-          <aside className="history-drawer" role="dialog" aria-label="历史记录" onClick={(event) => event.stopPropagation()}>
-            <header className="history-head">
-              <b>历史记录</b>
-              <button type="button" className="text-btn" onClick={() => setHistory(false)}>关闭</button>
-            </header>
-            {plans.length ? plans.map((item) => (
-              <div className="plan-row-wrap" key={item.id}>
-                <button
-                  type="button"
-                  className="plan-row"
-                  onClick={() => {
-                    setHistory(false);
-                    onOpen?.(item.id);
-                  }}
-                >
-                  <strong>{item.name || "未命名"}</strong>
-                  <span className="hint">{productHistoryHint(item)}</span>
-                </button>
-                {isDeskPlanPublished(item) ? (
-                  <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + item.id; }}>发布后分析</button>
-                ) : null}
-              </div>
-            )) : <p className="file-empty">还没有</p>}
-          </aside>
-        </div>
-      ) : null}
+      <div className="desk-split">
+        <form className="sheet desk-sheet" onSubmit={(event) => submit(event, rewriteOpen)}>
+          {note ? <p className="status">{note}</p> : null}
+          <BriefFields
+            prefix="desk"
+            form={form}
+            setForm={setForm}
+            category={category}
+            setCategory={setCategory}
+            duration={duration}
+            setDuration={setDuration}
+            name={name}
+            setName={setName}
+            sellingPoint={sellingPoint}
+            setSellingPoint={setSellingPoint}
+            visibleFacts={visibleFacts}
+            setVisibleFacts={setVisibleFacts}
+            customShots={customShots}
+            setCustomShots={setCustomShots}
+            shots={shots}
+            setShots={setShots}
+          />
+          {rewriteOpen ? (
+            <label className="field desk-rewrite">
+              要改写的脚本
+              <textarea
+                value={sourceScript}
+                maxLength={2000}
+                placeholder="把要改写的文案贴在这里。会先看它怎么开头、怎么讲卖点、怎么收尾，再用新的说法重写。"
+                onChange={(event) => setSourceScript(event.target.value)}
+              />
+            </label>
+          ) : null}
+          <div className="desk-generate-actions">
+            <button className="primary" disabled={busy}>
+              {busy
+                ? (rewriteOpen ? "正在改写…" : "正在生成…")
+                : rewriteOpen
+                  ? "按这条脚本改写"
+                  : form === "voice" ? "生成配音和脚本" : "生成展示文案"}
+            </button>
+            <button
+              type="button"
+              className={rewriteOpen ? "secondary is-on" : "secondary"}
+              aria-pressed={rewriteOpen}
+              title={rewriteOpen ? "再点关闭改写" : "打开改写"}
+              disabled={busy}
+              onClick={() => { setRewriteOpen((open) => !open); setNote(""); }}
+            >
+              改写
+            </button>
+          </div>
+        </form>
+        <aside className="desk-history" aria-label="历史记录">
+          <header className="history-head">
+            <b>历史记录</b>
+          </header>
+          {plans.length ? plans.map((item) => (
+            <div className="plan-row-wrap" key={item.id}>
+              <button type="button" className="plan-row" onClick={() => onOpen?.(item.id)}>
+                <strong>{item.name || "未命名"}</strong>
+                <span className="hint">{productHistoryHint(item)}</span>
+              </button>
+              {isDeskPlanPublished(item) ? (
+                <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + item.id; }}>发布后分析</button>
+              ) : null}
+            </div>
+          )) : <p className="file-empty">还没有</p>}
+        </aside>
+      </div>
     </div>
   );
 }
@@ -174,7 +193,7 @@ function briefFromPlan(plan) {
     visibleFacts: String(plan?.visibleFacts || ""),
     customShots: shots.length > 0,
     shots,
-    extraPrompt: String(plan?.extraPrompt || ""),
+    extraPrompt: "",
   };
 }
 
@@ -212,59 +231,63 @@ function BriefFields({
   nameRequired = true,
 }) {
   return (
-    <>
-      <div className="field">
-        <span>成片</span>
-        <div className="duration">
-          <label className="radio">
-            <input type="radio" name={`${prefix}-form`} checked={form === "show"} onChange={() => setForm("show")} />
-            只展示
-          </label>
-          <label className="radio">
-            <input type="radio" name={`${prefix}-form`} checked={form === "voice"} onChange={() => setForm("voice")} />
-            口播+展示
-          </label>
-        </div>
-      </div>
-      <label className="field">
-        品类
-        <select value={category} onChange={(event) => setCategory(event.target.value)}>
-          <option value="零食">零食</option>
-          <option value="饮品">饮品</option>
-        </select>
-      </label>
-      <div className="field">
-        <span>时长</span>
-        <div className="duration">
-          {[15, 28].map((sec) => (
-            <label className="radio" key={sec}>
-              <input
-                type="radio"
-                name={`${prefix}-duration`}
-                checked={Number(duration) === sec}
-                onChange={() => setDuration(String(sec))}
-              />
-              {sec} 秒
+    <div className="brief-fields">
+      <div className="brief-setup">
+        <div className="field">
+          <span>成片</span>
+          <div className="duration">
+            <label className="radio">
+              <input type="radio" name={`${prefix}-form`} checked={form === "show"} onChange={() => setForm("show")} />
+              只展示
             </label>
-          ))}
-          <input
-            className="seconds"
-            inputMode="numeric"
-            aria-label="时长秒数"
-            value={duration}
-            onChange={(event) => setDuration(event.target.value.replace(/\D/g, "").slice(0, 3))}
-          />
-          <span className="hint">秒</span>
+            <label className="radio">
+              <input type="radio" name={`${prefix}-form`} checked={form === "voice"} onChange={() => setForm("voice")} />
+              口播+展示
+            </label>
+          </div>
+        </div>
+        <label className="field">
+          品类
+          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option value="零食">零食</option>
+            <option value="饮品">饮品</option>
+          </select>
+        </label>
+        <div className="field">
+          <span>时长</span>
+          <div className="duration">
+            {[15, 28].map((sec) => (
+              <label className="radio" key={sec}>
+                <input
+                  type="radio"
+                  name={`${prefix}-duration`}
+                  checked={Number(duration) === sec}
+                  onChange={() => setDuration(String(sec))}
+                />
+                {sec} 秒
+              </label>
+            ))}
+            <input
+              className="seconds"
+              inputMode="numeric"
+              aria-label="时长秒数"
+              value={duration}
+              onChange={(event) => setDuration(event.target.value.replace(/\D/g, "").slice(0, 3))}
+            />
+            <span className="hint">秒</span>
+          </div>
         </div>
       </div>
-      <label className="field">
-        产品名
-        <input value={name} maxLength={40} required={nameRequired} onChange={(event) => setName(event.target.value)} />
-      </label>
-      <label className="field">
-        这一个卖点
-        <input value={sellingPoint} maxLength={40} required={nameRequired} onChange={(event) => setSellingPoint(event.target.value)} />
-      </label>
+      <div className="brief-product">
+        <label className="field">
+          产品名
+          <input value={name} maxLength={40} required={nameRequired} onChange={(event) => setName(event.target.value)} />
+        </label>
+        <label className="field">
+          这一个卖点
+          <input value={sellingPoint} maxLength={40} required={nameRequired} onChange={(event) => setSellingPoint(event.target.value)} />
+        </label>
+      </div>
       <label className="field">
         其他看得见的事实
         <textarea value={visibleFacts} onChange={(event) => setVisibleFacts(event.target.value)} />
@@ -313,7 +336,7 @@ function BriefFields({
           />
         </label>
       ) : null}
-    </>
+    </div>
   );
 }
 
@@ -333,9 +356,14 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   const [republishOpen, setRepublishOpen] = useState(false);
   const [viewVersionId, setViewVersionId] = useState("");
   const [regenMark, setRegenMark] = useState("");
+  const [rewriteOpen, setRewriteOpen] = useState(false);
+  const [sourceScript, setSourceScript] = useState("");
   const versions = deskPlanVersions(plan);
   const viewVersion = versions.find((item) => String(item.id) === String(viewVersionId)) || null;
   const shown = viewVersion ? versionAsPage(plan, viewVersion) : plan;
+  const versionIndex = viewVersion ? versions.findIndex((item) => String(item.id) === String(viewVersion.id)) : -1;
+  const olderVersion = versionIndex < 0 ? versions[0] : versions[versionIndex + 1];
+  const newerVersion = versionIndex > 0 ? versions[versionIndex - 1] : null;
   const briefKey = `${plan?.id || ""}:${viewVersionId}:${shown?.savedAt || ""}`;
   useEffect(() => {
     setBrief(briefFromPlan(shown));
@@ -344,6 +372,8 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
     setVersionsOpen(false);
     setRepublishOpen(false);
     setViewVersionId("");
+    setRewriteOpen(false);
+    setSourceScript("");
   }, [plan?.id]);
   useEffect(() => {
     if (!versionsOpen && !republishOpen) return undefined;
@@ -380,6 +410,13 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
       setBusy(false);
       return;
     }
+    const revision = brief.extraPrompt.trim();
+    const script = sourceScript.trim();
+    if (rewriteOpen && !script) {
+      setNote("先把要改写的脚本贴进来");
+      setBusy(false);
+      return;
+    }
     const briefChanged = nextForm !== ((base.form === "voice") ? "voice" : "show")
       || brief.category !== (base.category === "饮品" ? "饮品" : "零食")
       || durationSec !== Number(base.durationSec)
@@ -387,7 +424,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
       || brief.sellingPoint.trim() !== String(base.sellingPoint || "").trim()
       || brief.visibleFacts.trim() !== String(base.visibleFacts || "").trim()
       || !sameShotTexts(shotList, base.shots);
-    setNote(briefChanged ? "正在按改过的成片、卖点、时长和分镜再生成一版…" : (fromHistory ? "正在按所选历史版本重新生成…" : "正在重新生成…"));
+    setNote("");
     try {
       const body = {
         category: brief.category,
@@ -397,11 +434,15 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         sellingPoint: brief.sellingPoint.trim(),
         visibleFacts: brief.visibleFacts.trim(),
         shots: shotList,
-        extraPrompt: brief.extraPrompt.trim(),
-        previousVoice: briefChanged || nextForm !== "voice" ? "" : String(base.voice?.text || "").trim(),
+        extraPrompt: revision,
+        sourceScript: rewriteOpen ? script : "",
+        previousVoice: rewriteOpen || briefChanged || nextForm !== "voice" ? "" : String(base.voice?.text || "").trim(),
       };
-      // 成片、卖点、时长或分镜改了，就按新的来写，不再守着旧稿。只改「这次要改的」时，才拿这一版当底稿。
-      const basePayload = fromHistory && !briefChanged
+      // 成片、卖点、时长或分镜改了，就按新的来写，不再守着旧稿。
+      // 看历史版本时，拿那一版当底稿。当前这一版如果写了「这次要改的」，也拿现在这一版当底稿，按要求改，不整条重写。
+      // 按贴来的脚本改写时，也不拿旧稿当底。
+      const editCurrent = Boolean(revision) && !briefChanged && !rewriteOpen;
+      const basePayload = !briefChanged && !rewriteOpen && (fromHistory || editCurrent)
         ? {
             basedOnVersion: true,
             previousPlan: {
@@ -424,6 +465,8 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
       const at = new Date().toISOString();
       const nextPlan = applyDeskPlanRegeneration(plan, {
         ...body,
+        form: data.result.form === "voice" || data.result.form === "show" ? data.result.form : body.form,
+        extraPrompt: "",
         beats: data.result.beats,
         cover: data.result.cover,
         voice: data.result.voice,
@@ -445,6 +488,9 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
       setRepublishOpen(false);
       setViewVersionId("");
       setNote("");
+      setBrief((current) => ({ ...current, extraPrompt: "" }));
+      setRewriteOpen(false);
+      setSourceScript("");
       const before = String(base.voice?.text || "").trim();
       const after = String(data.result.voice?.text || "").trim();
       const same = before && after && before === after;
@@ -468,7 +514,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         whenSnapshot,
         setSnapshot,
         id: plan.id,
-        versionId: version.id,
+        versionId: version.id || "",
         published: version.published !== true,
       });
       notify?.(version.published ? "已取消这一版的已发布" : "这一版已标为已发布");
@@ -481,7 +527,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
 
   async function deleteCurrent() {
     if (busy) return;
-    if (!(await askConfirm("确定删除当前这一版？删除后不能恢复。"))) return;
+    if (!(await askConfirm("确定删除这一版？删除后不能恢复。"))) return;
     setBusy(true);
     try {
       const { plan: nextPlan, removed } = removeCurrentDeskPlanVersion(plan);
@@ -503,7 +549,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         plan: nextPlan,
       });
       setRegenMark("");
-      notify?.("已删除当前这一版");
+      notify?.("已删除这一版");
     } catch (error) {
       setNote(error.message || "没删掉");
     } finally {
@@ -513,7 +559,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
 
   async function deleteVersion(version) {
     if (busy || !version) return;
-    if (!(await askConfirm("确定删除这个历史版本？删除后不能恢复。"))) return;
+    if (!(await askConfirm("确定删除这一版？删除后不能恢复。"))) return;
     setBusy(true);
     try {
       const { plan: nextPlan, found } = removeDeskPlanVersion(plan, version.id);
@@ -529,7 +575,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         plan: nextPlan,
       });
       if (String(viewVersionId) === String(version.id)) setViewVersionId("");
-      notify?.("已删除这个历史版本");
+      notify?.("已删除这一版");
     } catch (error) {
       setNote(error.message || "没删掉");
     } finally {
@@ -545,12 +591,20 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
             <span className="plan-tag">{shown.category || "未分品类"}</span>
             <span className="plan-tag">{shown.form === "voice" ? "口播+展示" : "只展示"}</span>
             {shown.durationSec ? <span className="plan-tag">{shown.durationSec} 秒</span> : null}
-            {viewVersion ? <span className="plan-tag">{historyTime(viewVersion.savedAt) || "历史版本"}</span> : null}
+            {shown.savedAt ? <span className="plan-tag">{historyTime(shown.savedAt)}</span> : null}
           </div>
           <div className="plan-bar-actions">
-            <button type="button" className="plan-btn" disabled={busy} onClick={() => { setRepublishOpen(false); setVersionsOpen(true); }}>
-              {versions.length ? `历史 ${versions.length} 版` : "历史"}
-            </button>
+            <div className="plan-bar-group">
+              <button type="button" className="plan-btn" disabled={busy} onClick={() => { setRepublishOpen(false); setVersionsOpen(true); }}>
+                {versions.length ? `历史 ${versions.length + 1} 版` : "历史"}
+              </button>
+              {versions.length ? (
+                <>
+                  <button type="button" className="plan-btn" disabled={busy || !olderVersion} onClick={() => { setRegenMark(""); setViewVersionId(olderVersion.id); }}>上一条</button>
+                  <button type="button" className="plan-btn" disabled={busy || !viewVersion} onClick={() => { setRegenMark(""); setViewVersionId(newerVersion ? newerVersion.id : ""); }}>下一条</button>
+                </>
+              ) : null}
+            </div>
             <PublishButton
               plan={shown}
               versionId={viewVersion ? viewVersion.id : ""}
@@ -562,7 +616,6 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
               whenSnapshot={whenSnapshot}
               notify={notify}
             />
-            {viewVersion ? <button type="button" className="plan-btn" onClick={() => setViewVersionId("")}>回到当前</button> : null}
             <button type="button" className="plan-btn" disabled={busy} onClick={() => copyPlan(shown, notify)}>复制</button>
             <button type="button" className="plan-btn is-danger" disabled={busy} onClick={viewVersion ? () => deleteVersion(viewVersion) : deleteCurrent}>删除</button>
             <button type="button" className="plan-go" disabled={busy} onClick={() => { setVersionsOpen(false); setRepublishOpen(true); }}>再发一版</button>
@@ -577,20 +630,53 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
             {shown.form === "voice" && writingRequestChecked(shown) && !writingRequestMiss(shown, shown.voice?.text) ? (
               <p className="regen-result">这版按你写的要求生成。</p>
             ) : null}
-            <PlanBody plan={shown} />
+            <PlanBody
+              plan={shown}
+              versionId={viewVersion ? viewVersion.id : ""}
+              client={client}
+              session={session}
+              payload={payload}
+              snapshot={snapshot}
+              setSnapshot={setSnapshot}
+              whenSnapshot={whenSnapshot}
+              notify={notify}
+            />
             <section className="revise-box">
               <h2 className="section-title">这次要改的</h2>
-              <p className="hint">按你写的改当前这一版。成片、卖点、时长、分镜要换，用右上角的再发一版。</p>
+              <p className="hint">写在这里的话只用这一次，生成后就清空。再点是按正在看的这一版重新生成。成片、卖点、时长、分镜要换，用右上角的再发一版。要按别的脚本改，点改写。</p>
               <textarea
                 value={brief.extraPrompt}
                 maxLength={500}
                 placeholder="比如：开头不要说天，第一句短一点，价格放在第二句。"
                 onChange={(event) => setBrief((current) => ({ ...current, extraPrompt: event.target.value }))}
               />
+              {rewriteOpen ? (
+                <label className="field desk-rewrite">
+                  要改写的脚本
+                  <textarea
+                    value={sourceScript}
+                    maxLength={2000}
+                    placeholder="把要改写的文案贴在这里。会先看它怎么开头、怎么讲卖点、怎么收尾，再用新的说法重写。"
+                    onChange={(event) => setSourceScript(event.target.value)}
+                  />
+                </label>
+              ) : null}
               {!republishOpen && note ? <p className="status">{note}</p> : null}
-              <button type="button" className="primary" disabled={busy} onClick={() => regenerate(viewVersion)}>
-                {busy ? "正在按这个调整…" : "按这个调整当前这一版"}
-              </button>
+              <div className="revise-actions">
+                <button type="button" className="primary" disabled={busy} aria-busy={busy} onClick={() => regenerate(viewVersion)}>
+                  {busy ? <><span className="btn-spin" aria-hidden="true" />{rewriteOpen ? "改写中" : "生成中"}</> : rewriteOpen ? "按这条脚本改写" : "生成"}
+                </button>
+                <button
+                  type="button"
+                  className={rewriteOpen ? "secondary is-on" : "secondary"}
+                  aria-pressed={rewriteOpen}
+                  title={rewriteOpen ? "再点关闭改写" : "打开改写"}
+                  disabled={busy}
+                  onClick={() => { setRewriteOpen((open) => !open); setNote(""); }}
+                >
+                  改写
+                </button>
+              </div>
             </section>
           </div>
           <aside className="plan-side">
@@ -657,35 +743,24 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
             <section className="plan-versions">
               <p className="hint">点某一版，就在这个方案页里看。不会再生成一条。不满意的可以删除。</p>
               <ul className="version-list">
-                <li className={viewVersion ? "version-item" : "version-item is-current"}>
-                  <button
-                    type="button"
-                    className="version-row"
-                    disabled={busy}
-                    onClick={() => { setViewVersionId(""); setVersionsOpen(false); }}
-                  >
-                    <strong>{historyTime(plan.savedAt) || "未知时间"} · 当前</strong>
-                    <span className="hint">{deskPlanVersionLabel(plan)}</span>
-                  </button>
-                </li>
-                {versions.map((item) => {
-                  const current = String(viewVersionId) === String(item.id);
+                {[{ id: "", savedAt: plan.savedAt, published: plan.published === true, root: true, source: plan }, ...versions.map((item) => ({ id: item.id, savedAt: item.savedAt, published: item.published === true, root: false, source: item }))].map((item) => {
+                  const viewing = item.root ? !viewVersion : String(viewVersionId) === String(item.id);
                   return (
-                    <li key={item.id} className={current ? "version-item is-current" : "version-item"}>
+                    <li key={item.id || "latest"} className={viewing ? "version-item is-current" : "version-item"}>
                       <button
                         type="button"
                         className="version-row"
                         disabled={busy}
-                        onClick={() => { setViewVersionId(item.id); setVersionsOpen(false); }}
+                        onClick={() => { setViewVersionId(item.root ? "" : item.id); setVersionsOpen(false); }}
                       >
                         <strong>{historyTime(item.savedAt) || "未知时间"}</strong>
-                        <span className="hint">{deskPlanVersionLabel(item)}</span>
+                        <span className="hint">{deskPlanVersionLabel(item.source)}</span>
                       </button>
                       <div className="version-actions">
-                        <button type="button" className="secondary" disabled={busy} onClick={() => publishVersion(item)}>
-                          {item.published ? "取消已发布" : "标为已发布"}
+                        <button type="button" className={item.published ? "secondary is-published" : "secondary"} aria-pressed={item.published} disabled={busy} title={item.published ? "再点取消已发布" : "标为已发布"} onClick={() => publishVersion(item)}>
+                          {item.published ? "已发布" : "标为已发布"}
                         </button>
-                        <button type="button" className="text-btn" disabled={busy} onClick={() => deleteVersion(item)}>删除</button>
+                        <button type="button" className="text-btn" disabled={busy} onClick={() => (item.root ? deleteCurrent() : deleteVersion(item.source))}>删除</button>
                       </div>
                     </li>
                   );
@@ -700,20 +775,11 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
 }
 
 function VoiceMarkup({ text }) {
-  const source = String(text || "");
-  const re = /\{(黄|红)\}([\s\S]*?)\{\/\1\}/g;
-  const parts = [];
-  let last = 0;
-  let key = 0;
-  let mark;
-  while ((mark = re.exec(source))) {
-    if (mark.index > last) parts.push(source.slice(last, mark.index));
-    parts.push(<span key={key} className={mark[1] === "红" ? "sub-red" : "sub-yellow"}>{mark[2]}</span>);
-    key += 1;
-    last = mark.index + mark[0].length;
-  }
-  if (last < source.length) parts.push(source.slice(last));
-  return parts;
+  return voiceMarkupParts(text).map((part, index) => (
+    part.color
+      ? <span key={index} className={part.color === "红" ? "sub-red" : "sub-yellow"}>{part.text}</span>
+      : <span key={index}>{part.text}</span>
+  ));
 }
 
 function versionAsPage(plan, version) {
@@ -726,7 +792,7 @@ function versionAsPage(plan, version) {
   };
 }
 
-function PlanBody({ plan }) {
+function PlanBody({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
   const voice = plan.form === "voice";
   const captions = !voice && (plan.beats || []).some((beat) => beat.caption);
   return (
@@ -770,19 +836,31 @@ function PlanBody({ plan }) {
         </div>
       </details>
       {voice ? (
-        <section className="plan-block">
-          <h2 className="section-title">配音全文</h2>
-          <p className="script-read"><VoiceMarkup text={plan.voice?.text} /></p>
-          <p className="hint">黄字、红字是字幕要换的颜色，没标颜色的是白字。{voiceFitText(plan.voice)}</p>
-        </section>
+        <ScriptCopyEditor
+          plan={plan}
+          versionId={versionId}
+          client={client}
+          session={session}
+          payload={payload}
+          snapshot={snapshot}
+          setSnapshot={setSnapshot}
+          whenSnapshot={whenSnapshot}
+          notify={notify}
+        />
       ) : null}
       {voice ? null : (
         <>
-          <section className="plan-block">
-            <h2 className="section-title">全程文案</h2>
-            <p className="cover-title">{plan.cover?.line}</p>
-            <p className="hint">{plan.cover?.reason}</p>
-          </section>
+          <ScriptCopyEditor
+            plan={plan}
+            versionId={versionId}
+            client={client}
+            session={session}
+            payload={payload}
+            snapshot={snapshot}
+            setSnapshot={setSnapshot}
+            whenSnapshot={whenSnapshot}
+            notify={notify}
+          />
           {(plan.compliance || []).length ? (
             <ul className="plan-notes">{plan.compliance.map((item) => <li key={item}>{item}</li>)}</ul>
           ) : null}
@@ -794,6 +872,90 @@ function PlanBody({ plan }) {
         </>
       )}
     </>
+  );
+}
+
+function ScriptCopyEditor({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
+  const voice = plan?.form === "voice";
+  const savedText = voice ? String(plan?.voice?.text || "") : String(plan?.cover?.line || "");
+  const [draft, setDraft] = useState(savedText);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    setDraft(savedText);
+    setEditing(false);
+    setNote("");
+  }, [plan?.id, versionId, savedText]);
+  async function save(event) {
+    event.preventDefault();
+    if (busy) return;
+    const nextText = draft.trim();
+    if (!nextText) {
+      setNote(voice ? "配音全文不能空" : "全程文案不能空");
+      return;
+    }
+    setBusy(true);
+    setNote("");
+    try {
+      let current = snapshot || (await whenSnapshot?.());
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
+        const existing = mergeDeskPlansByProduct(base?.deskPlans);
+        const currentPlan = findDeskPlan(existing, plan.id);
+        if (!currentPlan) throw new Error("这条脚本已经不在历史记录里");
+        const revised = reviseDeskPlanCopy(currentPlan, versionId, nextText);
+        if (!revised.found) throw new Error("这一版已经不在了");
+        const nextPlans = existing.map((item) => (String(item.id) === String(currentPlan.id) ? revised.plan : item));
+        const nextPayload = snapshotPayload(base, { deskPlans: nextPlans });
+        try {
+          const saved = await client.request("/v1/snapshot", { method: "PUT", token: session.current.accessToken, body: { revision: current?.revision, payload: nextPayload } });
+          setSnapshot({ revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload });
+          setEditing(false);
+          notify?.(voice ? "已保存配音全文" : "已保存全程文案");
+          return;
+        } catch (error) {
+          if (attempt > 0 || error.status !== 409) throw error;
+          const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+          current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+        }
+      }
+    } catch (error) {
+      setNote(error.message || "没存上");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="plan-block plan-script">
+      <div className="pub-head">
+        <h2 className="section-title">{voice ? "配音全文" : "全程文案"}</h2>
+        <button type="button" className="text-btn" disabled={busy} onClick={() => { setDraft(savedText); setNote(""); setEditing((open) => !open); }}>{editing ? "收起" : "编辑"}</button>
+      </div>
+      {editing ? (
+        <form className="sheet copy-edit" onSubmit={save}>
+          <textarea
+            value={draft}
+            maxLength={voice ? 1200 : 500}
+            rows={voice ? 8 : 4}
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          {voice ? <p className="hint">颜色标记可以留着，保存后仍按原来的颜色显示。这次只改配音全文，不会重新生成。</p> : <p className="hint">这次只改这一版，不会重新生成。</p>}
+          {note ? <p className="status">{note}</p> : null}
+          <button type="submit" className="secondary" disabled={busy}>{busy ? "保存中…" : "保存"}</button>
+        </form>
+      ) : voice ? (
+        <>
+          <p className="script-read"><VoiceMarkup text={plan.voice?.text} /></p>
+          <p className="hint">黄字、红字是字幕要换的颜色，没标颜色的是白字。{voiceFitParts(plan.voice).map((part, index) => part.warn ? <strong key={index} className="fit-gap">{part.text}</strong> : <span key={index}>{part.text}</span>)}</p>
+        </>
+      ) : (
+        <>
+          <p className="cover-title show-copy">{plan.cover?.line}</p>
+          <p className="hint">{plan.cover?.reason}</p>
+        </>
+      )}
+    </section>
   );
 }
 

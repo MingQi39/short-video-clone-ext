@@ -9,6 +9,8 @@ import {
   removeDeskPlanVersion,
   snapshotDeskPlanVersion,
   trimDeskPlans,
+  reviseDeskPlanCopy,
+  countVoiceChars,
 } from "../shared/desk-plan.js";
 import { snapshotPayload } from "../shared/experience.js";
 
@@ -154,5 +156,34 @@ describe("desk plan generation versions", () => {
     assert.equal(archived.cover.line, "软糯一口");
     assert.equal(archived.versions.length, 1);
     assert.equal(archived.versions[0].name, "旺仔牛奶糖");
+  });
+
+  it("saves a manual show copy edit on the viewed version without adding a version", () => {
+    const showPlan = {
+      ...basePlan,
+      form: "show",
+      cover: { line: "这包饼干一掰开就掉渣。", reason: "描述商品", chars: 12 },
+      versions: [{ id: "old", form: "show", cover: { line: "旧的展示文案。", reason: "旧" }, savedAt: "2026-12-19T00:00:00.000Z" }],
+    };
+    const current = reviseDeskPlanCopy(showPlan, "", "咬一口还是酥的，追剧正好。");
+    assert.equal(current.found, true);
+    assert.equal(current.plan.cover.line, "咬一口还是酥的，追剧正好。");
+    assert.equal(current.plan.versions.length, 1);
+    assert.equal(current.plan.versions[0].cover.line, "旧的展示文案。");
+    assert.equal(current.plan.savedAt, showPlan.savedAt);
+    const history = reviseDeskPlanCopy(showPlan, "old", "旧版改成这一句。");
+    assert.equal(history.plan.cover.line, "这包饼干一掰开就掉渣。");
+    assert.equal(history.plan.versions[0].cover.line, "旧版改成这一句。");
+    assert.equal(reviseDeskPlanCopy(showPlan, "", "   ").found, false);
+  });
+
+  it("saves a manual voice edit and refreshes char count", () => {
+    const edited = reviseDeskPlanCopy(basePlan, "", "软糯好吃，真不错。");
+    assert.equal(edited.found, true);
+    assert.equal(edited.plan.voice.text, "软糯好吃，真不错。");
+    assert.equal(edited.plan.voice.chars, countVoiceChars("软糯好吃，真不错。"));
+    assert.equal(edited.plan.beats[0].spoken, "软糯好吃");
+    assert.equal(edited.plan.versions, undefined);
+    assert.equal(basePlan.voice.text, "软糯好吃真不错啊");
   });
 });
