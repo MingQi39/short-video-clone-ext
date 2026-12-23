@@ -1,31 +1,16 @@
-import { access } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-async function loadShared(name) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../../shared", name),
-    path.resolve(here, "../shared", name),
-  ];
-  for (const file of candidates) {
-    try {
-      await access(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error(`找不到 shared/${name}`);
-}
-
-const exemplars = await loadShared("exemplars.js");
-const llm = await loadShared("llm.js");
-const providers = await loadShared("providers.js");
+import {
+  voiceStylePlan,
+  chunkStyleEntries,
+  buildVoiceStyleMergeMessages,
+  buildVoiceStyleMessages,
+  parseVoiceStyle,
+} from "../../shared/exemplars.js";
+import { chatCompletions } from "../../shared/llm.js";
+import { resolveApiBaseUrl } from "../../shared/providers.js";
 
 /** 库没变就原样返回。变了才调模型，空了就清掉这一品类的旧写法。 */
 export async function refreshVoiceStyle({ form, category, library, voiceStyles, settings, complete, llmStore }) {
-  const plan = exemplars.voiceStylePlan({ form, category, exemplars: library, voiceStyles });
+  const plan = voiceStylePlan({ form, category, exemplars: library, voiceStyles });
   const current = voiceStyles && typeof voiceStyles === "object" ? voiceStyles : {};
   if (plan.action === "keep") return { voiceStyles: current, changed: false };
   if (plan.action === "clear") {
@@ -34,7 +19,7 @@ export async function refreshVoiceStyle({ form, category, library, voiceStyles, 
     return { voiceStyles: next, changed: true };
   }
   const source = Array.isArray(plan.entries) && plan.entries.length ? plan.entries : plan.scripts;
-  const chunks = exemplars.chunkStyleEntries(source);
+  const chunks = chunkStyleEntries(source);
   const summaries = [];
   for (const chunk of chunks) {
     const out = await runVoiceStyle({
@@ -49,7 +34,7 @@ export async function refreshVoiceStyle({ form, category, library, voiceStyles, 
   let text = summaries[0] || "";
   let pending = summaries;
   while (pending.length > 1) {
-    const groups = exemplars.chunkStyleEntries(pending, 8);
+    const groups = chunkStyleEntries(pending, 8);
     const next = [];
     for (const group of groups) {
       if (group.length === 1) {
@@ -88,7 +73,7 @@ export async function runVoiceStyle({ body, settings, complete, llmStore, merge 
   const prefs = settings && typeof settings === "object" ? settings : {};
   let run = complete;
   if (!run) {
-    const apiBaseUrl = providers.resolveApiBaseUrl(prefs);
+    const apiBaseUrl = resolveApiBaseUrl(prefs);
     const apiKey = String(prefs.apiKey || "").trim();
     const model = String(prefs.model || "").trim();
     if (!apiBaseUrl || !apiKey || !model) {
@@ -98,7 +83,7 @@ export async function runVoiceStyle({ body, settings, complete, llmStore, merge 
       };
     }
     run = (messages) =>
-      llm.chatCompletions({
+      chatCompletions({
         apiBaseUrl,
         apiKey,
         model,
@@ -110,17 +95,17 @@ export async function runVoiceStyle({ body, settings, complete, llmStore, merge 
   }
   try {
     const messages = merge
-      ? exemplars.buildVoiceStyleMergeMessages({
+      ? buildVoiceStyleMergeMessages({
           category: body?.category,
           summaries: body?.summaries,
         })
-      : exemplars.buildVoiceStyleMessages({
+      : buildVoiceStyleMessages({
           category: body?.category,
           scripts: body?.scripts,
           entries: body?.entries,
         });
     const raw = await run(messages);
-    const text = exemplars.parseVoiceStyle(raw);
+    const text = parseVoiceStyle(raw);
     const count = (Array.isArray(body?.scripts) ? body.scripts : []).filter((item) => String(item || "").trim().length >= 8).length;
     return { status: 200, json: { ok: true, result: { category: body?.category, text, count } } };
   } catch (error) {

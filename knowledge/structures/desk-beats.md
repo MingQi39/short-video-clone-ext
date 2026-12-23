@@ -1,6 +1,7 @@
 ---
 id: desk-beats
 layer: structure
+slot: global
 enforcement: preferred
 niche: [零食, 饮品]
 tasks: [generate, rewrite]

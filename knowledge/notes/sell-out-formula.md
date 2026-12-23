@@ -7,6 +7,7 @@ niche: [零食, 饮品]
 tasks: [generate, rewrite]
 topics: [公式, 高优先级]
 conflict_group: opening
+slot: opening
 priority: 100
 status: confirmed
 source: 博主拆的带货排名第一的视频

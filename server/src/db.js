@@ -77,6 +77,15 @@ export async function ensureSchema(pool) {
         seeded_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       );
 
+      ALTER TABLE knowledge_files ADD COLUMN IF NOT EXISTS shared_content TEXT;
+
+      CREATE TABLE IF NOT EXISTS knowledge_tombstones (
+        user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        file_path TEXT NOT NULL,
+        deleted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, file_path)
+      );
+
       CREATE TABLE IF NOT EXISTS user_blobs (
         user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
         name TEXT NOT NULL,
@@ -108,6 +117,7 @@ export async function truncateAll(pool) {
       llm_cache_docs,
       asr_cache_docs,
       knowledge_files,
+      knowledge_tombstones,
       knowledge_seed_state,
       user_blobs,
       schema_meta,

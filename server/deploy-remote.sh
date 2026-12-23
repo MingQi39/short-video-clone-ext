@@ -34,10 +34,11 @@ cleanup() { rm -rf "$STAGE"; rm -f "$ENV_LOCAL"; }
 trap cleanup EXIT
 
 mkdir -p "$STAGE/server" "$STAGE/shared" "$STAGE/knowledge"
+cp "$ROOT/package.json" "$STAGE/package.json"
 cp -R "$ROOT/knowledge/." "$STAGE/knowledge/"
 cp "$ROOT/server/Dockerfile" "$ROOT/server/package.json" "$ROOT/server/.env.example" "$ROOT/server/README.md" "$STAGE/server/"
 cp -R "$ROOT/server/src" "$ROOT/server/web" "$STAGE/server/"
-# 服务端会按需加载 shared。
+# 服务端静态引用 shared。
 for f in "$ROOT"/shared/*.js; do
   cp "$f" "$STAGE/shared/$(basename "$f")"
 done
@@ -86,6 +87,8 @@ volumes:
   sync-data:
   sync-pgdata:
 YAML
+# 覆盖上传不会删掉远端已经不存在的旧文件，先清掉再解压。
+"${SSH[@]}" "rm -rf '$REMOTE_DIR/shared' '$REMOTE_DIR/knowledge' '$REMOTE_DIR/server' '$REMOTE_DIR/src' '$REMOTE_DIR/Dockerfile' '$REMOTE_DIR/package.json' '$REMOTE_DIR/README.md'"
 COPYFILE_DISABLE=1 tar -C "$STAGE" -czf - . | "${SSH[@]}" "tar -C '$REMOTE_DIR' -xzf -"
 
 if "${SSH[@]}" "test -f '$REMOTE_DIR/.env'"; then
@@ -162,7 +165,6 @@ EOF
 
 echo
 echo "部署完成。零食饮品桌拍："
-echo "  同步服务地址: https://ops.houmq.cn/sv-sync"
-echo "  手机网页: https://ops.houmq.cn/sv-sync/app"
+echo "  网页: https://hot.houmq.cn/"
 echo "  直连 IP: http://43.143.251.51:${SYNC_PORT}"
 echo "  账号登录: hmq / qwer.123"

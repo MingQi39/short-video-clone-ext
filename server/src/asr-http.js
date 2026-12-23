@@ -1,26 +1,5 @@
 import { createHash } from "node:crypto";
-import { access } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-async function loadShared(name) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../../shared", name),
-    path.resolve(here, "../shared", name),
-  ];
-  for (const file of candidates) {
-    try {
-      await access(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error(`找不到 shared/${name}`);
-}
-
-const asr = await loadShared("asr.js");
+import { DEFAULT_ASR_RESOURCE_ID, transcribeAudioData } from "../../shared/asr.js";
 
 function audioCacheKey(audioBase64) {
   const digest = createHash("sha256").update(audioBase64).digest("hex");
@@ -50,11 +29,11 @@ export async function runAsrFromBody({ body, settings, asrStore }) {
     return { status: 400, json: { ok: false, error: "请先在设置里填写豆包语音 Key" } };
   }
   try {
-    const result = await asr.transcribeAudioData({
+    const result = await transcribeAudioData({
       apiKey,
       audioBase64,
       formats: [format],
-      resourceId: String(prefs.asrResourceId || "").trim() || asr.DEFAULT_ASR_RESOURCE_ID,
+      resourceId: String(prefs.asrResourceId || "").trim() || DEFAULT_ASR_RESOURCE_ID,
     });
     const text = String(result?.text || "").trim();
     if (text && asrStore?.put) {

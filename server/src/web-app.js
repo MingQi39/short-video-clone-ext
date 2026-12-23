@@ -29,6 +29,12 @@ export function webRedirectTarget(pathname, search = "") {
   return null;
 }
 
+function webAsset(rel) {
+  if (rel === "index.html" || rel === "manifest.webmanifest") return { kind: "web", name: rel };
+  if (/^assets\/[A-Za-z0-9._-]+$/.test(rel)) return { kind: "asset", name: rel };
+  return { missing: true };
+}
+
 function safeRelative(raw) {
   let rel = raw;
   try {
@@ -43,16 +49,19 @@ function safeRelative(raw) {
 export function resolveWebPath(pathname) {
   const pathName = String(pathname || "");
   if (pathName.includes("..") || pathName.includes("\\") || pathName.includes("\0")) {
-    return pathName.startsWith("/app") ? { missing: true } : null;
+    return pathName.startsWith("/app") || pathName.startsWith("/assets") || pathName === "/" ? { missing: true } : null;
   }
   const trimmed = pathName.replace(/\/+$/, "") || "/";
-  if (trimmed === "/app") return { kind: "web", name: "index.html" };
+  if (trimmed === "/" || trimmed === "/app") return { kind: "web", name: "index.html" };
+  if (trimmed === "/manifest.webmanifest") return { kind: "web", name: "manifest.webmanifest" };
+  if (trimmed.startsWith("/assets/")) {
+    const rel = safeRelative(trimmed.slice(1));
+    return rel ? webAsset(rel) : { missing: true };
+  }
   if (!trimmed.startsWith("/app/")) return null;
   const rel = safeRelative(trimmed.slice("/app/".length));
   if (!rel) return { missing: true };
-  if (rel === "index.html" || rel === "manifest.webmanifest") return { kind: "web", name: rel };
-  if (/^assets\/[A-Za-z0-9._-]+$/.test(rel)) return { kind: "asset", name: rel };
-  return { missing: true };
+  return webAsset(rel);
 }
 
 function contentType(name) {

@@ -10,6 +10,6 @@ docker compose up -d --build
 
 健康检查：`curl http://127.0.0.1:8787/health`
 
-手机页面：`https://ops.houmq.cn/sv-sync/app`
+手机页面：`https://hot.houmq.cn/`
 
 部署到现有域名：在仓库根目录执行 `./server/deploy-remote.sh`。同一条服务会被新的桌拍页面替换。

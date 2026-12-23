@@ -1,26 +1,20 @@
-import { access } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
-
-async function loadShared(name) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [path.resolve(here, "../../shared", name), path.resolve(here, "../shared", name)];
-  for (const file of candidates) {
-    try { await access(file); return import(pathToFileURL(file).href); } catch { /* next */ }
-  }
-  throw new Error(`找不到 shared/${name}`);
-}
-
-const review = await loadShared("post-review.js");
-const knowledge = await loadShared("knowledge.js");
-const llm = await loadShared("llm.js");
-const providers = await loadShared("providers.js");
+import {
+  buildMetricsExtractMessages,
+  parseReviewMetrics,
+  buildPostReviewMessages,
+  parsePostReview,
+  buildCompareMessages,
+  parseCompareResult,
+} from "../../shared/post-review.js";
+import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief } from "../../shared/knowledge.js";
+import { chatCompletions } from "../../shared/llm.js";
+import { resolveApiBaseUrl } from "../../shared/providers.js";
 
 function makeRunner({ settings, complete, llmStore, temperature = 0.2, maxTokens = 1800 }) {
   if (complete) return complete;
   const prefs = settings && typeof settings === "object" ? settings : {};
-  const apiBaseUrl = providers.resolveApiBaseUrl(prefs);
+  const apiBaseUrl = resolveApiBaseUrl(prefs);
   const apiKey = String(prefs.apiKey || "").trim();
   const model = String(prefs.model || "").trim();
   if (!apiBaseUrl || !apiKey || !model) {
@@ -28,7 +22,7 @@ function makeRunner({ settings, complete, llmStore, temperature = 0.2, maxTokens
     error.code = "NO_LLM";
     throw error;
   }
-  return (messages) => llm.chatCompletions({ apiBaseUrl, apiKey, model, temperature, maxTokens, messages, cache: llmStore ? { store: llmStore } : undefined });
+  return (messages) => chatCompletions({ apiBaseUrl, apiKey, model, temperature, maxTokens, messages, cache: llmStore ? { store: llmStore } : undefined });
 }
 
 async function knowledgeBrief(category, query, scope, hidden, maxChars = 2800) {
@@ -37,13 +31,13 @@ async function knowledgeBrief(category, query, scope, hidden, maxChars = 2800) {
     : scope?.userId
       ? await loadUserKnowledgeCards(scope.pool, scope.userId, hidden)
       : await loadKnowledgeCards();
-  knowledge.assertRetrievableCards(all);
-  const retrieved = knowledge.retrieveKnowledge(all, {
+  assertRetrievableCards(all);
+  const retrieved = retrieveKnowledge(all, {
     category,
     task: "analyze",
     query: query || category || "",
   });
-  return knowledge.buildKnowledgeBrief(retrieved.selected, { maxChars });
+  return buildKnowledgeBrief(retrieved.injected || retrieved.selected, { maxChars });
 }
 
 export async function runPostReview({ body, settings, complete, llmStore, knowledgeScope }) {
@@ -54,18 +48,18 @@ export async function runPostReview({ body, settings, complete, llmStore, knowle
     let metrics = body?.metrics;
     const hasImages = (Array.isArray(workImages) && workImages.length) || workImages || (Array.isArray(dealImages) && dealImages.length) || dealImages;
     if (!metrics && hasImages) {
-      const extracted = await run(review.buildMetricsExtractMessages({ workImages, dealImages }));
-      metrics = review.parseReviewMetrics(extracted);
+      const extracted = await run(buildMetricsExtractMessages({ workImages, dealImages }));
+      metrics = parseReviewMetrics(extracted);
     }
     const known = await knowledgeBrief(body?.category, [body?.productName, body?.postTitle, body?.script].filter(Boolean).join(" "), knowledgeScope, body?.hiddenKnowledge);
-    const messages = review.buildPostReviewMessages({
+    const messages = buildPostReviewMessages({
       category: body?.category, script: body?.script, beats: body?.beats,
       postTitle: body?.postTitle, brief: body?.brief, topics: body?.topics,
       metrics, knowledge: known, coverImages: body?.coverImages, keyframeImages: body?.keyframeImages,
     });
     const raw = await run(messages);
-    const parsed = review.parsePostReview(raw);
-    return { status: 200, json: { ok: true, result: { metrics: metrics || review.parseReviewMetrics(""), analysis: parsed } } };
+    const parsed = parsePostReview(raw);
+    return { status: 200, json: { ok: true, result: { metrics: metrics || parseReviewMetrics(""), analysis: parsed } } };
   } catch (error) {
     if (error?.code === "NO_LLM" || error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT") {
       return { status: 400, json: { ok: false, error: error.message } };
@@ -79,8 +73,8 @@ export async function runPostCompare({ body, settings, complete, llmStore, knowl
     const run = makeRunner({ settings, complete, llmStore, temperature: 0.2, maxTokens: 2200 });
     const reviews = Array.isArray(body?.reviews) ? body.reviews : [];
     const known = await knowledgeBrief(body?.category, reviews.map((item) => item?.productName || item?.postTitle || "").join(" "), knowledgeScope, body?.hiddenKnowledge, 1800);
-    const raw = await run(review.buildCompareMessages({ reviews, knowledge: known }));
-    return { status: 200, json: { ok: true, result: review.parseCompareResult(raw, reviews.length) } };
+    const raw = await run(buildCompareMessages({ reviews, knowledge: known }));
+    return { status: 200, json: { ok: true, result: parseCompareResult(raw, reviews.length) } };
   } catch (error) {
     if (error?.code === "NO_LLM" || error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT") {
       return { status: 400, json: { ok: false, error: error.message } };

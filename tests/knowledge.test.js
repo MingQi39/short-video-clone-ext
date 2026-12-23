@@ -12,6 +12,8 @@ import {
   resolveCitations,
   retrieveKnowledge,
   selectKnowledgeCards,
+  listKnowledgeCards,
+  assembleGenerationContext,
 } from "../shared/knowledge.js";
 import { buildDeskPlanMessages, parseDeskPlan } from "../shared/desk-plan.js";
 
@@ -342,8 +344,11 @@ status: confirmed
 describe("assertRetrievableCards", () => {
   it("rejects cards that lost retrieval fields", () => {
     assert.throws(
-      () => assertRetrievableCards([{ id: "a", title: "画面", layer: "principle", niche: ["零食"], body: "一条文案" }]),
-      /topics/
+      () => assertRetrievableCards([{ id: "a", title: "画面", niche: ["零食"], topics: [], body: "一条文案" }]),
+      /检索字段/
+    );
+    assert.doesNotThrow(() =>
+      assertRetrievableCards([{ id: "a", title: "画面", layer: "principle", niche: ["零食"], body: "一条文案" }])
     );
     assert.doesNotThrow(() =>
       assertRetrievableCards([parseKnowledgeCard(CARD)])
@@ -495,5 +500,133 @@ describe("desk prompt", () => {
     assert.doesNotMatch(withCard, /## 经验库/);
     assert.match(withCard, /来自知识库：/);
     assert.doesNotMatch(withCard, /来自经验库/);
+  });
+});
+
+describe("upgraded retrieval", () => {
+  it("lists cards separately from generation retrieval", () => {
+    const cards = [
+      parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [零食]\nstatus: confirmed\n---\n# 画面\n\n一条文案。"),
+      parseKnowledgeCard("---\nid: samples\nlayer: note\nniche: [零食]\nstatus: confirmed\ntopics: [申样]\n---\n# 申样\n\n登记。"),
+    ];
+    assert.equal(listKnowledgeCards(cards, { category: "零食" }).some((card) => card.id === "samples"), true);
+    const generated = retrieveKnowledge(cards, { category: "零食" });
+    assert.equal(generated.injected.some((card) => card.id === "samples"), false);
+    assert.equal(generated.injected.some((card) => card.id === "words"), true);
+  });
+
+  it("resolves conflicts before applying the note limit", () => {
+    const cards = [
+      parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [零食]\nstatus: confirmed\n---\n# 画面\n\n一条文案。"),
+      ...["a", "b", "c"].map((id, index) => parseKnowledgeCard(`---
+id: open-${id}
+layer: note
+niche: [零食]
+status: confirmed
+topics: [开头]
+conflict_group: opening
+priority: ${90 - index}
+---
+# 开头${id}
+
+开头写法${id}。
+`)),
+      parseKnowledgeCard("---\nid: proof\nlayer: note\nniche: [零食]\nstatus: confirmed\ntopics: [开头]\nconflict_group: proof\npriority: 40\n---\n# 证据\n\n给证据。"),
+      parseKnowledgeCard("---\nid: close\nlayer: note\nniche: [零食]\nstatus: confirmed\ntopics: [开头]\nconflict_group: closing\npriority: 30\n---\n# 收尾\n\n给收尾。"),
+    ];
+    const picked = retrieveKnowledge(cards, { category: "零食", query: "开头怎么写" }).injected.map((card) => card.id);
+    assert.equal(picked.includes("open-a"), true);
+    assert.equal(picked.includes("open-b"), false);
+    assert.equal(picked.includes("proof"), true);
+    assert.equal(picked.includes("close"), true);
+  });
+
+  it("enriches analysis cards so they can be retrieved by related wording", () => {
+    const card = parseKnowledgeCard(`---
+id: learned-ex1
+layer: note
+niche: [零食]
+status: confirmed
+topics: []
+source: 脚本分析
+source_type: analysis
+---
+# 先描述生活麻烦再引出产品
+
+先描述生活麻烦再引出产品
+
+- 先讲日常麻烦
+- 再自然引出产品
+`, "notes/learned-ex1.md");
+    assert.ok(card.topics.length > 0);
+    const picked = retrieveKnowledge([
+      parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [零食]\nstatus: confirmed\n---\n# 画面\n\n一条文案。"),
+      card,
+    ], {
+      category: "零食",
+      query: "先讲日常麻烦再引出产品",
+    }).injected.map((item) => item.id);
+    assert.equal(picked.includes("learned-ex1"), true);
+  });
+
+  it("keeps a negative price-opening request from pulling a price opening card", () => {
+    const cards = [
+      parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [零食]\nstatus: confirmed\n---\n# 画面\n\n一条文案。"),
+      parseKnowledgeCard(`---
+id: price-open
+layer: note
+niche: [零食]
+status: confirmed
+topics: [价格]
+intents: [opening.price]
+activation:
+  mode: explicit_only
+  require_any:
+    - opening.price
+---
+# 价格开头
+
+第一句报价格。
+`),
+    ];
+    const blocked = retrieveKnowledge(cards, {
+      category: "零食",
+      input: { category: "零食", name: "饼干", sellingPoint: "低价", extraPrompt: "不要用低价作为开头" },
+    }).injected.map((card) => card.id);
+    assert.equal(blocked.includes("price-open"), false);
+  });
+
+  it("parses quoted niche lists and ignores product-name matches on analysis cards", () => {
+    const quoted = parseKnowledgeCard("---\nid: words\nlayer: principle\nniche: [\"零食\", \"饮品\"]\nstatus: confirmed\n---\n# 画面\n\n一条文案。");
+    assert.deepEqual(quoted.niche, ["零食", "饮品"]);
+    const learned = parseKnowledgeCard(`---
+id: learned-sp3
+layer: note
+niche: [零食]
+status: confirmed
+topics: []
+source_type: analysis
+---
+# 随拍开头先说便宜
+
+随拍开头先说便宜
+`, "notes/learned-sp3.md");
+    const picked = retrieveKnowledge([quoted, learned], {
+      category: "零食",
+      input: { category: "零食", name: "随拍饼干", sellingPoint: "便宜" },
+    }).injected.map((card) => card.id);
+    assert.equal(picked.includes("learned-sp3"), false);
+  });
+
+  it("assembles style and lessons into one budgeted brief", () => {
+    const assembled = assembleGenerationContext({
+      knowledgeCards: [parseKnowledgeCard(CARD)],
+      style: "写法总结：先说感受。",
+      lessons: "复盘：不要编价格。",
+    });
+    assert.match(assembled.brief, /写法总结/);
+    assert.match(assembled.brief, /复盘/);
+    assert.match(assembled.brief, /先给断面/);
+    assert.equal(assembled.injected[0].id, "sample");
   });
 });

@@ -15,6 +15,9 @@ describe("web app paths", () => {
   });
 
   it("serves the built shell and hashed assets only", () => {
+    assert.deepEqual(resolveWebPath("/"), { kind: "web", name: "index.html" });
+    assert.deepEqual(resolveWebPath("/manifest.webmanifest"), { kind: "web", name: "manifest.webmanifest" });
+    assert.deepEqual(resolveWebPath("/assets/index-abc123.js"), { kind: "asset", name: "assets/index-abc123.js" });
     assert.deepEqual(resolveWebPath("/app/"), { kind: "web", name: "index.html" });
     assert.deepEqual(resolveWebPath("/app/manifest.webmanifest"), { kind: "web", name: "manifest.webmanifest" });
     assert.deepEqual(resolveWebPath("/app/assets/index-abc123.js"), { kind: "asset", name: "assets/index-abc123.js" });
@@ -36,7 +39,7 @@ describe("web app paths", () => {
 
   it("serves the page and refuses secrets", async () => {
     const page = mockRes();
-    assert.equal(await tryServeWebApp({ method: "GET" }, page, "/app/", ""), true);
+    assert.equal(await tryServeWebApp({ method: "GET" }, page, "/", ""), true);
     assert.equal(page.status, 200);
     assert.equal(page.headers["Cache-Control"], "no-store");
     const html = page.body.toString("utf8");
@@ -47,7 +50,7 @@ describe("web app paths", () => {
     const asset = html.match(/\.\/assets\/([A-Za-z0-9._-]+\.js)/);
     assert.ok(asset, "built page should reference a hashed script");
     const script = mockRes();
-    assert.equal(await tryServeWebApp({ method: "GET" }, script, `/app/assets/${asset[1]}`, ""), true);
+    assert.equal(await tryServeWebApp({ method: "GET" }, script, `/assets/${asset[1]}`, ""), true);
     assert.equal(script.status, 200);
     assert.match(script.headers["Content-Type"], /javascript/);
     assert.match(script.body.toString("utf8"), /知识/);

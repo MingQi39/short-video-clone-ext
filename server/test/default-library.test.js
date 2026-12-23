@@ -37,6 +37,6 @@ describe("default library", () => {
       [{ file: "principles/on-screen-words.md", title: "画面脚本和展示文案" }],
       [{ file: "principles/on-screen-words.md", title: "画面脚本和封面" }]
     );
-    assert.deepEqual(cards.map((card) => card.title), ["画面脚本和展示文案"]);
+    assert.deepEqual(cards.map((card) => card.title), ["画面脚本和封面"]);
   });
 });

@@ -1,33 +1,12 @@
-import { access } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-async function loadShared(name) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../../shared", name),
-    path.resolve(here, "../shared", name),
-  ];
-  for (const file of candidates) {
-    try {
-      await access(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error(`找不到 shared/${name}`);
-}
-
-const caption = await loadShared("caption-meta.js");
-const llm = await loadShared("llm.js");
-const providers = await loadShared("providers.js");
+import { recognizeCaptionMeta } from "../../shared/caption-meta.js";
+import { chatCompletions } from "../../shared/llm.js";
+import { resolveApiBaseUrl } from "../../shared/providers.js";
 
 export async function runCaptionMetaFromBody({ body, settings, complete, llmStore }) {
   const prefs = settings && typeof settings === "object" ? settings : {};
   let run = complete;
   if (!run) {
-    const apiBaseUrl = providers.resolveApiBaseUrl(prefs);
+    const apiBaseUrl = resolveApiBaseUrl(prefs);
     const apiKey = String(prefs.apiKey || "").trim();
     const model = String(prefs.model || "").trim();
     if (!apiBaseUrl || !apiKey || !model) {
@@ -37,7 +16,7 @@ export async function runCaptionMetaFromBody({ body, settings, complete, llmStor
       };
     }
     run = (messages) =>
-      llm.chatCompletions({
+      chatCompletions({
         apiBaseUrl,
         apiKey,
         model,
@@ -48,7 +27,7 @@ export async function runCaptionMetaFromBody({ body, settings, complete, llmStor
       });
   }
   try {
-    const result = await caption.recognizeCaptionMeta({
+    const result = await recognizeCaptionMeta({
       images: body?.images,
       complete: run,
     });

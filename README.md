@@ -12,7 +12,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-浏览器打开 `http://127.0.0.1:8787/app`，登录后到「设置」填写对话模型的 API Key。选品需要能看图的模型。
+浏览器打开 `http://127.0.0.1:8787/`，登录后到「设置」填写对话模型的 API Key。选品需要能看图的模型。
 
 前端开发：
 
@@ -23,7 +23,7 @@ npm run dev --prefix web
 
 ## 线上使用
 
-手机打开 `https://ops.houmq.cn/sv-sync/app`，用同一个账号登录，可以选品、生成脚本和封面、看知识库、改设置。
+手机打开 `https://hot.houmq.cn/`，用同一个账号登录，可以选品、生成脚本和封面、看知识库、改设置。
 
 部署：`./server/deploy-remote.sh`
 

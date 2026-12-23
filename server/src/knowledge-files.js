@@ -1,31 +1,15 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { parseKnowledgeCard } from "../../shared/knowledge.js";
+import { experienceToKnowledgeFile, normalizeExperiences } from "../../shared/experience.js";
 
 const SKIP = new Set(["README.md", "INDEX.md"]);
-
-async function loadParser() {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../../shared/knowledge.js"),
-    path.resolve(here, "../shared/knowledge.js"),
-  ];
-  for (const file of candidates) {
-    try {
-      await readFile(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error("找不到 shared/knowledge.js");
-}
 
 async function findRoot() {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const candidates = [
     path.resolve(here, "../../knowledge"),
-    path.resolve(here, "../knowledge"),
     path.resolve(process.cwd(), "knowledge"),
   ];
   for (const dir of candidates) {
@@ -63,26 +47,8 @@ export async function loadKnowledgeFiles() {
   return files.sort((a, b) => a.file.localeCompare(b.file, "zh"));
 }
 
-async function loadExperience() {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../../shared/experience.js"),
-    path.resolve(here, "../shared/experience.js"),
-  ];
-  for (const file of candidates) {
-    try {
-      await readFile(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error("找不到 shared/experience.js");
-}
-
 /** 用户点过「存知识库」的分析，附在知识库笔记后面。 */
 export async function withLearnedNotes(files, entries) {
-  const { experienceToKnowledgeFile, normalizeExperiences } = await loadExperience();
   const seen = new Set((Array.isArray(files) ? files : []).map((item) => item.file));
   const learned = normalizeExperiences(entries)
     .map((entry) => experienceToKnowledgeFile(entry))
@@ -91,7 +57,6 @@ export async function withLearnedNotes(files, entries) {
 }
 
 export async function cardsFromKnowledgeFiles(files) {
-  const { parseKnowledgeCard } = await loadParser();
   return (Array.isArray(files) ? files : [])
     .filter((item) => !SKIP.has(path.basename(item.file)))
     .map((item) => parseKnowledgeCard(item.raw, item.file))
@@ -99,7 +64,6 @@ export async function cardsFromKnowledgeFiles(files) {
 }
 
 export async function loadKnowledgeCards() {
-  const { parseKnowledgeCard } = await loadParser();
   const files = await loadKnowledgeFiles();
   return files
     .filter((item) => !SKIP.has(path.basename(item.file)))
@@ -151,8 +115,8 @@ async function seedUserKnowledge(pool, userId, hidden) {
       for (const item of shared) {
         if (skip.has(item.file) || item.file.startsWith("notes/learned-")) continue;
         await client.query(
-          `INSERT INTO knowledge_files (user_id, file_path, content, updated_at)
-           VALUES ($1, $2, $3, NOW())
+          `INSERT INTO knowledge_files (user_id, file_path, content, shared_content, updated_at)
+           VALUES ($1, $2, $3, $3, NOW())
            ON CONFLICT (user_id, file_path) DO NOTHING`,
           [uid, item.file, item.raw]
         );
@@ -180,17 +144,70 @@ async function seedUserKnowledge(pool, userId, hidden) {
   }
 }
 
-async function refreshSharedKnowledge(pool, userId) {
+export async function listUserKnowledgeTombstones(pool, userId) {
+  return [...(await tombstonesOf(pool, normalizeUserId(userId)))];
+}
+
+async function tombstonesOf(pool, userId) {
+  const res = await pool.query(
+    "SELECT file_path FROM knowledge_tombstones WHERE user_id = $1",
+    [userId]
+  );
+  return new Set(res.rows.map((row) => String(row.file_path || "")));
+}
+
+async function refreshSharedKnowledge(pool, userId, hidden = []) {
   const uid = normalizeUserId(userId);
   const shared = await loadKnowledgeFiles();
+  const skip = new Set(
+    (Array.isArray(hidden) ? hidden : []).map((item) => String(item || "").trim()).filter(Boolean)
+  );
+  const tombstones = await tombstonesOf(pool, uid);
+  const existing = await pool.query(
+    "SELECT file_path, content, shared_content FROM knowledge_files WHERE user_id = $1",
+    [uid]
+  );
+  const byFile = new Map(existing.rows.map((row) => [row.file_path, row]));
   for (const item of shared) {
     if (!item?.file || item.file.startsWith("notes/learned-") || SKIP.has(path.basename(item.file))) continue;
-    await pool.query(
-      `UPDATE knowledge_files
-       SET content = $3, updated_at = NOW()
-       WHERE user_id = $1 AND file_path = $2 AND content <> $3`,
-      [uid, item.file, item.raw]
-    );
+    if (skip.has(item.file) || tombstones.has(item.file)) continue;
+    const row = byFile.get(item.file);
+    if (!row) {
+      await pool.query(
+        `INSERT INTO knowledge_files (user_id, file_path, content, shared_content, updated_at)
+         VALUES ($1, $2, $3, $3, NOW())
+         ON CONFLICT (user_id, file_path) DO NOTHING`,
+        [uid, item.file, item.raw]
+      );
+      continue;
+    }
+    if (row.shared_content == null) {
+      const current = String(row.content || "");
+      const sharedId = item.raw.match(/^id:\s*(.+)$/m)?.[1]?.trim();
+      const unmodified = current === item.raw;
+      const baseline = unmodified ? current : item.raw;
+      await pool.query(
+        `UPDATE knowledge_files SET shared_content = $3 WHERE user_id = $1 AND file_path = $2`,
+        [uid, item.file, baseline]
+      );
+      row.shared_content = baseline;
+    }
+    const customized = String(row.content || "") !== String(row.shared_content || "");
+    if (customized) {
+      if (String(row.shared_content || "") !== item.raw) {
+        await pool.query(
+          `UPDATE knowledge_files SET shared_content = $3, updated_at = NOW() WHERE user_id = $1 AND file_path = $2`,
+          [uid, item.file, item.raw]
+        );
+      }
+      continue;
+    }
+    if (String(row.content || "") !== item.raw) {
+      await pool.query(
+        `UPDATE knowledge_files SET content = $3, shared_content = $3, updated_at = NOW() WHERE user_id = $1 AND file_path = $2`,
+        [uid, item.file, item.raw]
+      );
+    }
   }
 }
 
@@ -198,7 +215,7 @@ export async function loadUserKnowledgeFiles(pool, userId, hidden = [], { seed =
   if (!pool) throw new Error("pool required");
   const uid = normalizeUserId(userId);
   if (seed) await seedUserKnowledge(pool, uid, hidden);
-  await refreshSharedKnowledge(pool, uid);
+  await refreshSharedKnowledge(pool, uid, hidden);
   const res = await pool.query(
     "SELECT file_path, content FROM knowledge_files WHERE user_id = $1 ORDER BY file_path ASC",
     [uid]
@@ -206,14 +223,14 @@ export async function loadUserKnowledgeFiles(pool, userId, hidden = [], { seed =
   const skip = new Set(
     (Array.isArray(hidden) ? hidden : []).map((item) => String(item || "").trim())
   );
+  const tombstones = await tombstonesOf(pool, uid);
   return res.rows
     .map((row) => ({ file: row.file_path, raw: row.content }))
-    .filter((item) => !skip.has(item.file))
+    .filter((item) => !skip.has(item.file) && !tombstones.has(item.file))
     .sort((a, b) => a.file.localeCompare(b.file, "zh"));
 }
 
 export async function loadUserKnowledgeCards(pool, userId, hidden = [], options = {}) {
-  const { parseKnowledgeCard } = await loadParser();
   const files = await loadUserKnowledgeFiles(pool, userId, hidden, options);
   return files
     .filter((item) => !SKIP.has(path.basename(item.file)))
@@ -227,6 +244,12 @@ export async function deleteUserKnowledgeFile(pool, userId, file) {
   const rel = String(file || "").trim();
   if (!rel || rel.startsWith("notes/learned-")) return false;
   if (rel.includes("..") || path.isAbsolute(rel)) return false;
+  await pool.query(
+    `INSERT INTO knowledge_tombstones (user_id, file_path, deleted_at)
+     VALUES ($1, $2, NOW())
+     ON CONFLICT (user_id, file_path) DO NOTHING`,
+    [uid, rel]
+  );
   const res = await pool.query(
     "DELETE FROM knowledge_files WHERE user_id = $1 AND file_path = $2",
     [uid, rel]

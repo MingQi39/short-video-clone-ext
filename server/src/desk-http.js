@@ -1,32 +1,11 @@
 import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
-import { access } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-async function loadShared(name) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.resolve(here, "../../shared", name),
-    path.resolve(here, "../shared", name),
-  ];
-  for (const file of candidates) {
-    try {
-      await access(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error(`找不到 shared/${name}`);
-}
-
-const desk = await loadShared("desk-plan.js");
-const knowledge = await loadShared("knowledge.js");
-const experience = await loadShared("experience.js");
-const exemplars = await loadShared("exemplars.js");
-const reviewMod = await loadShared("post-review.js");
-const llm = await loadShared("llm.js");
-const providers = await loadShared("providers.js");
+import { createDeskPlan } from "../../shared/desk-plan.js";
+import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief, assembleGenerationContext } from "../../shared/knowledge.js";
+import { analysesAsCards } from "../../shared/experience.js";
+import { voiceStyleBlock } from "../../shared/exemplars.js";
+import { postLessonBlock } from "../../shared/post-review.js";
+import { chatCompletions } from "../../shared/llm.js";
+import { resolveApiBaseUrl } from "../../shared/providers.js";
 
 export async function runDeskFromBody({ body, settings, complete, llmStore }) {
   const first = await runDeskOnce({ body, settings, complete, llmStore });
@@ -48,7 +27,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
   let run = complete;
   const pendingCache = [];
   if (!run) {
-    const apiBaseUrl = providers.resolveApiBaseUrl(prefs);
+    const apiBaseUrl = resolveApiBaseUrl(prefs);
     const apiKey = String(prefs.apiKey || "").trim();
     const model = String(prefs.model || "").trim();
     if (!apiBaseUrl || !apiKey || !model) {
@@ -67,7 +46,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
         }
       : null;
     run = (messages) =>
-      llm.chatCompletions({
+      chatCompletions({
         apiBaseUrl,
         apiKey,
         model,
@@ -88,27 +67,32 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
         : body?.knowledgeUserId
           ? await loadUserKnowledgeCards(body.knowledgePool, body.knowledgeUserId, body?.hiddenKnowledge)
           : await loadKnowledgeCards();
-      knowledge.assertRetrievableCards(allCards);
-      const learned = experience.analysesAsCards(body?.analyses, { category });
+      assertRetrievableCards(allCards);
+      const learned = analysesAsCards(body?.analyses, { category });
       const pool = allCards.concat(learned);
-      knowledge.assertRetrievableCards(pool);
-      const retrieved = knowledge.retrieveKnowledge(pool, { category, input: { ...body, category } });
-      const selected = retrieved.selected.filter((card) => !hidden.has(card.file));
-      known = knowledge.buildKnowledgeBrief(selected);
+      assertRetrievableCards(pool);
+      const retrieved = retrieveKnowledge(pool, { category, input: { ...body, category } });
+      const selected = (retrieved.injected || retrieved.selected).filter((card) => !hidden.has(card.file));
+      known = buildKnowledgeBrief(selected);
       knowledgeCards = selected;
     }
-    const style = exemplars.voiceStyleBlock({
+    const style = voiceStyleBlock({
       styles: body?.voiceStyles,
       category,
       form: body?.form,
     });
-    const lessons = reviewMod.postLessonBlock({
+    const lessons = postLessonBlock({
       lessons: body?.postLessons,
       category,
     });
-    if (style) known = [style, known].filter(Boolean).join("\n\n");
-    if (lessons) known = [lessons, known].filter(Boolean).join("\n\n");
-    const result = await desk.createDeskPlan({
+    const assembled = assembleGenerationContext({
+      knowledgeCards,
+      style,
+      lessons,
+    });
+    if (assembled.brief) known = assembled.brief;
+    if (assembled.injected.length) knowledgeCards = assembled.injected;
+    const result = await createDeskPlan({
       category,
       name: body?.name,
       sellingPoint: body?.sellingPoint,

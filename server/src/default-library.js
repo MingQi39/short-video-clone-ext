@@ -12,15 +12,18 @@ export function ownKnowledgeFiles(files, defaultFiles, { viewerIsDefault = false
 }
 
 export function mergeLibraryCards(defaultCards, ownCards) {
-  const out = [];
-  const seen = new Set();
-  for (const card of [...(Array.isArray(defaultCards) ? defaultCards : []), ...(Array.isArray(ownCards) ? ownCards : [])]) {
-    const key = String(card?.file || card?.id || card?.title || "");
-    if (!card?.title || seen.has(key)) continue;
-    seen.add(key);
-    out.push(card);
+  const map = new Map();
+  for (const card of Array.isArray(defaultCards) ? defaultCards : []) {
+    const key = String(card?.logicalId || card?.file || card?.id || card?.title || "");
+    if (!card?.title || !key) continue;
+    map.set(key, card);
   }
-  return out;
+  for (const card of Array.isArray(ownCards) ? ownCards : []) {
+    const key = String(card?.logicalId || card?.file || card?.id || card?.title || "");
+    if (!card?.title || !key) continue;
+    map.set(key, card);
+  }
+  return [...map.values()];
 }
 
 export function mergeExemplars(defaultList, ownList) {

@@ -1,6 +1,7 @@
 ---
 id: snack-desk
 layer: structure
+slot: body
 enforcement: preferred
 niche: [零食]
 tasks: [generate, rewrite]

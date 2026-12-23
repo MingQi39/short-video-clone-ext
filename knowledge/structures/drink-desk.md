@@ -1,6 +1,7 @@
 ---
 id: drink-desk
 layer: structure
+slot: body
 enforcement: preferred
 niche: [饮品]
 tasks: [generate, rewrite]

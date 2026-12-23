@@ -16,7 +16,7 @@ import { runScriptAnalysis } from "./script-http.js";
 import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
 import { runPostReview, runPostCompare } from "./post-review-http.js";
 import { runAsrFromBody } from "./asr-http.js";
-import { cardsFromKnowledgeFiles, deleteUserKnowledgeFile, loadUserKnowledgeCards, loadUserKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
+import { cardsFromKnowledgeFiles, deleteUserKnowledgeFile, listUserKnowledgeTombstones, loadUserKnowledgeCards, loadUserKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
 import {
   DEFAULT_LIBRARY_USERNAME,
   mergeExemplars,
@@ -24,25 +24,9 @@ import {
   mergeLibraryCards,
   ownKnowledgeFiles,
 } from "./default-library.js";
-import { access } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-
-async function loadShared(name) {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [path.resolve(here, "../../shared", name), path.resolve(here, "../shared", name)];
-  for (const file of candidates) {
-    try {
-      await access(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库在上两级，Docker 镜像在上一级 */
-    }
-  }
-  throw new Error("找不到 shared/" + name);
-}
-
-const { mergeDeskPlansByProduct } = await loadShared("desk-plan.js");
+import { mergeDeskPlansByProduct } from "../../shared/desk-plan.js";
+import { analysesAsCards } from "../../shared/experience.js";
+import { serializeKnowledgeCard } from "../../shared/knowledge.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const SYNC_TOKEN = String(process.env.SYNC_TOKEN || "").trim();
@@ -104,23 +88,6 @@ function asrForUser(userId) {
 await userStore.ensureSeedUser({ username: DEFAULT_USERNAME, password: DEFAULT_PASSWORD });
 const seedUser = await userStore.authenticate(DEFAULT_USERNAME, DEFAULT_PASSWORD);
 
-async function loadExperienceModule() {
-  const { pathToFileURL } = await import("node:url");
-  const { access } = await import("node:fs/promises");
-  const path = await import("node:path");
-  const { fileURLToPath } = await import("node:url");
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  for (const file of [path.resolve(here, "../../shared/experience.js"), path.resolve(here, "../shared/experience.js")]) {
-    try {
-      await access(file);
-      return import(pathToFileURL(file).href);
-    } catch {
-      /* 本地仓库和镜像的 shared 位置不同 */
-    }
-  }
-  throw new Error("找不到 shared/experience.js");
-}
-
 function hiddenOf(payload) {
   return Array.isArray(payload?.hiddenKnowledge) ? payload.hiddenKnowledge : [];
 }
@@ -165,12 +132,14 @@ async function generationKnowledge(auth) {
   const base = defaults ? await accountLibrary(defaults.id, { seed: true }) : own;
   const ownFiles = ownKnowledgeFiles(own.files, base.files, { viewerIsDefault: Boolean(viewerIsDefault) });
   const ownCards = own.cards.filter((card) => ownFiles.some((item) => item.file === card.file));
-  const cards = mergeLibraryCards(base.cards, ownCards);
+  const hidden = new Set(hiddenOf(own.payload));
+  const tombstones = viewerIsDefault ? [] : await listUserKnowledgeTombstones(pool, auth.userId);
+  for (const file of tombstones) hidden.add(file);
+  const cards = mergeLibraryCards(base.cards, ownCards).filter((card) => !hidden.has(card.file));
   const analyses = mergeExperiences(base.payload.experiences, own.payload.experiences, [
     ...removedOf(base.payload),
     ...removedOf(own.payload),
   ]);
-  const { analysesAsCards } = await loadExperienceModule();
   const learnedCards = analysesAsCards(analyses, { limit: 8 });
   const titles = new Set(cards.map((card) => card.title));
   return {
@@ -245,7 +214,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
     const pathName = url.pathname.replace(/\/+$/, "") || "/";
 
-    if (req.method === "GET" && (pathName === "/health" || pathName === "/")) {
+    if (req.method === "GET" && pathName === "/health") {
       let dbOk = false;
       try {
         await pool.query("SELECT 1");
@@ -256,7 +225,7 @@ const server = http.createServer(async (req, res) => {
       sendJson(res, dbOk ? 200 : 503, {
         ok: dbOk,
         service: "desk-shoot",
-        app: "/app",
+        app: "/",
         storage: "postgres",
         ts: Date.now(),
       });
@@ -380,25 +349,7 @@ const server = http.createServer(async (req, res) => {
       const shown = forGenerate ? await generationKnowledge(auth) : await ownKnowledge(auth);
       sendJson(res, 200, {
         ok: true,
-        cards: shown.cards.map((card) => ({
-          id: card.id,
-          title: card.title,
-          layer: card.layer,
-          niche: card.niche,
-          topics: Array.isArray(card.topics) ? card.topics : [],
-          aliases: Array.isArray(card.aliases) ? card.aliases : [],
-          tasks: Array.isArray(card.tasks) ? card.tasks : [],
-          enforcement: card.enforcement || "",
-          inject: card.inject || "",
-          conflictGroup: card.conflictGroup || "",
-          priority: Number(card.priority) || 0,
-          summary: card.summary || "",
-          status: card.status || "confirmed",
-          source: card.source || "",
-          sourceType: card.sourceType || "",
-          file: card.file,
-          body: card.body,
-        })),
+        cards: shown.cards.map((card) => serializeKnowledgeCard(card)),
         files: shown.files.map((item) => ({ file: item.file, raw: item.raw })),
         ...(forGenerate ? { voiceStyles: shown.voiceStyles || {} } : {}),
       });
@@ -766,5 +717,5 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, "0.0.0.0", () => {
-  console.log(`[sync-server] listening on :${PORT} data=${DATA_DIR} db=postgres auth=user-login web=/app`);
+  console.log(`[sync-server] listening on :${PORT} data=${DATA_DIR} db=postgres auth=user-login web=/`);
 });

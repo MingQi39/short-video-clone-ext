@@ -6,6 +6,8 @@ niche: [零食, 饮品]
 tasks: [rewrite]
 topics: [洗稿]
 aliases: [改写, 仿写]
+activation:
+  mode: always
 status: confirmed
 source: 用户笔记
 ---

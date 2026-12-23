@@ -7,6 +7,11 @@ tasks: [generate, rewrite]
 topics: [低价, 随拍, 超预期]
 conflict_group: opening
 priority: 40
+intents: [opening.casual_surprise]
+activation:
+  mode: explicit_only
+  require_any:
+    - opening.casual_surprise
 status: confirmed
 source: 博主讲的写脚本规律
 ---
