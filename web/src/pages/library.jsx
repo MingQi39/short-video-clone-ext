@@ -7,7 +7,6 @@ import {
   displayTopics,
   mergeExemplars,
   updateExemplarPublishMeta,
-  voiceStylePlan,
 } from "../../../shared/exemplars.js";
 
 export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, whenSnapshot, notify }) {
@@ -24,16 +23,9 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState("");
   const exemplars = Array.isArray(snapshot?.payload?.exemplars) ? snapshot.payload.exemplars : [];
-  const voiceStyles = snapshot?.payload?.voiceStyles && typeof snapshot.payload.voiceStyles === "object" ? snapshot.payload.voiceStyles : {};
   const visibleExemplars = exemplars.filter((item) => item.category === track);
-  const current = selectedScript(open, exemplars, voiceStyles);
+  const current = selectedScript(open, exemplars);
   const exemplarIds = visibleExemplars.map((item) => `exemplar:${item.id}`);
-  const libraryChanged = ["零食", "饮品"].some((item) => voiceStylePlan({
-    form: "voice",
-    category: item,
-    exemplars,
-    voiceStyles,
-  }).action !== "keep");
 
   const pasteBox = useRef(null);
 
@@ -119,7 +111,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       setRecognizeNote("");
       setPasting(false);
       setOpen(nextExemplars[0]?.id ? `exemplar:${nextExemplars[0].id}` : "");
-      setNote("已保存。下次生成口播时会按最新脚本库重收写法。");
+      setNote("已保存。下次生成会从脚本库里随机抽一条来模仿改写。");
       notify?.("已保存");
     } catch (error) {
       setNote(error.message || "没存上");
@@ -139,7 +131,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       const nextExemplars = (Array.isArray(base.exemplars) ? base.exemplars : []).filter((item) => item.id !== id);
       await saveLibrary(currentSnap, { exemplars: nextExemplars });
       setOpen("");
-      setNote("已删除。下次生成口播时会按最新脚本库重收写法。");
+      setNote("已删除。下次生成会从剩下的脚本里随机抽一条来模仿改写。");
       notify?.("已删除");
     } catch (error) {
       setNote(error.message || "没删掉");
@@ -199,7 +191,6 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
             const next = event.target.value;
             setTrack(next);
             if (current?.kind === "exemplar" && current.category !== next) setOpen("");
-            if (current?.kind === "style" && current.category !== next) setOpen("");
           }}>
             <option value="零食">零食</option>
             <option value="饮品">饮品</option>
@@ -209,20 +200,8 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
           </button>
         </div>
         <p className="file-empty">
-          {!exemplars.length ? "把字幕贴进来。时间轴会去掉，只留口播。" : visibleExemplars.length ? `已有 ${visibleExemplars.length} 条` : `还没有${track}字幕`}
-          {libraryChanged ? " 脚本库有更新，下次生成口播时重收写法。" : ""}
+          {!exemplars.length ? "把字幕贴进来。时间轴会去掉，只留口播。" : visibleExemplars.length ? `已有 ${visibleExemplars.length} 条。生成时会随机抽一条来模仿改写。` : `还没有${track}字幕`}
         </p>
-        {["零食", "饮品"].filter((item) => item === track).map((item) => voiceStyles[item]?.text ? (
-          <button
-            key={item}
-            type="button"
-            className="file-row"
-            aria-current={open === `style:${item}` ? "true" : undefined}
-            onClick={() => setOpen(`style:${item}`)}
-          >
-            {item}写法
-          </button>
-        ) : null)}
         {visibleExemplars.map((item) => (
           <button
             key={item.id}
@@ -333,7 +312,7 @@ function ScriptView({ doc, busy, onBack, onDelete, onPrev, onNext, onSaveMeta })
             }}
           >
             <h2 className="section-title">发布信息</h2>
-            <p className="hint">选填。没有可留空，以后再补。收写法时带上的会一起分析。</p>
+            <p className="hint">选填。没有可留空，以后再补。生成时如果抽到这条，会参考这些发布写法。</p>
             <label className="field">
               标题
               <input value={postTitle} maxLength={80} onChange={(event) => setPostTitle(event.target.value)} />
@@ -354,7 +333,7 @@ function ScriptView({ doc, busy, onBack, onDelete, onPrev, onNext, onSaveMeta })
   );
 }
 
-function selectedScript(open, exemplars, voiceStyles) {
+function selectedScript(open, exemplars) {
   const key = String(open || "");
   if (key.startsWith("exemplar:")) {
     const item = exemplars.find((entry) => entry.id === key.slice("exemplar:".length));
@@ -367,14 +346,8 @@ function selectedScript(open, exemplars, voiceStyles) {
       postTitle: item.postTitle || "",
       brief: item.brief || "",
       topics: item.topics || "",
-      lines: [`${item.category} · 原脚本留在库里，生成时不直接使用`, item.script],
+      lines: [`${item.category} · 生成时可能抽到这条来模仿改写`, item.script],
     };
-  }
-  if (key.startsWith("style:")) {
-    const item = key.slice("style:".length);
-    const text = String(voiceStyles?.[item]?.text || "").trim();
-    if (!text) return null;
-    return { kind: "style", category: item, title: `${item}写法`, lines: text.split("\n").filter((line) => line.trim()) };
   }
   return null;
 }

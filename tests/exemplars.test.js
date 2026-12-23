@@ -9,6 +9,8 @@ import {
   mergeExemplars,
   updateExemplarPublishMeta,
   parseVoiceStyle,
+  libraryImitationText,
+  pickLibraryScript,
   voiceStyleBlock,
   voiceStylePlan,
 } from "../shared/exemplars.js";
@@ -154,6 +156,31 @@ describe("exemplar publish meta", () => {
     assert.match(messages[1].content, /标题：酥饼干/);
     assert.match(messages[1].content, /简介：断面好看/);
     assert.match(messages[1].content, /发布：/);
+  });
+});
+
+describe("library imitation pick", () => {
+  it("picks one script from the same category", () => {
+    const library = [
+      { id: "drink-a", category: "饮品", title: "甲", script: "这一口清爽得不像话我还会再买" },
+      { id: "snack-a", category: "零食", title: "乙", script: "一掰开就掉渣咬一口还是酥的" },
+      { id: "drink-b", category: "饮品", title: "丙", script: "拆开才发现量这么足晚上冰一下" },
+    ];
+    assert.equal(pickLibraryScript({ exemplars: library, category: "饮品", random: () => 0 }).id, "drink-a");
+    assert.equal(pickLibraryScript({ exemplars: library, category: "饮品", random: () => 0.9 }).id, "drink-b");
+    assert.equal(pickLibraryScript({ exemplars: library, category: "零食", random: () => 0 }).id, "snack-a");
+    assert.equal(pickLibraryScript({ exemplars: [], category: "饮品" }), null);
+  });
+
+  it("asks the model to imitate the picked script without copying facts", () => {
+    const text = libraryImitationText({
+      script: "这一口清爽得不像话，我还会再买一罐～",
+      postTitle: "苹果汁",
+    }, { form: "voice" });
+    assert.match(text, /这次模仿的脚本/);
+    assert.match(text, /原句不要照抄/);
+    assert.match(text, /材料里没有就不要写进来/);
+    assert.match(text, /标题：苹果汁/);
   });
 });
 

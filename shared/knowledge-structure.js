@@ -53,7 +53,9 @@ export function renderStructureCard(card, { dropOpening = false } = {}) {
     return next
       .replace(/先讲这个价有多好/g, "")
       .replace(/接着说：，/g, "接着说：")
+      .replace(/开头先给一个停人的动作，配音按这次抽到的那条脚本起头。?/g, "")
       .replace(/开头先给一个停人的动作，配音按默认带货逻辑起头。?/g, "")
+      .replace(/配音按这次从脚本库抽到的那条模仿改写/g, "配音按这次选中的开头写法")
       .replace(/默认先讲价格有多好。?/g, "")
       .replace(/默认先讲价格。?/g, "")
       .replace(/\n{3,}/g, "\n\n")

@@ -13,7 +13,7 @@ import { runPickFromBody } from "./pick-http.js";
 import { runCaptionMetaFromBody } from "./caption-meta-http.js";
 import { runDeskFromBody } from "./desk-http.js";
 import { runScriptAnalysis } from "./script-http.js";
-import { refreshVoiceStyle, runVoiceStyle } from "./exemplar-http.js";
+import { runVoiceStyle } from "./exemplar-http.js";
 import { runPostReview, runPostCompare } from "./post-review-http.js";
 import { runAsrFromBody } from "./asr-http.js";
 import { cardsFromKnowledgeFiles, deleteUserKnowledgeFile, listUserKnowledgeTombstones, loadUserKnowledgeCards, loadUserKnowledgeFiles, withLearnedNotes } from "./knowledge-files.js";
@@ -523,40 +523,15 @@ const server = http.createServer(async (req, res) => {
       try {
         const payload = snap.payload || {};
         const generated = await generationKnowledge(auth);
-        const styleOwnerIsDefault = !generated.viewerIsDefault && generated.ownExemplarCount === 0;
-        const styleStore = styleOwnerIsDefault ? storeForUser(generated.defaultUserId) : store;
-        const styleSnap = styleOwnerIsDefault ? await styleStore.getSnapshot() : snap;
-        const stylePayload = styleSnap.payload || {};
-        const refreshed = await refreshVoiceStyle({
-          form: body?.form,
-          category: body?.category,
-          library: generated.exemplars,
-          voiceStyles: styleOwnerIsDefault ? stylePayload.voiceStyles : payload.voiceStyles,
-          settings: payload.settings || {},
-          llmStore,
-        });
-        if (refreshed.error) {
-          sendJson(res, refreshed.error.status, refreshed.error.json);
-          return;
-        }
-        let voiceStyles = refreshed.voiceStyles;
-        if (refreshed.changed) {
-          try {
-            await styleStore.putSnapshot({
-              expectedRevision: styleSnap.revision,
-              payload: { ...stylePayload, voiceStyles },
-            });
-          } catch (error) {
-            if (error?.code !== "CONFLICT") throw error;
-          }
-        }
         const out = await runDeskFromBody({
           body: {
             ...body,
             analyses: [],
             knowledgeCards: generated.cards,
             hiddenKnowledge: [],
-            voiceStyles,
+            exemplars: generated.exemplars,
+            exemplarScripts: (Array.isArray(generated.exemplars) ? generated.exemplars : []).map((item) => item?.script).filter(Boolean),
+            requireLibrary: true,
             postLessons: payload.postLessons || [],
           },
           settings: payload.settings || {},

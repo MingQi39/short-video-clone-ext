@@ -94,7 +94,7 @@ export const KNOWLEDGE_VERSIONS = {
   score: "score-v5",
   budget: "budget-v5",
   knowledge: "cards-v5",
-  template: "generate-v14",
+  template: "generate-v15",
 };
 
 export function runRetrievalAblation(options = {}) {

@@ -106,7 +106,7 @@ status: confirmed
       form: "show",
       knowledgeCards: drifted,
     }).map((item) => item.content).join("\n");
-    assert.match(prompt, /默认开头改成生活场景/);
+    assert.equal(prompt.includes("默认开头改成生活场景"), false);
     const retrieved = retrieveKnowledge(drifted, {
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },

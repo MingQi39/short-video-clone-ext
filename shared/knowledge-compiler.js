@@ -88,7 +88,7 @@ export function compileKnowledgeRelease(cards = [], { parseCard } = {}) {
   const releaseId = `knowledge-release-${contentHash(compiledRules.map((rule) => `${rule.logicalId}:${rule.sourceHash}:${rule.compiledHash}`).join("|") || "empty")}`;
   const manifest = {
     releaseId,
-    promptVersion: "generate-v14",
+    promptVersion: "generate-v15",
     injectedRules: compiledRules.map((rule) => ({
       logicalId: rule.logicalId,
       version: rule.sourceVersion,
@@ -130,7 +130,7 @@ export function verifyCompiledManifest(manifest, cards = []) {
     }
     const hash = contentHash(card.body);
     const versionOk = !rule.version || String(card.version || "") === String(rule.version);
-    const promptOk = !spec.promptVersion || spec.promptVersion === "generate-v14";
+    const promptOk = !spec.promptVersion || spec.promptVersion === "generate-v15";
     const compiledOk = !rule.compiledHash || rule.compiledHash === contentHash(compileRuleText(card));
     if (hash !== rule.contentHash || !versionOk || !promptOk || !compiledOk) {
       mismatched.push({

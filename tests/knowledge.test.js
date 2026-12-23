@@ -240,7 +240,7 @@ status: confirmed
     assert.ok(picked.includes("洗出一条能用的脚本"));
   });
 
-  it("keeps the sell formula out of retrieval when the prompt already injects it", async () => {
+  it("keeps the sell formula out of ordinary generation retrieval", async () => {
     const { loadKnowledgeCards } = await import("../server/src/knowledge-files.js");
     const cards = await loadKnowledgeCards();
     const picked = selectKnowledgeCards(cards, {

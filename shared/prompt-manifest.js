@@ -2,15 +2,8 @@ import { contentHash } from "./knowledge-eval.js";
 
 /** 生成提示词里已经编译进去的规则。检索跳过这些卡片前，必须核对版本和内容哈希。 */
 export const PROMPT_MANIFEST = {
-  promptVersion: "generate-v14",
-  injectedRules: [
-    {
-      logicalId: "sell-out-formula",
-      version: "2",
-      contentHash: "b264fb10",
-      overrideMode: "user_allowed",
-    },
-  ],
+  promptVersion: "generate-v15",
+  injectedRules: [],
 };
 
 export function verifyPromptManifest(manifest, cards = []) {

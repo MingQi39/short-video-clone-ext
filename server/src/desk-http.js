@@ -2,8 +2,6 @@ import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js
 import { createDeskPlan } from "../../shared/desk-plan.js";
 import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief, assembleGenerationContext, compileKnowledgeRelease } from "../../shared/knowledge.js";
 import { analysesAsCards } from "../../shared/experience.js";
-import { voiceStyleBlock } from "../../shared/exemplars.js";
-import { PROMPT_MANIFEST } from "../../shared/prompt-manifest.js";
 import { postLessonBlock } from "../../shared/post-review.js";
 import { chatCompletions } from "../../shared/llm.js";
 import { resolveApiBaseUrl } from "../../shared/providers.js";
@@ -79,18 +77,12 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
       knowledgeCards = selected;
       body = { ...body, knowledgeTrace: retrieved.trace, knowledgeRelease: release, knowledgeCompileCards: pool };
     }
-    const style = voiceStyleBlock({
-      styles: body?.voiceStyles,
-      category,
-      form: body?.form,
-    });
     const lessons = postLessonBlock({
       lessons: body?.postLessons,
       category,
     });
     const assembled = assembleGenerationContext({
       knowledgeCards,
-      style,
       lessons,
     });
     if (assembled.brief) known = assembled.brief;
@@ -113,7 +105,12 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
       knowledgeCompileCards: body?.knowledgeCompileCards,
       knowledgeRelease: body?.knowledgeRelease,
       knowledgeTrace: body?.knowledgeTrace,
-      exemplarScripts: Array.isArray(body?.exemplarScripts) ? body.exemplarScripts : [],
+      exemplars: Array.isArray(body?.exemplars) ? body.exemplars : [],
+      exemplarScripts: Array.isArray(body?.exemplarScripts)
+        ? body.exemplarScripts
+        : (Array.isArray(body?.exemplars) ? body.exemplars.map((item) => item?.script || item).filter(Boolean) : []),
+      requireLibrary: body?.requireLibrary === true,
+      random: typeof body?.random === "function" ? body.random : undefined,
       complete: run,
     });
     if (llmStore) {

@@ -74,8 +74,7 @@ applies_when: [节日]
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
     });
     assert.equal(result.injected.some((card) => card.id === "sell-out-formula"), false);
-    assert.equal(result.executionManifest.compiledRules.some((rule) => rule.logicalId === "sell-out-formula" && rule.enabled), true);
-    assert.equal(result.effectiveConstraints.occupiedGroups.includes("opening"), true);
+    assert.equal(result.executionManifest.compiledRules.some((rule) => rule.logicalId === "sell-out-formula"), false);
   });
 
   it("records a user override without dropping locked rules", async () => {
@@ -84,8 +83,8 @@ applies_when: [节日]
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥", extraPrompt: "开头按随拍写" },
     });
-    assert.equal(result.effectiveConstraints.overriddenRules.includes("sell-out-formula"), true);
-    assert.equal(result.trace.compiledRules.find((rule) => rule.logicalId === "sell-out-formula")?.enabled, false);
+    assert.equal(result.injected.some((card) => card.id === "low-price-surprise"), true);
+    assert.equal(result.trace.compiledRules.some((rule) => rule.logicalId === "sell-out-formula"), false);
   });
 
   it("classifies hard, conditional and soft gates separately", () => {
@@ -142,7 +141,7 @@ rules:
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
       promptManifest: {
         ...current.manifest,
-        injectedRules: current.manifest.injectedRules.map((rule) => ({ ...rule, contentHash: "deadbeef" })),
+        promptVersion: "generate-v1",
       },
     });
     assert.equal(stale.trace.promptManifest.ok, false);

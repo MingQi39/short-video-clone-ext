@@ -171,31 +171,25 @@ describe("compiled rule consistency", () => {
       knowledgeCompileCards: drifted,
       knowledgeRelease: current,
     }).map((item) => item.content).join("\n");
-    assert.match(prompt, /默认开头改成生活场景/);
-    assert.equal((prompt.match(/开头讲这个价有多好/g) || []).length, 1);
+    assert.equal(prompt.includes("默认开头改成生活场景"), false);
+    assert.equal(prompt.includes("开头讲这个价有多好"), false);
     const retrieved = retrieveKnowledge(drifted, {
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
       promptManifest: current.manifest,
     });
     assert.equal(retrieved.injected.some((card) => card.id === "sell-out-formula"), false);
-    assert.equal(retrieved.trace.promptManifest?.ok, false);
-    const rule = retrieved.trace.compiledRules.find((item) => item.logicalId === "sell-out-formula");
-    assert.equal(rule.compiled, true);
-    assert.equal(rule.enabled, true);
   });
 
-  it("marks a compiled opening rule disabled when the user overrides the opening", async () => {
+  it("does not compile the sell formula as a generation rule", async () => {
     const cards = await loadKnowledgeCards();
     const retrieved = retrieveKnowledge(cards, {
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥", extraPrompt: "开头按随拍写" },
       promptManifest: PROMPT_MANIFEST,
     });
-    const rule = retrieved.trace.compiledRules.find((item) => item.logicalId === "sell-out-formula");
-    assert.equal(rule.compiled, true);
-    assert.equal(rule.enabled, false);
-    assert.equal(rule.reason, "overridden_by_user");
+    assert.equal(retrieved.trace.compiledRules.some((item) => item.logicalId === "sell-out-formula"), false);
+    assert.equal(retrieved.injected.some((card) => card.id === "low-price-surprise"), true);
   });
 
   it("reuses a compiled snapshot when the card hashes have not changed", async () => {
@@ -716,6 +710,6 @@ concepts: [proof.before_after]
       },
     }).map((item) => item.content).join("\n");
     assert.equal(prompt.includes("旧模板规则：开头必须报价格"), false);
-    assert.match(prompt, /开头讲这个价有多好|先讲这个价有多好|这个价有多好/);
+    assert.equal(prompt.includes("开头讲这个价有多好"), false);
   });
 });

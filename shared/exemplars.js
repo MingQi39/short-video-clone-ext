@@ -1,5 +1,5 @@
 /**
- * 用户认定的优秀口播。原文留在快照里，生成时只带收出来的写法。
+ * 用户认定的优秀口播。原文留在快照里，生成时从本品类里随机抽一条来模仿改写。
  * 可选带上发布用的标题、简介、话题；没有就留空，不要猜。
  */
 
@@ -165,6 +165,40 @@ export function updateExemplarPublishMeta(list, id, patch = {}) {
 export function exemplarsIn(list, category) {
   const track = categoryOf(category);
   return (Array.isArray(list) ? list : []).filter((item) => item && item.category === track);
+}
+
+/** 生成用的脚本：对象或纯文本都可以。没写品类时，算进当前品类。 */
+export function libraryScripts(list, category) {
+  const track = categoryOf(category);
+  const out = [];
+  for (const [index, item] of (Array.isArray(list) ? list : []).entries()) {
+    if (typeof item === "string") {
+      const script = item.trim().slice(0, 2000);
+      if (script.length >= 8) out.push({ id: `script-${index}`, category: track, title: "未命名", script });
+      continue;
+    }
+    const script = String(item?.script || "").trim().slice(0, 2000);
+    if (script.length < 8) continue;
+    const itemCategory = categoryOf(item?.category);
+    if (track && itemCategory && itemCategory !== track) continue;
+    out.push({
+      id: String(item?.id || `script-${index}`),
+      category: itemCategory || track,
+      title: String(item?.title || "未命名").trim().slice(0, 40) || "未命名",
+      script,
+      ...normalizePublishMeta(item || {}),
+    });
+  }
+  return out;
+}
+
+/** 从本品类脚本库里随机抽一条。库是空的就返回空。 */
+export function pickLibraryScript({ exemplars, category, random = Math.random } = {}) {
+  const pool = libraryScripts(exemplars, category);
+  if (!pool.length) return null;
+  const roll = typeof random === "function" ? Number(random()) : Math.random();
+  const unit = Number.isFinite(roll) ? Math.min(0.999999, Math.max(0, roll)) : 0;
+  return pool[Math.floor(unit * pool.length)];
 }
 
 /** 同一批口播得到同一个指纹；标题、简介、话题变了也会变。顺序无关。 */
@@ -334,11 +368,36 @@ export function voiceStyleText(styles, category) {
   return String(card?.text || "").trim();
 }
 
-/** 口播+展示和只展示生成时都带上本品类的总结。原文不放进提示词。 */
+/** 旧的写法总结。生成已经改成直接模仿脚本库原文，这段不再塞进生成提示词。 */
 export function voiceStyleBlock({ styles, category, form } = {}) {
   const mode = String(form || "show").trim();
   if (mode !== "voice" && mode !== "show") return "";
   const text = voiceStyleText(styles, category);
   if (!text) return "";
   return `### 优秀口播写法\n${text}\n按骨架写。开头和收尾从上面几种里换着用，不要每次都用同一种。不要复述原话，也不要写进品牌和价格。如果上面有「发布」段，生成标题、简介、话题时一并参考；没有就按常识写，不要硬套。`;
+}
+
+/** 把抽中的脚本写进生成提示词。学结构和口气，事实换成当前产品。 */
+export function libraryImitationText(item, { form } = {}) {
+  const script = String(item?.script || "").trim();
+  if (!script) return "";
+  const meta = normalizePublishMeta(item || {});
+  const lines = [
+    "## 这次模仿的脚本",
+    "从脚本库里随机抽到下面这一条。学它怎么开头、中间怎么推进、结尾怎么收，以及口气和节奏。原句不要照抄，也不要只换两三个字。用新的说法重写，像同一个人换了一次嘴在说。",
+    script,
+  ];
+  if (meta.postTitle) lines.push(`标题：${meta.postTitle}`);
+  if (meta.brief) lines.push(`简介：${meta.brief}`);
+  if (meta.topics) lines.push(`话题：${meta.topics}`);
+  lines.push("事实只用上面这个产品的材料。这条脚本里的品名、价格、配料、功效、数量、活动，材料里没有就不要写进来。拆解过程不要写进输出。");
+  if (form === "show") {
+    lines.push("这是只展示。把这条脚本的意思收成画面上的展示文案，不要另写配音。");
+  } else {
+    lines.push("配音按这条脚本的顺序和口气往下说，画面负责证明，不要把镜头动作念出来。");
+  }
+  if (meta.postTitle || meta.brief || meta.topics) {
+    lines.push("发布信息可以参考这条脚本原来的标题、简介和话题写法，内容换成这个产品。");
+  }
+  return lines.join("\n");
 }

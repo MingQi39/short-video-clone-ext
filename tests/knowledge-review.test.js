@@ -510,10 +510,11 @@ describe("citations and restatement", () => {
 });
 
 describe("prompt manifest", () => {
-  it("skips a prompt-injected rule only when the template hash matches", async () => {
+  it("keeps the sell formula retrievable as a normal note", async () => {
     const cards = await loadKnowledgeCards();
     const formula = cards.find((card) => card.id === "sell-out-formula");
     assert.ok(formula);
+    assert.equal(formula.layer, "note");
     const ok = verifyPromptManifest(PROMPT_MANIFEST, [formula]);
     assert.equal(ok.ok, true);
     const skipped = retrieveKnowledge(cards, {
@@ -523,12 +524,20 @@ describe("prompt manifest", () => {
     });
     assert.equal(skipped.injected.some((card) => card.id === "sell-out-formula"), false);
 
+    const asked = retrieveKnowledge(cards, {
+      category: "零食",
+      query: "卖爆公式怎么写",
+      input: { category: "零食", name: "饼干", sellingPoint: "酥", extraPrompt: "按卖爆公式写" },
+      promptManifest: PROMPT_MANIFEST,
+    });
+    assert.equal(asked.injected.some((card) => card.id === "sell-out-formula"), true);
+
     const stale = retrieveKnowledge(cards, {
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
       promptManifest: {
         ...PROMPT_MANIFEST,
-        injectedRules: PROMPT_MANIFEST.injectedRules.map((rule) => ({ ...rule, contentHash: "deadbeef" })),
+        promptVersion: "generate-v1",
       },
     });
     assert.equal(stale.injected.some((card) => card.id === "sell-out-formula"), false);
@@ -625,7 +634,7 @@ describe("cross-check regressions", () => {
     assert.equal(result.injected.some((card) => card.id === "low-price-surprise"), true);
     const beats = result.injected.find((card) => card.id === "desk-beats");
     assert.ok(beats?.assembledBody);
-    assert.doesNotMatch(beats.assembledBody, /先讲这个价有多好/);
+    assert.doesNotMatch(beats.assembledBody, /抽到的那条脚本起头/);
   });
 
   it("does not let a stale formula card crowd out a requested suipai note", async () => {
@@ -635,7 +644,7 @@ describe("cross-check regressions", () => {
       input: { category: "零食", name: "饼干", sellingPoint: "酥", extraPrompt: "开头按随拍写" },
       promptManifest: {
         ...PROMPT_MANIFEST,
-        injectedRules: PROMPT_MANIFEST.injectedRules.map((rule) => ({ ...rule, contentHash: "deadbeef" })),
+        promptVersion: "generate-v1",
       },
     });
     assert.equal(result.injected.some((card) => card.id === "low-price-surprise"), true);
@@ -675,21 +684,14 @@ describe("cross-check regressions", () => {
     assert.equal(buildQueryPlan({ extraPrompt: "用很便宜买的开头" }).wantsSuipai, true);
   });
 
-  it("injects the sell formula on analyze because that prompt does not already contain it", async () => {
+  it("can retrieve the sell formula note when the query asks for it", async () => {
     const cards = await loadKnowledgeCards();
     const picked = retrieveKnowledge(cards, {
       category: "零食",
       task: "analyze",
-      query: "开头怎么写",
+      query: "卖爆公式怎么写",
     }).injected.map((card) => card.id);
     assert.equal(picked.includes("sell-out-formula"), true);
-    const withGenerateManifest = retrieveKnowledge(cards, {
-      category: "零食",
-      task: "analyze",
-      query: "开头怎么写",
-      promptManifest: PROMPT_MANIFEST,
-    }).injected.map((card) => card.id);
-    assert.equal(withGenerateManifest.includes("sell-out-formula"), true);
   });
 
   it("does not skip a prompt rule when the template version is stale", async () => {

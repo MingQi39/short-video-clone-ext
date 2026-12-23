@@ -213,15 +213,14 @@ describe("instruction field roles", () => {
 });
 
 describe("compiled rule source", () => {
-  it("compiles the sell formula from the knowledge card and keeps it out of retrieval", async () => {
+  it("keeps the sell formula as a knowledge note and out of ordinary generation", async () => {
     const cards = await loadKnowledgeCards();
+    const formula = cards.find((card) => card.id === "sell-out-formula");
+    assert.equal(formula.layer, "note");
+    assert.notEqual(formula.inject, "prompt");
     const release = compileKnowledgeRelease(cards);
     assert.equal(release.ok, true);
-    assert.ok(release.compiledRules.some((rule) => rule.logicalId === "sell-out-formula"));
-    const rule = release.compiledRules.find((item) => item.logicalId === "sell-out-formula");
-    assert.ok(rule.sourceHash);
-    assert.ok(rule.compiledHash);
-    assert.notEqual(rule.sourceHash, rule.compiledHash);
+    assert.equal(release.compiledRules.some((rule) => rule.logicalId === "sell-out-formula"), false);
     const prompt = buildDeskPlanMessages({
       category: "零食",
       name: "饼干",
@@ -230,8 +229,8 @@ describe("compiled rule source", () => {
       form: "voice",
       knowledgeCards: cards,
     }).map((item) => item.content).join("\n");
-    assert.match(prompt, /开头讲这个价有多好/);
-    assert.match(prompt, /这个价让人觉得便宜/);
+    assert.equal(prompt.includes("开头讲这个价有多好"), false);
+    assert.equal(prompt.includes("高优先级带货公式"), false);
     const retrieved = retrieveKnowledge(cards, {
       category: "零食",
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
@@ -240,7 +239,7 @@ describe("compiled rule source", () => {
     assert.equal(retrieved.injected.some((card) => card.id === "sell-out-formula"), false);
   });
 
-  it("does not inject a drifted formula card beside the compiled prompt rule", async () => {
+  it("does not force a drifted formula card into the generation prompt", async () => {
     const cards = await loadKnowledgeCards();
     const drifted = cards.map((card) => card.id === "sell-out-formula"
       ? { ...card, body: `${card.body}\n默认开头改成生活场景，不直接展示价格。`, version: "3" }
@@ -251,7 +250,6 @@ describe("compiled rule source", () => {
       promptManifest: PROMPT_MANIFEST,
     });
     assert.equal(retrieved.injected.some((card) => card.id === "sell-out-formula"), false);
-    assert.equal(retrieved.trace.promptManifest?.ok, false);
     const prompt = buildDeskPlanMessages({
       category: "零食",
       name: "饼干",
@@ -260,8 +258,8 @@ describe("compiled rule source", () => {
       form: "show",
       knowledgeCards: drifted,
     }).map((item) => item.content).join("\n");
-    assert.match(prompt, /默认开头改成生活场景/);
-    assert.equal((prompt.match(/开头讲这个价有多好/g) || []).length <= 1, true);
+    assert.equal(prompt.includes("默认开头改成生活场景"), false);
+    assert.equal(prompt.includes("开头讲这个价有多好"), false);
   });
 });
 
@@ -418,7 +416,7 @@ status: confirmed
     });
     const beats = result.injected.find((card) => card.id === "desk-beats");
     const rendered = `${beats?.assembledBody || beats?.body || ""}\n${result.brief}`;
-    assert.match(rendered, /先讲这个价有多好/);
+    assert.match(rendered, /抽到的那条/);
     const prompt = buildDeskPlanMessages({
       category: "零食",
       name: "饼干",
@@ -428,7 +426,7 @@ status: confirmed
       extraPrompt: "不要用随拍开头",
       knowledgeCards: cards,
     }).map((item) => item.content).join("\n");
-    assert.match(prompt, /开头讲这个价有多好/);
+    assert.equal(prompt.includes("开头讲这个价有多好"), false);
   });
 });
 
@@ -589,32 +587,18 @@ describe("retrieval ablation baseline", () => {
 });
 
 describe("compiled release snapshot", () => {
-  it("keeps a drifted formula from the compile pool when injected cards omit it", async () => {
+  it("still builds a prompt when the formula card is omitted", async () => {
     const cards = await loadKnowledgeCards();
-    const drifted = cards.map((card) => card.id === "sell-out-formula"
-      ? { ...card, body: `${card.body}\n默认开头改成生活场景，不直接展示价格。`, version: "3" }
-      : card);
     const prompt = buildDeskPlanMessages({
       category: "零食",
       name: "饼干",
       sellingPoint: "酥",
       durationSec: 15,
       form: "show",
-      knowledgeCards: drifted.filter((card) => card.id !== "sell-out-formula"),
-      knowledgeCompileCards: drifted,
-    }).map((item) => item.content).join("\n");
-    assert.match(prompt, /默认开头改成生活场景/);
-  });
-
-  it("fails instead of restoring the default formula when the compile pool hid that card", async () => {
-    const cards = await loadKnowledgeCards();
-    assert.throws(() => buildDeskPlanMessages({
-      category: "零食",
-      name: "饼干",
-      sellingPoint: "酥",
-      durationSec: 15,
-      form: "show",
+      knowledgeCards: cards.filter((card) => card.id !== "sell-out-formula"),
       knowledgeCompileCards: cards.filter((card) => card.id !== "sell-out-formula"),
-    }), /强制规则/);
+    }).map((item) => item.content).join("\n");
+    assert.match(prompt, /饼干/);
+    assert.equal(prompt.includes("高优先级带货公式"), false);
   });
 });

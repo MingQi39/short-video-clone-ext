@@ -1,12 +1,11 @@
-import { displayTopics } from "./exemplars.js";
+import { displayTopics, libraryImitationText, libraryScripts, pickLibraryScript } from "./exemplars.js";
 /**
  * 零食、饮品桌拍：画面脚本和封面。
  * 只展示时 1 到 3 句展示文案全程贴着。口播时人在说感受，画面负责证明。
  */
 
-import { auditCitations, buildQueryPlan, citationLabel, compileKnowledgeRelease, contentHash, defaultKnowledgeCards, detectRestatement, evaluateKnowledgeUse, parseCitations, parseCitationsRaw, parseIntentInstructions, resolveCitations } from "./knowledge.js";
+import { auditCitations, buildQueryPlan, citationLabel, detectRestatement, evaluateKnowledgeUse, parseCitations, parseCitationsRaw, parseIntentInstructions, resolveCitations } from "./knowledge.js";
 import { PROMPT_MANIFEST } from "./prompt-manifest.js";
-import { verifyCompiledManifest } from "./knowledge-compiler.js";
 
 export { PROMPT_MANIFEST };
 
@@ -467,13 +466,13 @@ function voiceShotOrder(desk) {
   if (desk.shots?.length) {
     return `${customShotList(desk)}
 画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。
-配音跟着这些镜头往下说，连成一条。说什么按下面的带货公式，不要为了套「发现、回购、叫人试」而改镜头。`;
+配音跟着这些镜头往下说，连成一条。说什么按这次模仿的脚本，不要为了套「发现、回购、叫人试」而改镜头。`;
   }
   const drink = desk.category === "饮品";
   const open = drink ? "拉开、倒出，或罐口、瓶口冒泡" : "撕开、拉丝或掉渣";
   const taste = drink ? "沿杯壁倒入，液面升起、气泡或杯壁水珠" : "断面、颗粒，或咬下一口";
   const hold = drink ? "手扶这一罐、这一袋或整箱" : "手持这一包";
-  const shared = "画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。配音连成一条，说什么只按下面的带货公式。";
+  const shared = "画面证明配音，配音不要把这一镜的动作再念一遍。不要写人脸、出镜、对镜头说话。手可以入画。配音连成一条，说什么按这次模仿的脚本。";
   const sec = desk.durationSec;
   if (sec <= 18) {
     return `写 4 段，时间铺满 ${sec} 秒。${shared}
@@ -596,7 +595,7 @@ function revisionBlock(desk) {
 ## 这次要改的
 下面是用户对当前这一版的修改要求。只改要求里说到的地方。要求里没提到的${kept}，尽量保留原来的写法，不要整条换成另一种说法。
 ${note}
-用户要求和带货公式冲突时，以用户这次的要求为准。没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
+用户要求和模仿的脚本冲突时，以用户这次的要求为准。没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
   }
   return `
 ## 这次重写
@@ -867,104 +866,62 @@ function writingRequestBlock(desk) {
   }).join("");
   return `## 这次的写法要求
 ${note}
-这段是用户对这条脚本怎么写的要求。和下面的带货公式冲突时，按这段要求写，不要改回去。${order}`;
+这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}`;
 }
 
-/**
- * 高优先级带货公式。写进提示词的是三段结构逻辑，不是某一句原话。
- * 首次生成、重新生成、只展示、基于历史版本，以及改字数、改分镜时间的重试都带上。
- * 不依赖知识库按话题检索。
- */
-function compiledFormulaText(desk) {
-  const release = desk?.knowledgeRelease;
-  let text = String(release?.promptFragments?.["sell-out-formula"] || "").trim();
-  if (!text) fail("缺少可用的强制规则快照", "BAD_KNOWLEDGE");
-  const openingForbidden = parseIntentInstructions({ requirements: [userWritingRequest(desk)] })
-    .some((item) => item.intent === "opening.price" && item.mode === "forbidden");
-  if (userOverridesOpening(desk) || wantsSuipaiOpening(desk) || suipaiOpeningMode(desk) === "preferred" || openingForbidden) {
-    text = text.replace(/开头讲这个价有多好[\s\S]*?(?=\n\n|$)/, "开头按用户这次写的要求，不要再用默认的价格开头。");
+function libraryPool(input = {}) {
+  if (Array.isArray(input.exemplars)) return input.exemplars;
+  if (Array.isArray(input.libraryScripts)) return input.libraryScripts;
+  if (Array.isArray(input.exemplarScripts)) return input.exemplarScripts;
+  return [];
+}
+
+function needsLibraryImitation(desk) {
+  if (String(desk?.sourceScript || "").trim()) return false;
+  if (editingPrevious(desk)) return false;
+  return true;
+}
+
+function attachLibraryImitation(desk, input = {}) {
+  const pool = libraryPool(input);
+  desk.libraryScripts = libraryScripts(pool, desk.category);
+  if (!needsLibraryImitation(desk)) {
+    desk.imitation = null;
+    return desk;
   }
-  return text;
+  if (input.imitation?.script) {
+    desk.imitation = input.imitation;
+    return desk;
+  }
+  desk.imitation = pickLibraryScript({
+    exemplars: pool,
+    category: desk.category,
+    random: typeof input.random === "function" ? input.random : Math.random,
+  });
+  return desk;
 }
 
-function sellingFormulaBlock(desk) {
+function writingGuideBlock(desk) {
   if (desk.sourceScript) {
     return `## 这次按用户贴的脚本改写
 开头、中间、结尾按「要改写的脚本」的顺序和意思走，说法另写。不要改成别的开头，也不要为了套别的顺序重排。凑时长时也保持这条脚本的顺序和意思。`;
   }
-  let compiled = compiledFormulaText(desk);
-  if (userOverridesOpening(desk) || wantsSuipaiOpening(desk) || suipaiOpeningMode(desk) === "preferred") {
-    compiled = compiled.replace(/开头讲这个价有多好[^\n]*/g, "开头按用户这次写的要求，不要再用默认的价格开头。");
-  }
-  const show = desk.form !== "voice";
-  const editing = editingPrevious(desk);
   const opening = wantsSuipaiOpening(desk)
-    ? "用户这次明确要随拍的开头（低价买来，加上超预期的结果）。只有这一次，开头按用户这次写的随拍开头。中间和结尾仍按下面的逻辑，说法另写。"
+    ? "用户这次明确要随拍的开头（低价买来，加上超预期的结果）。只有这一次，开头按用户这次写的随拍开头。中间和结尾仍按抽到的脚本往下走，说法另写。"
     : suipaiOpeningMode(desk) === "preferred"
-      ? "用户这次倾向随拍开头。可以按低价买来加超预期的结果来写开头，但不要写成用户强制要求。中间和结尾仍按下面的逻辑，说法另写。"
-    : userOverridesOpening(desk)
-      ? "用户这次写了第一句、第几句、开头或先后顺序。开头和顺序按用户这次写的要求。用户要求第一句短、不要逗号，把某句放到前面，或把某句放在第几句、后面接着说什么时，以用户这次写的为准。没写到的部分仍按下面的逻辑，不要写回同一句原话。"
-      : editing
-        ? "用户这次是在改上一版。只改要求里说到的地方，没提到的开头和句子保留，不要为了套下面的逻辑改写法。"
+      ? "用户这次倾向随拍开头。可以按低价买来加超预期的结果来写开头，但不要写成用户强制要求。其余仍按抽到的脚本模仿改写。"
+      : userOverridesOpening(desk)
+        ? "用户这次写了第一句、第几句、开头或先后顺序。开头和顺序按用户这次写的要求。没写到的部分仍按抽到的脚本模仿改写。"
         : "";
-  const showBudget = show ? showCopyBudget(desk) : null;
-  const where = show
-    ? showBudget
-      ? "只展示没有配音。全程文案写 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "。只数汉字和数字，标点不算。字数以用户这次写的为准，公式里的意思能放进这些字就放，放不下就收短，不要超出字数。不要收成产品短名称。"
-      : editing
-        ? "只展示没有配音。只改全程文案里用户点到的地方，没点到的句子保留。全程文案仍是 1 到 3 句描述商品，不要收成产品短名称。"
-        : "只展示没有配音。全程文案写 1 到 3 句，按编译后的带货公式过一遍。说法每次换。这不是封面，不要写成产品短名称。"
-    : editing
-      ? "改配音里用户点到的地方。没点到的句子保留，画面顺序也不要为了公式重排。"
-      : "这套逻辑写进配音，从开头到结尾按这个顺序走。画面按上面的镜头拍，配音接着上一段说，不要改去念镜头动作。每条换说法、换句式。";
-  const lead = editing
-    ? "高优先级指的是这套结构逻辑优先，不是把某一句原话或同一种句式每次都写进去。它的优先级高于其他写法。这次是在改上一版：要求里说到的按用户的要求，没说到的句子保留。不要再套「怎么发现的、好不好吃、还会不会买、叫人试」。"
-    : "高优先级指的是这套结构逻辑优先，不是把某一句原话或同一种句式每次都写进去。它的优先级高于其他写法。不要再套「怎么发现的、好不好吃、还会不会买、叫人试」这套旧顺序。只有用户在这次修改要求里明确要随拍开头，或明确要求改第一句、开头、逗号或先后顺序时，要求里说到的按用户的要求，没说到的部分仍按这套逻辑。原话和句式每次都要换。";
-  const tail = userOverridesOpening(desk)
-    ? "用户这次已经要求改开头或顺序，凑字数、凑时长或改分镜时间时，也不要把开头改回用户没要求的那句，也不要把用户要求放到前面的内容再挪回去。"
-    : editing
-      ? "凑字数、凑时长或改分镜时间时，也不要改写用户没要求动的句子。"
-      : "为了凑字数、凑时长或改分镜时间，也不要丢掉开头、中间、结尾这三段的意思和顺序。说法可以换，顺序不要打乱。";
-  return `## 高优先级带货公式
-${lead}
-${opening}
-${compiled}
-别人的成片只学这三段怎么接，不要把别人的原话、句式和品名写进来。
-${where}
-${tail}`;
-}
-
-function attachKnowledgeRelease(desk, input = {}) {
-  const compilePool = Array.isArray(input.knowledgeCompileCards) ? input.knowledgeCompileCards : null;
-  const incoming = Array.isArray(input.knowledgeCards) ? input.knowledgeCards : [];
-  const cards = compilePool
-    ? compilePool
-    : incoming.some((card) => (card.logicalId || card.id) === "sell-out-formula")
-      ? incoming
-      : defaultKnowledgeCards();
-  if (input.knowledgeRelease) {
-    if (!input.knowledgeRelease?.promptFragments?.["sell-out-formula"]) {
-      fail("缺少可用的强制规则快照", "BAD_KNOWLEDGE");
-    }
-    const formula = cards.find((card) => (card.logicalId || card.id) === "sell-out-formula");
-    const snapshot = (input.knowledgeRelease.compiledRules || []).find((rule) => rule.logicalId === "sell-out-formula");
-    const manifestOk = input.knowledgeRelease.manifest
-      ? verifyCompiledManifest(input.knowledgeRelease.manifest, cards).ok
-      : Boolean(snapshot && formula && snapshot.sourceHash === contentHash(formula.body));
-    const current = compileKnowledgeRelease(cards);
-    const fragmentOk = current.promptFragments?.["sell-out-formula"] === input.knowledgeRelease.promptFragments?.["sell-out-formula"];
-    const compiledOk = !snapshot?.compiledHash || snapshot.compiledHash === current.compiledRules.find((rule) => rule.logicalId === "sell-out-formula")?.compiledHash;
-    if (manifestOk && snapshot && formula && snapshot.sourceHash === contentHash(formula.body) && fragmentOk && compiledOk) {
-      desk.knowledgeRelease = input.knowledgeRelease;
-      return desk;
-    }
+  if (editingPrevious(desk)) {
+    return [`## 这次在上一版上改
+只改用户点到的地方。没点到的开头、句子和顺序保留，不要整条换成另一种说法，也不要改去套固定公式。`, opening].filter(Boolean).join("\n");
   }
-  const release = compileKnowledgeRelease(cards);
-  if (!release?.ok || !release?.promptFragments?.["sell-out-formula"]) {
-    fail("缺少可用的强制规则快照", "BAD_KNOWLEDGE");
+  const imitation = libraryImitationText(desk.imitation, { form: desk.form });
+  if (!imitation) {
+    return opening ? `## 这次的开头\n${opening}` : "";
   }
-  desk.knowledgeRelease = release;
-  return desk;
+  return [imitation, opening].filter(Boolean).join("\n");
 }
 
 function showCopyRule(desk) {
@@ -1000,7 +957,7 @@ function withReferences(messages, knowledge) {
 }
 
 export function buildDeskPlanMessages(input) {
-  const desk = attachKnowledgeRelease(normalizeDeskInput(input), input);
+  const desk = attachLibraryImitation(normalizeDeskInput(input), input);
   const messages = desk.form === "voice" ? voiceMessages(desk) : showMessages(desk);
   const withKnown = withReferences(messages, input?.knowledge);
   if (desk.form !== "voice") {
@@ -1034,7 +991,7 @@ ${revisionBlock(desk)}
 ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
 
-${sellingFormulaBlock(desk)}
+${writingGuideBlock(desk)}
 发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
@@ -1079,7 +1036,7 @@ ${voiceShotOrder(desk)}
 
 字幕颜色也写进每一段配音和全文，给剪字幕的人看哪里要换颜色。没包起来的是白字。只用这两种：{黄}价格、数量、规格、卖点词{/黄}，{红}反差、否定、最想让人记住的那一下{/红}。只包短词，不要整句涂色，每句最多两处，一条里黄和红都要有。标记不念出来，不算字。全文里某几个字是什么颜色，对应那一段配音里也是同样的颜色。标题、简介不要加这些标记。
 
-配音一段接一段，连起来是一条，不要每镜各讲各的。说的顺序只按下面的带货公式。${revisionNote(desk) ? "用户在「这次要改的」里如果要求挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套公式把那句放回去。" : ""}
+配音一段接一段，连起来是一条，不要每镜各讲各的。说的顺序按这次模仿的脚本。${revisionNote(desk) ? "用户在「这次要改的」里如果要求挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套原来的顺序把那句放回去。" : ""}
 
 不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
 
@@ -1091,7 +1048,7 @@ ${revisionBlock(desk)}
 ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
 
-${sellingFormulaBlock(desk)}
+${writingGuideBlock(desk)}
 发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
@@ -1387,7 +1344,7 @@ function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
       : desk.sourceScript
         ? "全程文案按贴来的脚本改写，写成 1 到 3 句，不要收成产品短名称。发布、合规照原样保留。"
         : "全程文案保持 1 到 3 句描述商品，不要收成产品短名称。发布、合规照原样保留。";
-  lines.push(voiceNote, keepCopy + "\n\n" + writingRequestBlock(desk) + "\n\n" + sellingFormulaBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
+  lines.push(voiceNote, keepCopy + "\n\n" + writingRequestBlock(desk) + "\n\n" + writingGuideBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
   lines.push(voice ? "- 0–2秒 | 画面动作 | 这一段配音" : "- 0–2秒 | 画面动作");
   if (voice) lines.push("## 配音", "全文：");
   lines.push(planTail(plan, { cover: !voice }));
@@ -1421,7 +1378,7 @@ ${showCopyBudget(desk) ? "全程文案按用户这次写的字数改，写 " + s
 ${beats}
 
 分镜时间保持能用。发布照原样保留。
-${sellingFormulaBlock(desk)}
+${writingGuideBlock(desk)}
 这是第 ${attempt} 次改全程文案。
 
 输出格式必须是：
@@ -1461,7 +1418,7 @@ ${beats}
 
 ${writingRequestBlock(desk)}
 
-${sellingFormulaBlock(desk)}
+${writingGuideBlock(desk)}
 这是第 ${attempt} 次按用户的要求改。
 
 输出格式必须是：
@@ -1504,7 +1461,7 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
     messages[0],
     {
       role: "user",
-      content: withAppendix(`${largeCut ? "下面这条配音读完比片子长了太多，用不了。口气、顺序和带货公式的三段留下，把朗读时长收到合适范围。" : byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
+      content: withAppendix(`${largeCut ? "下面这条配音读完比片子长了太多，用不了。口气和顺序留下，把朗读时长收到合适范围。" : byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
 
 产品：${desk.name}（${desk.category}）
 卖点：${desk.sellingPoint}
@@ -1521,7 +1478,7 @@ ${how}
 不要用「然后、其实、就是」灌字。材料里没有的配料、功效、价格、销量、活动不要编。
 字幕颜色标记 {黄}{/黄}、{红}{/红} 要留着。改字时标记不算字，也不要整句涂色。保留原来的口播写法和口气：用「我」，「！」和「～」都要留着${byTime ? (short ? "" : "，但不要堆太多。可以去掉多余的「～」「！」和逗号，把停顿减下来") : "，标点不要删"}。画面、时间和镜头顺序不要改，只把每一段配音跟着改。发布照原样保留。${String(desk.extraPrompt || "").trim() ? `\n用户这次要改的：${String(desk.extraPrompt).trim()}` : ""}${userWritingRequest(desk) ? `\n用户这次的写法要求：${userWritingRequest(desk)}\n没做到的地方按这个要求改，不要改回固定开头，也不要把用户要求放到前面的内容挪回去。补时长或补字数时，用户指定的句子和位置保持不动，在其他句子里补。` : ""}
 
-${sellingFormulaBlock(desk)}
+${writingGuideBlock(desk)}
 ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、「～」的停顿和拖音要算进去，不在 ${budget.minSec} 到 ${budget.maxSec} 秒之间就再改。` : `写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。`}这是第 ${attempt} 次改字数。
 
 输出格式必须是：
@@ -1567,8 +1524,11 @@ function carryOver(next, prev) {
 
 export async function createDeskPlan({ complete, ...input }) {
   if (typeof complete !== "function") fail("缺少生成函数");
-  const desk = attachKnowledgeRelease(normalizeDeskInput(input), input);
-  const messages = buildDeskPlanMessages(input);
+  const desk = attachLibraryImitation(normalizeDeskInput(input), input);
+  if (input.requireLibrary === true && needsLibraryImitation(desk) && !desk.imitation) {
+    fail("脚本库里还没有这个品类的脚本，先去字幕脚本页贴几条再生成");
+  }
+  const messages = buildDeskPlanMessages({ ...input, imitation: desk.imitation });
   let raw = await complete(messages);
   let plan = parseDeskPlan(raw, desk.form);
   const voice = desk.form === "voice";
@@ -1683,7 +1643,9 @@ export async function createDeskPlan({ complete, ...input }) {
   });
   const restatement = detectRestatement({
     generated: outputText,
-    exemplars: Array.isArray(input.exemplarScripts) ? input.exemplarScripts : [],
+    exemplars: Array.isArray(input.exemplarScripts) && input.exemplarScripts.length
+      ? input.exemplarScripts
+      : (desk.libraryScripts || []).map((item) => item.script),
     entities: [desk.name, desk.sellingPoint].filter(Boolean),
   });
   return { ...plan, citations, citationsRaw, citationAudit, knowledgeUse: use, restatement, form: desk.form, raw: String(raw || "").trim() };

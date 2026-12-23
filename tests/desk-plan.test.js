@@ -250,8 +250,8 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /这么大一桶量足；这句话能往前挪一句吗/);
     assert.match(text, /在上一版原文上改，只动要求里说到的地方/);
     assert.match(text, /以用户这次的要求为准/);
-    assert.match(text, /不要为了套公式把那句放回去/);
-    assert.match(text, /没提到的开头和句子保留/);
+    assert.match(text, /不要为了套原来的顺序把那句放回去/);
+    assert.match(text, /没点到的开头、句子和顺序保留/);
     assert.doesNotMatch(text, /原话和句式每次都要换/);
     assert.doesNotMatch(text, /说法要换/);
     assert.doesNotMatch(text, /不要复述上一版的开头/);
