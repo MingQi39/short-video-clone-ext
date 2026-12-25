@@ -2471,6 +2471,30 @@ export function isDeskPlanPublished(plan) {
   return Boolean(plan && typeof plan === 'object' && plan.published === true);
 }
 
+function publishedOpenTime(item) {
+  const saved = Date.parse(item?.savedAt || "");
+  if (Number.isFinite(saved)) return saved;
+  const published = Date.parse(item?.publishedAt || "");
+  return Number.isFinite(published) ? published : 0;
+}
+
+/**
+ * 从历史记录打开一条产品时，优先看最近生成的已发布版本。
+ * 返回空字符串表示看当前这一版；没有已发布版本时也看当前这一版。
+ */
+export function preferredDeskPlanOpenVersionId(plan) {
+  if (!plan || typeof plan !== "object") return "";
+  const candidates = [];
+  if (plan.published === true) candidates.push({ id: "", savedAt: plan.savedAt, publishedAt: plan.publishedAt });
+  for (const version of deskPlanVersions(plan)) {
+    if (version.published !== true || !version.id) continue;
+    candidates.push({ id: String(version.id), savedAt: version.savedAt, publishedAt: version.publishedAt });
+  }
+  if (!candidates.length) return "";
+  candidates.sort((a, b) => publishedOpenTime(b) - publishedOpenTime(a));
+  return candidates[0].id;
+}
+
 /** 之后上传截图时，从这里读已发布的脚本。一个产品里发布了几版，就各算一条。 */
 export function publishedDeskPlans(plans) {
   const out = [];

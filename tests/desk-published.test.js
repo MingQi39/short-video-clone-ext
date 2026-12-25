@@ -2,6 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   isDeskPlanPublished,
+  preferredDeskPlanOpenVersionId,
   publishedDeskPlans,
   setDeskPlanPublished,
   trimDeskPlans,
@@ -44,6 +45,22 @@ describe("desk plan published mark", () => {
     assert.equal(kept.length, 31);
     assert.equal(kept[30].id, "33");
     assert.equal(trimDeskPlans(plans.slice(0, 10)).length, 10);
+  });
+
+  it("opens the latest published version instead of a newer unpublished one", () => {
+    const plan = {
+      ...old,
+      savedAt: "2026-12-25T04:00:00.000Z",
+      published: false,
+      versions: [
+        { id: "newer-draft", savedAt: "2026-12-24T04:00:00.000Z", published: false },
+        { id: "published-new", savedAt: "2026-12-23T04:00:00.000Z", published: true, publishedAt: "2026-12-23T05:00:00.000Z" },
+        { id: "published-old", savedAt: "2026-12-22T04:00:00.000Z", published: true, publishedAt: "2026-12-24T05:00:00.000Z" },
+      ],
+    };
+    assert.equal(preferredDeskPlanOpenVersionId(plan), "published-new");
+    assert.equal(preferredDeskPlanOpenVersionId({ ...plan, published: true, publishedAt: "2026-12-25T05:00:00.000Z" }), "");
+    assert.equal(preferredDeskPlanOpenVersionId({ ...old, versions: [{ id: "draft", savedAt: "2026-12-24T04:00:00.000Z" }] }), "");
   });
 
   it("survives a snapshot rewrite that changes other fields", () => {

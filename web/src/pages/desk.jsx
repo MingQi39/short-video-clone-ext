@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
-import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
+import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
@@ -359,7 +359,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   const [brief, setBrief] = useState(() => briefFromPlan(plan));
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [republishOpen, setRepublishOpen] = useState(false);
-  const [viewVersionId, setViewVersionId] = useState("");
+  const [viewVersionId, setViewVersionId] = useState(() => preferredDeskPlanOpenVersionId(plan));
   const [regenMark, setRegenMark] = useState("");
   const [rewriteOpen, setRewriteOpen] = useState(false);
   const [sourceScript, setSourceScript] = useState("");
@@ -376,7 +376,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
   useEffect(() => {
     setVersionsOpen(false);
     setRepublishOpen(false);
-    setViewVersionId("");
+    setViewVersionId(preferredDeskPlanOpenVersionId(plan));
     setRewriteOpen(false);
     setSourceScript("");
   }, [plan?.id]);
