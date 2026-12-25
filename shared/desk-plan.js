@@ -585,6 +585,55 @@ function editingPrevious(desk) {
   return desk?.form === "voice" && Boolean(String(desk.previousVoice || "").trim());
 }
 
+function previousSpokenText(desk) {
+  return String(desk?.previousVoice || desk?.previousPlan?.voice?.text || "").trim();
+}
+
+function wantsSpokenCut(desk) {
+  const note = revisionNote(desk);
+  const change = requestedVoiceChange(note);
+  if (change?.kind === "relative" && change.delta < 0) return true;
+  return /删掉|删除|去掉|不要说|别再说|别提|拿掉|少写|短一点|缩短|压缩/.test(note);
+}
+
+/** 用户只改顺序或换说法时，上一版已经说过的内容要留着。 */
+function keepsPreviousSpoken(desk) {
+  return editingPrevious(desk) && !wantsSpokenCut(desk) && Boolean(previousSpokenText(desk));
+}
+
+function spokenPlain(text) {
+  return plainSpoken(stripVoiceColor(text)).replace(/[～~]/g, "");
+}
+
+function spokenFromPrevious(piece, desk) {
+  const prev = spokenPlain(previousSpokenText(desk));
+  const got = spokenPlain(piece);
+  if (!prev || !got) return false;
+  if (got.length < 4) return prev.includes(got);
+  let hit = 0;
+  let total = 0;
+  for (let i = 0; i <= got.length - 4; i += 1) {
+    total += 1;
+    if (prev.includes(got.slice(i, i + 4))) hit += 1;
+  }
+  return total > 0 && hit / total >= 0.5;
+}
+
+function previousKeepFacts(desk) {
+  const prev = stripVoiceColor(previousSpokenText(desk));
+  const facts = [];
+  for (const match of prev.match(/[一二三四五六七八九十两\d]+(?:\.\d+)?\s*[斤包罐盒瓶袋克]/g) || []) {
+    facts.push(match.replace(/\s+/g, ""));
+  }
+  return [...new Set(facts)];
+}
+
+function losesPreviousFacts(desk, nextText) {
+  if (!keepsPreviousSpoken(desk)) return false;
+  const got = stripVoiceColor(nextText);
+  return previousKeepFacts(desk).some((fact) => !got.includes(fact) && !factSpoken(got, fact));
+}
+
 function rewriteBlock(desk) {
   const source = String(desk?.sourceScript || "").trim();
   if (!source) return "";
@@ -1522,6 +1571,7 @@ function repairVoicePunctuation(text) {
 
 function chunkProtected(chunk, index, chunks, desk) {
   if (index === 0) return true;
+  if (keepsPreviousSpoken(desk) && spokenFromPrevious(chunk, desk)) return true;
   const orders = speakingOrderRequests(userWritingRequest(desk));
   if (orders.some((order) => speakingOrderSpoken(chunk, order.line))) return true;
   const middle = orders.find((order) => order.kind === "middle");
@@ -1533,18 +1583,25 @@ function chunkProtected(chunk, index, chunks, desk) {
 
 function trimOptionalClause(text, desk) {
   const chunks = splitSpokenChunks(text);
-  let longest = -1;
+  const ranked = [];
   for (let i = 0; i < chunks.length; i += 1) {
     if (i > 0 && chunkProtected(chunks[i], i, chunks, desk)) continue;
     if (countVoiceChars(chunks[i]) < 12) continue;
-    if (longest < 0 || countVoiceChars(chunks[i]) > countVoiceChars(chunks[longest])) longest = i;
+    ranked.push(i);
   }
-  if (longest < 0) return "";
-  const parts = chunks[longest].split(/(?<=[，,])/);
-  if (parts.length < 2) return "";
-  const nextChunks = chunks.slice();
-  nextChunks[longest] = closeSpokenChunk(parts.slice(0, -1).join(""), parts[parts.length - 1]);
-  return nextChunks.join("");
+  ranked.sort((a, b) => countVoiceChars(chunks[b]) - countVoiceChars(chunks[a]));
+  for (const longest of ranked) {
+    const parts = chunks[longest].split(/(?<=[，,])/);
+    if (parts.length < 2) continue;
+    const dropped = parts[parts.length - 1];
+    if (keepsPreviousSpoken(desk) && spokenFromPrevious(dropped, desk)) continue;
+    const nextChunks = chunks.slice();
+    nextChunks[longest] = closeSpokenChunk(parts.slice(0, -1).join(""), dropped);
+    const next = nextChunks.join("");
+    if (losesPreviousFacts(desk, next)) continue;
+    return next;
+  }
+  return "";
 }
 
 function closeSpokenChunk(chunk, dropped = "") {
@@ -1564,7 +1621,8 @@ function dropOptionalChunk(text, desk) {
   for (let i = chunks.length - 1; i >= 1; i -= 1) {
     if (chunkProtected(chunks[i], i, chunks, desk)) continue;
     const next = chunks.filter((_, index) => index !== i).join("");
-    if (next.trim()) return next;
+    if (!next.trim() || losesPreviousFacts(desk, next)) continue;
+    return next;
   }
   return "";
 }
@@ -1691,6 +1749,11 @@ function fitVoiceToDuration(plan, budget, desk) {
     const closed = closeVoiceEnding(dropped);
     const nextSec = round1(estimateVoiceSeconds(closed));
     if (nextSec < budget.minSec) {
+      if (keepsPreviousSpoken(desk) && !losesPreviousFacts(desk, closed) && nextSec < seconds) {
+        text = closed;
+        seconds = nextSec;
+        break;
+      }
       const trimmed = closeVoiceEnding(trimOptionalClause(text, desk));
       if (!trimmed) break;
       const trimSec = round1(estimateVoiceSeconds(trimmed));
@@ -1703,12 +1766,21 @@ function fitVoiceToDuration(plan, budget, desk) {
     seconds = nextSec;
   }
   while (seconds < budget.minSec && guard < 36) {
-    const grown = lengthenVoiceText(text, desk, guard);
     guard += 1;
-    const nextSec = round1(estimateVoiceSeconds(grown));
-    if (nextSec > budget.maxSec) continue;
-    text = grown;
-    seconds = nextSec;
+    let chosen = "";
+    let chosenSec = seconds;
+    for (let step = 0; step <= 2; step += 1) {
+      const grown = lengthenVoiceText(text, desk, step);
+      const nextSec = round1(estimateVoiceSeconds(grown));
+      if (nextSec <= seconds || nextSec > budget.maxSec) continue;
+      if (!chosen || Math.abs(nextSec - budget.sec) < Math.abs(chosenSec - budget.sec)) {
+        chosen = grown;
+        chosenSec = nextSec;
+      }
+    }
+    if (!chosen) break;
+    text = chosen;
+    seconds = chosenSec;
   }
   text = closeVoiceEnding(keepMiddleFact(repairVoicePunctuation(text), desk));
   seconds = round1(estimateVoiceSeconds(text));

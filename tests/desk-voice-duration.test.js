@@ -394,6 +394,29 @@ describe("按估算朗读时长判断", () => {
     assert.doesNotMatch(plan.voice.text, /[，,、]$/);
     assert.match(plan.voice.text, /[。！？!?～]$/);
   });
+
+  it("只改顺序或换说法时，收时长不能删掉上一版已经说过的数量", async () => {
+    const previousVoice = "我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！满满一罐一斤，量大得过分～云南那边的佤味，干香干香，一点不腥，混着装，每个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，反正只有0次和无数次！";
+    const moved = "我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！云南那边的佤味，干香干香，一点不腥，混着装，每个都入味，越啃越想啃，你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，反正只有0次和无数次！满满一罐一斤，量大得过分～我平时追剧就爱抱着这罐啃，越啃越停不下来，真的只有0次和无数次！";
+    assert.equal(countVoiceChars(previousVoice), 101);
+    assert.ok(estimateVoiceSeconds(moved) > 20.5);
+    const model = fakeModel([output20(moved)]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      extraPrompt: "修改语言顺序，换个描述方法",
+      previousVoice,
+      complete: model,
+    });
+    assert.equal(plan.voice.fit, "ok");
+    assert.match(plan.voice.text, /一斤/);
+    assert.match(plan.voice.text, /量大/);
+    assert.match(plan.voice.text, /干辣椒/);
+    assert.match(plan.voice.text, /贴骨头/);
+  });
 });
 
 function nearSeconds(chars, target) {
