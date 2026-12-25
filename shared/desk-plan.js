@@ -424,6 +424,11 @@ export function requestedVoiceChars(note) {
 /** 只展示全程文案的默认字数。按「干爽劲道…皮贴骨头特别紧。」这段，只数汉字和数字。 */
 export const SHOW_COPY_CHARS = 41;
 
+/** 脚本库里常见的短情绪词。长的放前面，避免「妈呀」先吃掉「妈呀太香了」。 */
+export const SHOW_EMOTION_PHRASES = ["妈呀太香了", "谁懂啊", "好上头", "卷疯了", "太香了", "哇塞", "哎呦", "哎哟", "哎呀", "妈呀"];
+
+const SHOW_EMOTION_RULE = "可以另加一个短情绪词，一条最多一个，放在开头或结尾，从脚本库里常见的这些里挑：谁懂啊、妈呀、哇塞、哎呦、哎呀、好上头、卷疯了、太香了。可以带「！」。情绪词不算进上面的字数。不要连加好几个，也不要写成配音。";
+
 /** 只展示全程文案的字数。用户写了「20字左右」这类要求时按用户的，否则按默认 41 个字，上下留 2 个字。 */
 export function showCopyBudget(desk) {
   if (desk?.form === "voice") return null;
@@ -432,12 +437,26 @@ export function showCopyBudget(desk) {
   return { target, min: Math.max(1, target - 2), max: target + 2, requested: Boolean(asked) };
 }
 
+/** 去掉一条只展示文案里最多一个短情绪词，剩下的才拿去对字数。 */
+export function stripShowEmotion(text) {
+  let line = String(text || "");
+  for (const phrase of SHOW_EMOTION_PHRASES) {
+    if (!line.includes(phrase)) continue;
+    return line.replace(phrase, "");
+  }
+  return line;
+}
+
+export function countShowCopyChars(text) {
+  return countVoiceChars(stripShowEmotion(text));
+}
+
 export function showCopyCharMiss(desk, plan) {
   const budget = showCopyBudget(desk);
   if (!budget) return "";
-  const chars = countVoiceChars(plan?.cover?.line);
+  const chars = countShowCopyChars(plan?.cover?.line);
   if (chars >= budget.min && chars <= budget.max) return "";
-  return "全程文案现在 " + chars + " 个字，这次要求 " + budget.target + " 个字左右，要落在 " + budget.min + " 到 " + budget.max;
+  return "全程文案现在 " + chars + " 个字，这次要求 " + budget.target + " 个字左右，要落在 " + budget.min + " 到 " + budget.max + "。情绪词不算";
 }
 
 /**
@@ -545,17 +564,17 @@ function rewriteBlock(desk) {
 ## 要改写的脚本
 下面是用户贴来的原文。先看它怎么开头留人、中间按什么顺序讲卖点、结尾怎么收。拆出来的顺序和转化意思留着，原句不要照抄，也不要只换两三个字。用新的说法重写，像同一个人换了一次嘴在说。拆解过程不要写进输出。
 ${source}
-这条脚本里写到的配料、数量、价格、活动，可以写进新稿。脚本和上面材料都没有的，不要编。用户是按这条脚本改写，开头和先后按这条脚本的意思走，不要改回别的开头。时长仍按上面选的秒数，原文太长就收短，意思留着。${show ? (showCopyBudget(desk) ? "\n这是只展示。画面上全程展示的就是这段改写后的文案，写 " + showCopyBudget(desk).target + " 个字左右，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "，按原文的句子顺序写出来。这不是封面，不要写成产品短名称。" : "\n这是只展示。画面上全程展示的就是这段改写后的文案，写成 1 到 3 句，按原文的句子顺序写出来。这不是封面，不要写成产品短名称，也不要收成四到十二个字的品名。") : ""}`;
+这条脚本里写到的配料、数量、价格、活动，可以写进新稿。脚本和上面材料都没有的，不要编。用户是按这条脚本改写，开头和先后按这条脚本的意思走，不要改回别的开头。时长仍按上面选的秒数，原文太长就收短，意思留着。${show ? (showCopyBudget(desk) ? "\n这是只展示。画面上全程展示的就是这段改写后的文案，写 " + showCopyBudget(desk).target + " 个字左右，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "，按原文的句子顺序写出来。这不是封面，不要写成产品短名称。" + SHOW_EMOTION_RULE : "\n这是只展示。画面上全程展示的就是这段改写后的文案，写成 1 到 3 句，按原文的句子顺序写出来。这不是封面，不要写成产品短名称，也不要收成四到十二个字的品名。" + SHOW_EMOTION_RULE) : ""}`;
 }
 
 function showCopyOverride(desk) {
   if (desk?.form === "voice") return "";
   const budget = showCopyBudget(desk);
-  const countLine = budget
+  const countLine = (budget
     ? (budget.requested
       ? "全程文案按用户这次写的字数来，写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。字数以这次要求为准，不要为了把卖点都写全而超出。"
       : "全程文案写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。不要为了把卖点都写全而超出。")
-    : "";
+    : "") + SHOW_EMOTION_RULE;
   if (String(desk?.sourceScript || "").trim()) {
     return "这次是按贴来的脚本改写只展示。全程文案就是改写后的展示文案，按原文顺序写，说法另写。这不是封面，不要写成产品短名称，也不要只写四到十二个字的品名。知识库里如果写了封面只写短名称，这次不用。" + countLine;
   }
@@ -563,7 +582,7 @@ function showCopyOverride(desk) {
     if (budget?.requested) {
       return "这次是在当前这一版上改只展示。用户这次要求改全程文案的字数，按这个字数收短或补上，不要保留超长的原句。不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + countLine;
     }
-    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。全程文案仍写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。";
+    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。全程文案仍写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + SHOW_EMOTION_RULE;
   }
   return "只展示的全程文案写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右，描述这个商品。这不是封面，不要写成产品短名称或标题。知识库里如果写了封面只写短名称，这次不用。" + countLine;
 }
@@ -621,7 +640,7 @@ function revisionBlock(desk) {
   const asked = budget?.requested && !budget.relative ? budget.target : null;
   const relative = budget?.relative || null;
   if (!note) return "";
-  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}${showBudget ? `\n这次要求全程文案写 ${showBudget.target} 个字左右，只数汉字和数字，标点不算，落在 ${showBudget.min} 到 ${showBudget.max}。以这个字数为准，不要再按 1 到 3 句把卖点写全。` : ""}`;
+  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}${showBudget ? `\n这次要求全程文案写 ${showBudget.target} 个字左右，只数汉字和数字，标点不算，落在 ${showBudget.min} 到 ${showBudget.max}。以这个字数为准，不要再按 1 到 3 句把卖点写全。${SHOW_EMOTION_RULE}` : ""}`;
   if (editingPrevious(desk)) {
     const kept = desk.form === "voice"
       ? "分镜、画面、配音、标题、简介和话题"
@@ -1074,9 +1093,9 @@ function writingGuideBlock(desk) {
 function showCopyRule(desk) {
   const budget = showCopyBudget(desk);
   if (budget) {
-    return "全程文案写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。描述这个商品。用包装上看得见的卖点，放不下就收短，不要超出字数。这不是封面，不要写成产品短名称，不要只写一个标题。";
+    return "全程文案写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。描述这个商品。用包装上看得见的卖点，放不下就收短，不要超出字数。这不是封面，不要写成产品短名称，不要只写一个标题。" + SHOW_EMOTION_RULE;
   }
-  return "全程文案写 1 到 3 句，描述这个商品。用包装上看得见的卖点，以及其他看得见的事实。这不是封面，不要写成产品短名称，不要只写一个标题。";
+  return "全程文案写 1 到 3 句，描述这个商品。用包装上看得见的卖点，以及其他看得见的事实。这不是封面，不要写成产品短名称，不要只写一个标题。" + SHOW_EMOTION_RULE;
 }
 
 function sharedFacts(desk) {
@@ -1657,7 +1676,7 @@ function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
   const keepCopy = voice
     ? "发布照原样保留。"
     : showBudget
-      ? "全程文案保持 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "，不要收成产品短名称。发布、合规照原样保留。"
+      ? "全程文案保持 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "，不要收成产品短名称。" + SHOW_EMOTION_RULE + "发布、合规照原样保留。"
       : desk.sourceScript
         ? "全程文案按贴来的脚本改写，写成 1 到 3 句，不要收成产品短名称。发布、合规照原样保留。"
         : "全程文案保持 1 到 3 句描述商品，不要收成产品短名称。发布、合规照原样保留。";
@@ -1675,11 +1694,11 @@ function showRewriteFixMessages(desk, messages, plan, miss, attempt) {
   const source = String(desk.sourceScript || "").trim();
   const task = source
     ? `下面这条只展示没有按贴来的脚本改写，用不了。${miss}
-画面上的全程文案要按下面原文改写，写 ${showCopyBudget(desk)?.target || SHOW_COPY_CHARS} 个字左右：顺序和意思留着，说法另写。这不是封面，不要写成产品短名称，不要只写四到十二个字的品名。
+画面上的全程文案要按下面原文改写，写 ${showCopyBudget(desk)?.target || SHOW_COPY_CHARS} 个字左右：顺序和意思留着，说法另写。这不是封面，不要写成产品短名称，不要只写四到十二个字的品名。${SHOW_EMOTION_RULE}
 原文：
 ${source}`
     : `下面这条只展示的全程文案不合格，用不了。${miss}
-${showCopyBudget(desk) ? "全程文案写 " + showCopyBudget(desk).target + " 个字左右，只数汉字和数字，标点不算，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "。" : "全程文案写 1 到 3 句，描述这个商品。"}这不是封面，不要写成产品短名称，不要只写一个标题。用包装上看得见的卖点，以及其他看得见的事实。`;
+${showCopyBudget(desk) ? "全程文案写 " + showCopyBudget(desk).target + " 个字左右，只数汉字和数字，标点不算，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "。" : "全程文案写 1 到 3 句，描述这个商品。"}${SHOW_EMOTION_RULE}这不是封面，不要写成产品短名称，不要只写一个标题。用包装上看得见的卖点，以及其他看得见的事实。`;
   return [
     messages[0],
     {
@@ -1912,7 +1931,7 @@ export async function createDeskPlan({ complete, ...input }) {
   const score = (p) => ({
     bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
-    voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countVoiceChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
+    voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countShowCopyChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
   });
   const better = (a, b) =>
     a.bad !== b.bad ? a.bad < b.bad : a.time !== b.time ? a.time < b.time : a.voiceDist < b.voiceDist;

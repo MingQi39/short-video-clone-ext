@@ -2,11 +2,13 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   buildDeskPlanMessages,
+  countShowCopyChars,
   countVoiceChars,
   createDeskPlan,
   normalizeDeskInput,
   parseDeskPlan,
   showCopyBudget,
+  showCopyCharMiss,
   showRewriteMiss,
   voiceBudget,
   voiceMarkupParts,
@@ -78,7 +80,13 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /41 个字左右/);
     assert.match(text, /落在 39 到 43/);
     assert.match(text, /描述这个商品/);
+    assert.match(text, /谁懂啊/);
+    assert.match(text, /情绪词不算进/);
     assert.deepEqual(showCopyBudget({ form: "show" }), { target: 41, min: 39, max: 43, requested: false });
+    const sample = "干爽劲道，越啃越想啃，没有一点腥味和怪味。量大装得满一罐一斤，每一个都很入味。皮贴骨头特别紧。谁懂啊！";
+    assert.equal(countVoiceChars(sample), 44);
+    assert.equal(countShowCopyChars(sample), 41);
+    assert.equal(showCopyCharMiss({ form: "show" }, { cover: { line: sample } }), "");
     assert.match(text, /细泡挂杯/);
     assert.match(text, /不要写配音/);
     assert.match(text, /这不是封面/);
