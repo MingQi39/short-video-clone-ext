@@ -616,22 +616,31 @@ function spokenFromPrevious(piece, desk) {
     total += 1;
     if (prev.includes(got.slice(i, i + 4))) hit += 1;
   }
-  return total > 0 && hit / total >= 0.5;
+  return total > 0 && hit / total >= 0.35;
 }
 
+const PREVIOUS_FACT_STOP = /^(我跟|跟你|你讲|这个|那个|就是|不是|那种|一个|一下|还是|然后|因为|所以|我们|你们|他们|自己|可以|没有|什么)$/;
+
 function previousKeepFacts(desk) {
-  const prev = stripVoiceColor(previousSpokenText(desk));
+  const prev = spokenPlain(previousSpokenText(desk));
   const facts = [];
-  for (const match of prev.match(/[一二三四五六七八九十两\d]+(?:\.\d+)?\s*[斤包罐盒瓶袋克]/g) || []) {
-    facts.push(match.replace(/\s+/g, ""));
+  for (const match of prev.match(/[一二三四五六七八九十两\d]+(?:\.\d+)?[斤包罐盒瓶袋克]/g) || []) {
+    facts.push(match);
+  }
+  for (let i = 0; i <= prev.length - 2; i += 1) {
+    const gram = prev.slice(i, i + 2);
+    if (!/^[\p{Script=Han}]{2}$/u.test(gram)) continue;
+    if (PREVIOUS_FACT_STOP.test(gram)) continue;
+    facts.push(gram);
   }
   return [...new Set(facts)];
 }
 
-function losesPreviousFacts(desk, nextText) {
+function losesPreviousFacts(desk, nextText, currentText) {
   if (!keepsPreviousSpoken(desk)) return false;
-  const got = stripVoiceColor(nextText);
-  return previousKeepFacts(desk).some((fact) => !got.includes(fact) && !factSpoken(got, fact));
+  const current = spokenPlain(currentText);
+  const got = spokenPlain(nextText);
+  return previousKeepFacts(desk).some((fact) => current.includes(fact) && !got.includes(fact) && !factSpoken(got, fact));
 }
 
 function rewriteBlock(desk) {
@@ -1585,21 +1594,28 @@ function trimOptionalClause(text, desk) {
   const chunks = splitSpokenChunks(text);
   const ranked = [];
   for (let i = 0; i < chunks.length; i += 1) {
-    if (i > 0 && chunkProtected(chunks[i], i, chunks, desk)) continue;
-    if (countVoiceChars(chunks[i]) < 12) continue;
+    if (!keepsPreviousSpoken(desk) && i > 0 && chunkProtected(chunks[i], i, chunks, desk)) continue;
+    if (countVoiceChars(chunks[i]) < (keepsPreviousSpoken(desk) ? 8 : 12)) continue;
     ranked.push(i);
   }
   ranked.sort((a, b) => countVoiceChars(chunks[b]) - countVoiceChars(chunks[a]));
   for (const longest of ranked) {
     const parts = chunks[longest].split(/(?<=[，,])/);
     if (parts.length < 2) continue;
-    const dropped = parts[parts.length - 1];
-    if (keepsPreviousSpoken(desk) && spokenFromPrevious(dropped, desk)) continue;
-    const nextChunks = chunks.slice();
-    nextChunks[longest] = closeSpokenChunk(parts.slice(0, -1).join(""), dropped);
-    const next = nextChunks.join("");
-    if (losesPreviousFacts(desk, next)) continue;
-    return next;
+    const indexes = keepsPreviousSpoken(desk)
+      ? parts.map((_, index) => index).reverse()
+      : [parts.length - 1];
+    for (const partIndex of indexes) {
+      const dropped = parts[partIndex];
+      const kept = parts.filter((_, index) => index !== partIndex).join("");
+      if (!kept.trim()) continue;
+      const nextChunks = chunks.slice();
+      nextChunks[longest] = closeSpokenChunk(kept, dropped);
+      const next = nextChunks.join("");
+      if (losesPreviousFacts(desk, next, text)) continue;
+      if (countVoiceChars(next) >= countVoiceChars(text)) continue;
+      return next;
+    }
   }
   return "";
 }
@@ -1621,7 +1637,7 @@ function dropOptionalChunk(text, desk) {
   for (let i = chunks.length - 1; i >= 1; i -= 1) {
     if (chunkProtected(chunks[i], i, chunks, desk)) continue;
     const next = chunks.filter((_, index) => index !== i).join("");
-    if (!next.trim() || losesPreviousFacts(desk, next)) continue;
+    if (!next.trim() || losesPreviousFacts(desk, next, text)) continue;
     return next;
   }
   return "";
@@ -1749,7 +1765,7 @@ function fitVoiceToDuration(plan, budget, desk) {
     const closed = closeVoiceEnding(dropped);
     const nextSec = round1(estimateVoiceSeconds(closed));
     if (nextSec < budget.minSec) {
-      if (keepsPreviousSpoken(desk) && !losesPreviousFacts(desk, closed) && nextSec < seconds) {
+      if (keepsPreviousSpoken(desk) && !losesPreviousFacts(desk, closed, text) && nextSec < seconds) {
         text = closed;
         seconds = nextSec;
         break;
@@ -1764,6 +1780,16 @@ function fitVoiceToDuration(plan, budget, desk) {
     }
     text = closed;
     seconds = nextSec;
+  }
+  if (seconds > budget.maxSec && keepsPreviousSpoken(desk)) {
+    for (let keep = 1; keep >= 0 && seconds > budget.maxSec; keep -= 1) {
+      const tightened = closeVoiceEnding(tightenVoiceEmphasis(text, keep));
+      const nextSec = round1(estimateVoiceSeconds(tightened));
+      if (nextSec < seconds && nextSec >= budget.minSec && !losesPreviousFacts(desk, tightened, text)) {
+        text = tightened;
+        seconds = nextSec;
+      }
+    }
   }
   while (seconds < budget.minSec && guard < 36) {
     guard += 1;
