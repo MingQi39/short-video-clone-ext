@@ -1,7 +1,7 @@
 import { displayTopics, libraryImitationText, libraryScripts, pickLibraryScript } from "./exemplars.js";
 /**
  * 零食、饮品桌拍：画面脚本和封面。
- * 只展示时 1 到 3 句展示文案全程贴着。口播时人在说感受，画面负责证明。
+ * 只展示时全程贴着一段大约 41 个字的展示文案。口播时人在说感受，画面负责证明。
  */
 
 import { auditCitations, buildQueryPlan, citationLabel, detectRestatement, evaluateKnowledgeUse, parseCitations, parseCitationsRaw, parseIntentInstructions, resolveCitations } from "./knowledge.js";
@@ -31,11 +31,15 @@ export function normalizeDeskInput(input = {}) {
   const sellingPoint = String(input.sellingPoint || "").trim();
   if (!sellingPoint) fail("请填写包装上看得见的一个卖点");
   if (sellingPoint.length > 300) fail("卖点太长");
-  const durationSec = Math.round(Number(input.durationSec));
-  if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) fail("时长请填 5 到 60 秒");
   const requested = String(input.form || "show").trim();
   const form = DESK_FORMS.some((item) => item.id === requested) ? requested : "";
   if (!form) fail("成片只能是只展示，或口播加展示");
+  let durationSec = Math.round(Number(input.durationSec));
+  if (form === "show") {
+    if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) durationSec = 15;
+  } else if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) {
+    fail("时长请填 5 到 60 秒");
+  }
   const visibleFacts = String(input.visibleFacts || "").trim().slice(0, 300);
   const extraPrompt = String(input.extraPrompt || "").trim().slice(0, 500);
   const sourceScript = String(input.sourceScript || "").trim().slice(0, 2000);
@@ -417,12 +421,15 @@ export function requestedVoiceChars(note) {
   return change?.kind === "absolute" ? change.target : null;
 }
 
-/** 只展示全程文案的字数。用户写了「20字左右」这类要求时，按这个数上下留 2 个字。 */
+/** 只展示全程文案的默认字数。按「干爽劲道…皮贴骨头特别紧。」这段，只数汉字和数字。 */
+export const SHOW_COPY_CHARS = 41;
+
+/** 只展示全程文案的字数。用户写了「20字左右」这类要求时按用户的，否则按默认 41 个字，上下留 2 个字。 */
 export function showCopyBudget(desk) {
   if (desk?.form === "voice") return null;
   const asked = requestedVoiceChars(desk?.extraPrompt);
-  if (!asked) return null;
-  return { target: asked, min: Math.max(1, asked - 2), max: asked + 2 };
+  const target = asked || SHOW_COPY_CHARS;
+  return { target, min: Math.max(1, target - 2), max: target + 2, requested: Boolean(asked) };
 }
 
 export function showCopyCharMiss(desk, plan) {
@@ -545,18 +552,20 @@ function showCopyOverride(desk) {
   if (desk?.form === "voice") return "";
   const budget = showCopyBudget(desk);
   const countLine = budget
-    ? "全程文案按用户这次写的字数来，写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。字数以这次要求为准，不要为了把卖点都写全而超出。"
+    ? (budget.requested
+      ? "全程文案按用户这次写的字数来，写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。字数以这次要求为准，不要为了把卖点都写全而超出。"
+      : "全程文案写 " + budget.target + " 个字左右，只数汉字和数字，标点不算，落在 " + budget.min + " 到 " + budget.max + "。不要为了把卖点都写全而超出。")
     : "";
   if (String(desk?.sourceScript || "").trim()) {
-    return "这次是按贴来的脚本改写只展示。全程文案就是改写后的展示文案，写成 1 到 3 句，按原文顺序写，说法另写。这不是封面，不要写成产品短名称，也不要只写四到十二个字的品名。知识库里如果写了封面只写短名称，这次不用。" + countLine;
+    return "这次是按贴来的脚本改写只展示。全程文案就是改写后的展示文案，按原文顺序写，说法另写。这不是封面，不要写成产品短名称，也不要只写四到十二个字的品名。知识库里如果写了封面只写短名称，这次不用。" + countLine;
   }
   if (editingPrevious(desk)) {
-    if (budget) {
+    if (budget?.requested) {
       return "这次是在当前这一版上改只展示。用户这次要求改全程文案的字数，按这个字数收短或补上，不要保留超长的原句。不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + countLine;
     }
-    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。全程文案仍是 1 到 3 句描述商品。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。";
+    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。全程文案仍写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。";
   }
-  return "只展示的全程文案写 1 到 3 句，描述这个商品。这不是封面，不要写成产品短名称或标题。知识库里如果写了封面只写短名称，这次不用。" + countLine;
+  return "只展示的全程文案写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右，描述这个商品。这不是封面，不要写成产品短名称或标题。知识库里如果写了封面只写短名称，这次不用。" + countLine;
 }
 
 function compactText(value) {
@@ -1666,11 +1675,11 @@ function showRewriteFixMessages(desk, messages, plan, miss, attempt) {
   const source = String(desk.sourceScript || "").trim();
   const task = source
     ? `下面这条只展示没有按贴来的脚本改写，用不了。${miss}
-画面上的全程文案要按下面原文改写，写成 1 到 3 句：顺序和意思留着，说法另写。这不是封面，不要写成产品短名称，不要只写四到十二个字的品名。
+画面上的全程文案要按下面原文改写，写 ${showCopyBudget(desk)?.target || SHOW_COPY_CHARS} 个字左右：顺序和意思留着，说法另写。这不是封面，不要写成产品短名称，不要只写四到十二个字的品名。
 原文：
 ${source}`
     : `下面这条只展示的全程文案不合格，用不了。${miss}
-${showCopyBudget(desk) ? "全程文案按用户这次写的字数改，写 " + showCopyBudget(desk).target + " 个字左右，只数汉字和数字，标点不算，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "。" : "全程文案写 1 到 3 句，描述这个商品。"}这不是封面，不要写成产品短名称，不要只写一个标题。用包装上看得见的卖点，以及其他看得见的事实。`;
+${showCopyBudget(desk) ? "全程文案写 " + showCopyBudget(desk).target + " 个字左右，只数汉字和数字，标点不算，落在 " + showCopyBudget(desk).min + " 到 " + showCopyBudget(desk).max + "。" : "全程文案写 1 到 3 句，描述这个商品。"}这不是封面，不要写成产品短名称，不要只写一个标题。用包装上看得见的卖点，以及其他看得见的事实。`;
   return [
     messages[0],
     {
@@ -1979,7 +1988,7 @@ export async function createDeskPlan({ complete, ...input }) {
   }
   const finalCopyMiss = copyMiss(best.plan);
   if (finalCopyMiss) {
-    fail("这次没有按你写的字数生成：" + finalCopyMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+    fail((showCopyBudget(desk)?.requested ? "这次没有按你写的字数生成：" : "这次没有按只展示的字数生成：") + finalCopyMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
   }
   if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok") {
     const seconds = best.plan.voice.seconds;

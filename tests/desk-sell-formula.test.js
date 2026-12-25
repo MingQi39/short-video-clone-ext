@@ -57,7 +57,7 @@ function voiceOut(text) {
 }
 
 function showOut(...times) {
-  return ["## 画面", ...times.map((t) => "- " + t + " | 画面"), "", "## 全程文案", "文案：这包饼干一掰开就掉渣，咬一口还是酥的。", "为什么：描述这包饼干。"].join("\n");
+  return ["## 画面", ...times.map((t) => "- " + t + " | 画面"), "", "## 全程文案", "文案：这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。", "为什么：描述这包饼干。"].join("\n");
 }
 
 function recorder(outputs) {

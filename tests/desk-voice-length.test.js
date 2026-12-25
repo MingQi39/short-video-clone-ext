@@ -117,7 +117,7 @@ describe("配音字数卡进区间", () => {
   });
 
   it("只展示的片子不做字数改写", async () => {
-    const show = "## 画面\n- 0–2秒 | 撕开\n- 2–18秒 | 手持包装\n\n## 全程文案\n文案：这包饼干一掰开就掉渣，咬一口还是酥的。\n为什么：描述这包饼干。\n";
+    const show = "## 画面\n- 0–2秒 | 撕开\n- 2–18秒 | 手持包装\n\n## 全程文案\n文案：这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。\n为什么：描述这包饼干。\n";
     const model = fakeModel([show]);
     await createDeskPlan({ ...base, form: "show", complete: model });
     assert.equal(model.calls.length, 1);

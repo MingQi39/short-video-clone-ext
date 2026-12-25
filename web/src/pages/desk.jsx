@@ -60,7 +60,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
       }
       const body = {
         category,
-        durationSec: Number(duration),
+        durationSec: form === "voice" ? Number(duration) : 15,
         form,
         name: name.trim(),
         sellingPoint: sellingPoint.trim(),
@@ -253,30 +253,32 @@ function BriefFields({
             <option value="饮品">饮品</option>
           </select>
         </label>
-        <div className="field">
-          <span>时长</span>
-          <div className="duration">
-            {[15, 28].map((sec) => (
-              <label className="radio" key={sec}>
-                <input
-                  type="radio"
-                  name={`${prefix}-duration`}
-                  checked={Number(duration) === sec}
-                  onChange={() => setDuration(String(sec))}
-                />
-                {sec} 秒
-              </label>
-            ))}
-            <input
-              className="seconds"
-              inputMode="numeric"
-              aria-label="时长秒数"
-              value={duration}
-              onChange={(event) => setDuration(event.target.value.replace(/\D/g, "").slice(0, 3))}
-            />
-            <span className="hint">秒</span>
+        {form === "voice" ? (
+          <div className="field">
+            <span>时长</span>
+            <div className="duration">
+              {[15, 28].map((sec) => (
+                <label className="radio" key={sec}>
+                  <input
+                    type="radio"
+                    name={`${prefix}-duration`}
+                    checked={Number(duration) === sec}
+                    onChange={() => setDuration(String(sec))}
+                  />
+                  {sec} 秒
+                </label>
+              ))}
+              <input
+                className="seconds"
+                inputMode="numeric"
+                aria-label="时长秒数"
+                value={duration}
+                onChange={(event) => setDuration(event.target.value.replace(/\D/g, "").slice(0, 3))}
+              />
+              <span className="hint">秒</span>
+            </div>
           </div>
-        </div>
+        ) : null}
       </div>
       <label className="field">
         产品名
@@ -395,15 +397,15 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
     setBusy(true);
     const fromHistory = Boolean(fromVersion && typeof fromVersion === "object" && fromVersion.id);
     const base = fromHistory ? fromVersion : plan;
-    const durationSec = Number(brief.duration);
     const nextForm = brief.form === "voice" ? "voice" : "show";
+    const durationSec = nextForm === "voice" ? Number(brief.duration) : 15;
     const shotList = shotTexts(brief.shots, brief.customShots);
     if (!brief.name.trim() || !brief.sellingPoint.trim()) {
       setNote("产品名和卖点都要填");
       setBusy(false);
       return;
     }
-    if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) {
+    if (nextForm === "voice" && (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60)) {
       setNote("时长请填 5 到 60 秒");
       setBusy(false);
       return;
@@ -593,7 +595,7 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
           <div className="plan-facts">
             <span className="plan-tag">{shown.category || "未分品类"}</span>
             <span className="plan-tag">{shown.form === "voice" ? "口播+展示" : "只展示"}</span>
-            {shown.durationSec ? <span className="plan-tag">{shown.durationSec} 秒</span> : null}
+            {shown.form === "voice" && shown.durationSec ? <span className="plan-tag">{shown.durationSec} 秒</span> : null}
             {shown.savedAt ? <span className="plan-tag">{historyTime(shown.savedAt)}</span> : null}
           </div>
           <div className="plan-bar-actions">
@@ -1164,13 +1166,13 @@ function productHistoryHint(plan) {
     count + " 个版本",
     published ? "已发布 " + published : "",
     plan.form === "voice" ? "口播" : "只展示",
-    plan.durationSec ? plan.durationSec + "秒" : "",
+    plan.form === "voice" && plan.durationSec ? plan.durationSec + "秒" : "",
     historyTime(plan.savedAt),
   ].filter(Boolean).join(" · ");
 }
 
 function planMeta(plan) {
-  return [plan.category, plan.form === "voice" ? "口播+展示" : "只展示", plan.durationSec ? `${plan.durationSec}秒` : ""]
+  return [plan.category, plan.form === "voice" ? "口播+展示" : "只展示", plan.form === "voice" && plan.durationSec ? `${plan.durationSec}秒` : ""]
     .filter(Boolean)
     .join(" · ");
 }

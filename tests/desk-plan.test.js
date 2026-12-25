@@ -20,7 +20,7 @@ const SAMPLE = `## 画面
 - 12–15秒 | 手持包装 | 看这包
 
 ## 封面
-主文案：这包饼干一掰开就掉渣，咬一口还是酥的。
+主文案：这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。
 为什么：用两句描述这包饼干。
 
 ## 发布
@@ -40,7 +40,8 @@ describe("normalizeDeskInput", () => {
 
   it("rejects other categories and durations", () => {
     assert.throws(() => normalizeDeskInput({ category: "教程", name: "饼干", sellingPoint: "掉渣", durationSec: 15 }));
-    assert.equal(normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 13 }).durationSec, 13);
+    assert.equal(normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 13, form: "voice" }).durationSec, 13);
+    assert.equal(normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", form: "show" }).durationSec, 15);
     const shots = normalizeDeskInput({
       category: "零食",
       name: "饼干",
@@ -50,8 +51,8 @@ describe("normalizeDeskInput", () => {
     }).shots;
     assert.equal(shots[0], "掰开");
     assert.equal(shots.length, 12);
-    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 3 }));
-    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 90 }));
+    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 3, form: "voice" }));
+    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 90, form: "voice" }));
     assert.throws(() => normalizeDeskInput({ category: "零食", name: "", sellingPoint: "掉渣", durationSec: 15 }));
   });
 
@@ -74,8 +75,10 @@ describe("buildDeskPlanMessages", () => {
       visibleFacts: "倒进杯子有细泡",
     });
     const text = messages.map((item) => item.content).join("\n");
-    assert.match(text, /1 到 3 句/);
+    assert.match(text, /41 个字左右/);
+    assert.match(text, /落在 39 到 43/);
     assert.match(text, /描述这个商品/);
+    assert.deepEqual(showCopyBudget({ form: "show" }), { target: 41, min: 39, max: 43, requested: false });
     assert.match(text, /细泡挂杯/);
     assert.match(text, /不要写配音/);
     assert.match(text, /这不是封面/);
@@ -315,7 +318,7 @@ describe("parseDeskPlan", () => {
     assert.equal(plan.beats.length, 4);
     assert.equal(plan.beats[0].caption, "酥到掉渣");
     assert.equal(plan.beats[0].captionChars, 4);
-    assert.equal(plan.cover.line, "这包饼干一掰开就掉渣，咬一口还是酥的。");
+    assert.equal(plan.cover.line, "这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。");
     assert.equal(plan.compliance[0], "包装上的字够用");
   });
 
@@ -409,9 +412,7 @@ describe("createDeskPlan", () => {
 - 5–15秒 | 咬一口
 
 ## 全程文案
-文案：先别急着划走
-又脆又香，越嚼越停不下来
-薯片在它跟前都得往后站！
+文案：先别急着划走，又脆又香越嚼越停不下来，薯片在它跟前都得往后站，追剧正好抱着慢慢吃一口。
 为什么：按贴来的展示文案改写。
 
 ## 合规
@@ -454,8 +455,7 @@ describe("createDeskPlan", () => {
 - 5–15秒 | 咬一口
 
 ## 全程文案
-文案：这罐卷卷土豆一打开就停不下来。
-咬下去又酥又脆，追剧的时候正好抱着吃。
+文案：这罐卷卷土豆一打开就停不下来，咬下去又酥又脆，追剧的时候正好抱着吃，越嚼越香还想再来。
 为什么：用两句描述这个商品。
 
 ## 合规
@@ -474,8 +474,8 @@ describe("createDeskPlan", () => {
       },
     });
     assert.equal(calls.length, 2);
-    assert.match(calls[0][1].content, /全程文案写 1 到 3 句/);
-    assert.match(calls[1][1].content, /描述这个商品/);
+    assert.match(calls[0][1].content, /全程文案写 41 个字左右/);
+    assert.match(calls[1][1].content, /全程文案写 41 个字左右/);
     assert.match(plan.cover.line, /又酥又脆/);
   });
 
@@ -520,8 +520,8 @@ describe("createDeskPlan", () => {
         cover: { line: "十多块钱两大罐卷卷土豆，空心酥脆，咬一口掉渣。", reason: "描述商品" },
       },
     }).map((item) => item.content).join("\n");
-    assert.deepEqual(showCopyBudget({ form: "show", extraPrompt: "生成20字左右的" }), { target: 20, min: 18, max: 22 });
-    assert.deepEqual(showCopyBudget({ form: "show", extraPrompt: "生成30字左右的" }), { target: 30, min: 28, max: 32 });
+    assert.deepEqual(showCopyBudget({ form: "show", extraPrompt: "生成20字左右的" }), { target: 20, min: 18, max: 22, requested: true });
+    assert.deepEqual(showCopyBudget({ form: "show", extraPrompt: "生成30字左右的" }), { target: 30, min: 28, max: 32, requested: true });
     assert.match(text, /生成20字左右的/);
     assert.match(text, /写 20 个字左右/);
     assert.match(text, /落在 18 到 22/);
