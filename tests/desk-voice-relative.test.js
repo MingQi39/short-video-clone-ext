@@ -13,7 +13,8 @@ function spoken(n) {
   const base = "这罐苹果汁我是随手拿的倒出来尝一口真有点惊喜配料表就一行苹果喝着清淡不甜这个我会回购闻着是清爽的苹果香入口酸甜不齁";
   let text = "";
   while (countVoiceChars(text) < n) text += base[countVoiceChars(text) % base.length];
-  return text + "！";
+  let k = 0;
+  return text.replace(/(.{9})(?=.)/g, (m) => m + (++k % 3 === 0 ? "～" : "，")) + "！";
 }
 
 function output(n) {

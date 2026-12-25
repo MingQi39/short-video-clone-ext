@@ -84,7 +84,9 @@ function baseVersionBlock(desk) {
   if (voice) lines.push("", "## 配音", "全文：" + (prev.voice?.text || ""));
   lines.push("", planTail({ ...prev, compliance: prev.compliance }, { cover: !voice }));
   const kept = voice ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、全程文案、标题、简介和话题";
-  const how = note
+  const how = wantsSpokenDurationFix(desk)
+    ? "用户这次要求把朗读收到所选成片的秒数。上一版如果超时或不够，就换一种句式和说法重写，事实和先说、中间说的顺序留着，不要整条沿用这一版，也不要只改几个字。"
+    : note
     ? "用户在「这次要改的」里写了要求。只改要求里说到的地方，要求里没提到的" + kept + "，尽量保留这一版原来的写法，不要整条换成另一种说法。"
     : "用户这次没有写修改要求。可以在这一版的基础上重写，但底稿必须是上面这一版，不要拿别的版本当底稿。";
   return lines.join("\n") + "\n\n这次生成是在上面这一版历史版本的基础上，按「这次要改的」来修改。" + how + "字数、时长和分镜时间仍按上面的规定。";
@@ -303,10 +305,28 @@ export function voiceSyllables(text) {
   return { syllables, pauseSec };
 }
 
-/** 估算这条配音朗读要多少秒。 */
+function typicalPauseSec(syllables) {
+  return syllables * (
+    VOICE_TIMING.pauseSec["，"] / VOICE_TIMING.typicalShortPauseEvery
+    + VOICE_TIMING.pauseSec["。"] / VOICE_TIMING.typicalEndPauseEvery
+  );
+}
+
+/** 估算这条配音朗读要多少秒。缺逗号、句号时仍按一般停顿算，避免少标点反而估得更短。 */
 export function estimateVoiceSeconds(text) {
   const { syllables, pauseSec } = voiceSyllables(text);
-  return syllables * VOICE_TIMING.secPerSyllable + pauseSec;
+  return syllables * VOICE_TIMING.secPerSyllable + Math.max(pauseSec, typicalPauseSec(syllables));
+}
+
+const VOICE_RUN_LIMIT = 16;
+
+/** 配音里有没有一口气念太长、中间不断句的地方。 */
+export function voicePunctuationMiss(text) {
+  const src = stripVoiceColor(text);
+  const parts = String(src || "").split(/[，,。．.！!？?；;：:、～~…\n]/);
+  const long = parts.find((part) => countVoiceChars(part) >= VOICE_RUN_LIMIT);
+  if (!long) return "";
+  return "有的句子太长，中间没有逗号或句号断开。";
 }
 
 function round1(n) {
@@ -495,9 +515,17 @@ function revisionNote(desk) {
   return String(desk?.extraPrompt || "").trim();
 }
 
-/** 用户写了修改要求，并且手里有上一版配音或历史底稿。 */
+/** 用户这次是在要求把朗读秒数改到成片时长。 */
+export function wantsSpokenDurationFix(desk) {
+  const note = revisionNote(desk);
+  if (!note) return false;
+  return /秒/.test(note) && /(生成|时间|时长|秒数|不是|不对|改成|收到|缩短|加长|合适)/.test(note);
+}
+
+/** 用户写了修改要求，并且手里有上一版配音或历史底稿。秒数不对时要重写到合适时长，不按局部修改处理。 */
 function editingPrevious(desk) {
   if (!revisionNote(desk)) return false;
+  if (wantsSpokenDurationFix(desk)) return false;
   if (desk?.basedOnVersion && desk.previousPlan) return true;
   return desk?.form === "voice" && Boolean(String(desk.previousVoice || "").trim());
 }
@@ -597,10 +625,13 @@ function revisionBlock(desk) {
 ${note}
 用户要求和模仿的脚本冲突时，以用户这次的要求为准。没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
   }
+  const durationNote = wantsSpokenDurationFix(desk)
+    ? "\n这次要把朗读收到所选成片的秒数。上一版如果超时或不够，就换一种句式和说法重写，不要整条沿用上一版，也不要只改几个字。事实和先说、中间说的顺序留着，秒数必须落在合适范围。"
+    : "";
   return `
 ## 这次重写
 下面是用户刚刚写的要求，和上面的产品事实一起用。画面和配音都要体现。
-${note}
+${note}${durationNote}
 没写到的部分，仍按上面的口气、字数和格式。${countNote}包装上没有的配料、功效、价格、销量，不要因为这段就编出来。`;
 }
 
@@ -608,7 +639,7 @@ function variationBlock(desk) {
   const prev = String(desk.previousVoice || "").trim();
   const onVersion = Boolean(desk.basedOnVersion && desk.previousPlan);
   const keepBase = prev && desk.form === "voice" && Boolean(voiceBudgetFor(desk)?.relative);
-  if (onVersion && !keepBase) {
+  if (onVersion && !keepBase && !wantsSpokenDurationFix(desk)) {
     return "用「我」，口语自然，事实只用上面这个产品的。底稿是用户选定的那一版历史版本，见下面的「所选历史版本」，在它的基础上改，不要为了换说法而离开那一版。";
   }
   if (editingPrevious(desk) && !keepBase && prev) {
@@ -622,6 +653,11 @@ ${prev}
 ## 上一版
 ${prev}
 这一版要在上一版原文的基础上改字数，原来的句子、开头、比喻和结尾尽量保留，只补或删需要的那几个字。`
+    : prev && wantsSpokenDurationFix(desk)
+    ? `
+## 上一版
+${prev}
+上一版的朗读秒数不对。这一版要换一种句式和说法重写，收到所选成片的秒数，不要整条沿用上一版，也不要只改几个字。`
     : prev
     ? `
 ## 上一版
@@ -644,9 +680,24 @@ function wantsSuipaiOpening(desk) {
   return suipaiOpeningMode(desk) === "required";
 }
 
-/** 只有「这次要改的」具有写作指令权限。事实和源脚本不自动升级成要求。 */
+/** 事实栏里如果写的是先说、中间说这类顺序，按写法要求用；包装引文和普通事实不升级。 */
+function factsSpeakingOrderNote(desk) {
+  const facts = String(desk?.visibleFacts || "").trim();
+  if (!facts) return "";
+  if (/包装.{0,16}(印着|写着|写了)|[“"「][^”"」]{0,24}(先说|先讲|第一句|中间说|最后说)/.test(facts)) return "";
+  if (!/(?:^|[，,。；;\s])(?:先说|先讲|开头说|开头讲|中间说|中间讲|最后说|最后讲|结尾说|结尾讲)/.test(facts)
+    && !/^(?:先说|先讲|开头说|开头讲|中间说|中间讲|最后说|最后讲|结尾说|结尾讲)/.test(facts)) {
+    return "";
+  }
+  return facts;
+}
+
+/** 「这次要改的」有写作指令权限。事实栏里写明的先说、中间说也按这次的顺序要求核对。 */
 export function userWritingRequest(desk) {
-  return String(desk?.extraPrompt || desk?.explicitInstruction || "").trim();
+  const extra = String(desk?.extraPrompt || desk?.explicitInstruction || "").trim();
+  const facts = factsSpeakingOrderNote(desk);
+  if (extra && facts && extra !== facts) return extra + "。" + facts;
+  return extra || facts;
 }
 
 function userOverridesOpening(desk) {
@@ -654,10 +705,10 @@ function userOverridesOpening(desk) {
   if (!note) return false;
   const intents = parseIntentInstructions({ requirements: [note] });
   if (intents.some((item) => item.intent === "opening.price" && item.mode === "forbidden")) return true;
-  if (/不要|别用|禁止|勿/.test(note) && !/第一句|第[一二三四五六七八九十两\d]+句|放在前面|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|价格开头|报价格/.test(note)) {
+  if (/不要|别用|禁止|勿/.test(note) && !/第一句|第[一二三四五六七八九十两\d]+句|放在前面|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|价格开头|报价格|先说|先讲|中间说|中间讲|最后说|开头说/.test(note)) {
     return false;
   }
-  return /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说/.test(note);
+  return /第一句|第[一二三四五六七八九十两\d]+句|开头|短点|短一点|不要有逗号|不要逗号|就一句|变成一句话|放在前面|放在第|这一句|然后说|接着说|先说|先讲|中间说|中间讲|最后说|最后讲|开头说|开头讲|结尾说/.test(note);
 }
 
 function firstSpokenSentence(text) {
@@ -786,6 +837,86 @@ function mentionsFollowup(sentence, after) {
   return false;
 }
 
+function speakingOrderFacts(line) {
+  const src = String(line || "").trim();
+  const facts = [];
+  for (const item of src.match(/\d+(?:\.\d+)?/g) || []) facts.push(item);
+  for (const part of src.split(/\d+(?:\.\d+)?%?|[%％]|[，,、；;\s]+/)) {
+    const word = part.replace(/以上|以下|左右/g, "").trim();
+    if (word.length >= 2 && word.length <= 12) facts.push(word);
+  }
+  return [...new Set(facts)];
+}
+
+function speakingOrderSpoken(text, line) {
+  const facts = speakingOrderFacts(line);
+  if (!facts.length) return plainSpoken(text).includes(plainSpoken(line));
+  return facts.every((fact) => factSpoken(text, fact));
+}
+
+function speakingOrderIndex(text, line) {
+  const got = plainSpoken(text);
+  const facts = speakingOrderFacts(line);
+  let found = -1;
+  for (const fact of facts) {
+    const needle = /^\d+(?:\.\d+)?$/.test(fact) ? fact : plainSpoken(fact);
+    const at = needle ? got.toUpperCase().indexOf(String(needle).toUpperCase()) : -1;
+    if (at < 0) continue;
+    if (found < 0 || at < found) found = at;
+  }
+  return found;
+}
+
+/** 用户写的先说、中间说、最后说。 */
+function speakingOrderRequests(note) {
+  const text = String(note || "").trim();
+  if (!text) return [];
+  const out = [];
+  const re = /(先说|先讲|开头说|开头讲|中间说|中间讲|最后说|最后讲|结尾说|结尾讲)\s*([^，,。；;]+)/g;
+  let match;
+  while ((match = re.exec(text))) {
+    const cue = match[1];
+    const line = String(match[2] || "").replace(/^[的了\s]+/, "").trim();
+    if (!line) continue;
+    const kind = /先|开头/.test(cue) ? "first" : /中间/.test(cue) ? "middle" : "last";
+    out.push({ kind, line, facts: speakingOrderFacts(line) });
+  }
+  return out;
+}
+
+function speakingOrderMiss(note, voiceText) {
+  const orders = speakingOrderRequests(note);
+  if (!orders.length) return "";
+  const text = String(voiceText || "").trim();
+  const sentences = spokenSentences(text);
+  if (!sentences.length) return "";
+  for (const order of orders) {
+    if (!speakingOrderSpoken(text, order.line)) return "「" + order.line + "」没有写进配音。";
+    if (order.kind === "first" && !speakingOrderSpoken(sentences[0] || "", order.line)) {
+      return "「" + order.line + "」没有先说。";
+    }
+    if (order.kind === "last" && !speakingOrderSpoken(sentences[sentences.length - 1] || "", order.line)) {
+      return "「" + order.line + "」没有放在最后说。";
+    }
+    if (order.kind === "middle") {
+      const middle = sentences.length >= 3 ? sentences.slice(1, -1).join("！") : sentences.slice(1).join("！");
+      if (!middle || !speakingOrderSpoken(middle, order.line)) {
+        return "「" + order.line + "」没有放在中间说。";
+      }
+    }
+  }
+  const first = orders.find((item) => item.kind === "first");
+  const middle = orders.find((item) => item.kind === "middle");
+  if (first && middle) {
+    const firstAt = speakingOrderIndex(text, first.line);
+    const middleAt = speakingOrderIndex(text, middle.line);
+    if (firstAt >= 0 && middleAt >= 0 && middleAt < firstAt) {
+      return "「" + middle.line + "」没有放在中间说。";
+    }
+  }
+  return "";
+}
+
 /** 这次有没有写下要核对的开头、逗号或先后顺序。 */
 export function writingRequestChecked(desk) {
   return userOverridesOpening(desk);
@@ -838,6 +969,8 @@ export function writingRequestMiss(desk, voiceText) {
       }
     }
   }
+  const spokenMiss = speakingOrderMiss(note, text);
+  if (spokenMiss) return spokenMiss;
   if (!placements.length) {
     const placed = placedSentenceRequest(note);
     if (placed) {
@@ -864,9 +997,14 @@ function writingRequestBlock(desk) {
     if (placed.kind === "last") return `\n最后一句必须说到「${placed.line}」，不要把价格放到前面。`;
     return `\n第${placed.index}句必须说到「${placed.line}」，不要把这句提前到第${placed.index}句前面，也不要推后。${placed.after ? `第${placed.index}句的下一句必须接着说「${placed.after}」。` : ""}`;
   }).join("");
+  const spoken = speakingOrderRequests(note).map((item) => {
+    if (item.kind === "first") return `\n第一句必须说到「${item.line}」，不要先说别的再补这句，也不要把这句放到后面。`;
+    if (item.kind === "middle") return `\n中间必须说到「${item.line}」，不要放到第一句，也不要放到最后一句。`;
+    return `\n最后一句必须说到「${item.line}」。`;
+  }).join("");
   return `## 这次的写法要求
 ${note}
-这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}`;
+这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}${spoken}`;
 }
 
 function libraryPool(input = {}) {
@@ -1032,11 +1170,11 @@ ${voiceShotOrder(desk)}
 
 每一段写这一镜里接着说的那句，连起来是一条口播，不要各讲各的。只数汉字和数字，标点不算。${countLine}少了不算写完，多了就删。不能只在第一段把话说完。
 
-标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，「～」是拖一下、语气软下来。放在这句真正想强调的地方，不要每条都放在同样的意思上。逗号、句号照常用。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。标题和简介不要加这些符号。
+标点是给配音看的，必须写进每一段配音和全文，不要生成完再删掉。「！」是加重、上扬，「～」是拖一下、语气软下来。放在这句真正想强调的地方，不要每条都放在同样的意思上。逗号、句号照常用，一句里该停的地方就断开，不要一口气写下超过十五个字还不加逗号或句号。不要为了凑时长删掉逗号、句号。一条里「！」和「～」都要出现。不要写成没有标点的一长串，也不要每一句都用句号收死。标题和简介不要加这些符号。
 
 字幕颜色也写进每一段配音和全文，给剪字幕的人看哪里要换颜色。没包起来的是白字。只用这两种：{黄}价格、数量、规格、卖点词{/黄}，{红}反差、否定、最想让人记住的那一下{/红}。只包短词，不要整句涂色，每句最多两处，一条里黄和红都要有。标记不念出来，不算字。全文里某几个字是什么颜色，对应那一段配音里也是同样的颜色。标题、简介不要加这些标记。
 
-配音一段接一段，连起来是一条，不要每镜各讲各的。说的顺序按这次模仿的脚本。${revisionNote(desk) ? "用户在「这次要改的」里如果要求挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套原来的顺序把那句放回去。" : ""}
+配音一段接一段，连起来是一条，不要每镜各讲各的。说的顺序按这次模仿的脚本。${revisionNote(desk) || factsSpeakingOrderNote(desk) ? "用户这次如果要求先说、中间说、挪动某句、调整顺序或改某一处，按用户的要求改，不要为了套原来的顺序把那句放回去。" : ""}
 
 不要写「如果你是某类人」。不要报幕，这些说法都不要出现：拉环一开、气泡先冒出来、包装上写着、镜头停在、冰块打底、搅一搅、并排展示。涨价、羊毛、尝鲜价、冲销量，只有材料里写了才说。不要用「最、第一、保证、头一个」。
 
@@ -1182,6 +1320,9 @@ export function tightenVoiceEmphasis(text, keep = 2) {
       if (seen[ch] < limits[ch]) {
         out += ch;
         seen[ch] += 1;
+      } else {
+        const next = src[i + 1] || "";
+        if (next && !/[，,。．.！!？?；;：:、～~…\s]/.test(next)) out += "，";
       }
       i += 1;
       continue;
@@ -1202,6 +1343,7 @@ function relaxLongVoice(plan, budget) {
     if (nextText === normalizeVoiceMarkup(plan.voice.text)) continue;
     const after = round1(estimateVoiceSeconds(nextText));
     if (after < budget.minSec || after >= before) continue;
+    if (voicePunctuationMiss(nextText)) continue;
     const dist = Math.abs(after - budget.sec);
     if (!chosen || dist < chosen.dist) chosen = { nextText, after, dist, keep };
     if (after <= budget.maxSec) break;
@@ -1216,6 +1358,172 @@ function relaxLongVoice(plan, budget) {
   }
   applyVoiceBudget(plan, budget);
   return true;
+}
+
+function splitSpokenChunks(text) {
+  const src = String(text || "");
+  const chunks = [];
+  let buf = "";
+  for (const ch of src) {
+    buf += ch;
+    if (/[。！？!?～]/.test(ch)) {
+      chunks.push(buf);
+      buf = "";
+    }
+  }
+  if (buf.trim()) chunks.push(buf);
+  return chunks.filter((item) => item.trim());
+}
+
+function repairVoicePunctuation(text) {
+  const src = String(text || "");
+  if (!voicePunctuationMiss(src)) return src;
+  let out = "";
+  let run = 0;
+  for (const ch of src) {
+    out += ch;
+    if (/[\p{Script=Han}\p{N}]/u.test(ch)) {
+      run += 1;
+      if (run >= 10) {
+        out += "，";
+        run = 0;
+      }
+    } else if (/[，,。．.！!？?；;：:、～~…\n]/.test(ch)) {
+      run = 0;
+    }
+  }
+  return out;
+}
+
+function chunkProtected(chunk, index, chunks, desk) {
+  if (index === 0) return true;
+  const orders = speakingOrderRequests(userWritingRequest(desk));
+  if (orders.some((order) => speakingOrderSpoken(chunk, order.line))) return true;
+  const middle = orders.find((order) => order.kind === "middle");
+  if (middle && index === chunks.length - 1 && chunks.length >= 2 && speakingOrderSpoken(chunks[index - 1], middle.line)) {
+    return true;
+  }
+  return false;
+}
+
+function trimOptionalClause(text, desk) {
+  const chunks = splitSpokenChunks(text);
+  let longest = -1;
+  for (let i = 0; i < chunks.length; i += 1) {
+    if (i > 0 && chunkProtected(chunks[i], i, chunks, desk)) continue;
+    if (countVoiceChars(chunks[i]) < 12) continue;
+    if (longest < 0 || countVoiceChars(chunks[i]) > countVoiceChars(chunks[longest])) longest = i;
+  }
+  if (longest < 0) return "";
+  const parts = chunks[longest].split(/(?<=[，,])/);
+  if (parts.length < 2) return "";
+  const nextChunks = chunks.slice();
+  nextChunks[longest] = parts.slice(0, -1).join("");
+  return nextChunks.join("");
+}
+
+function dropOptionalChunk(text, desk) {
+  const chunks = splitSpokenChunks(text);
+  for (let i = chunks.length - 1; i >= 1; i -= 1) {
+    if (chunkProtected(chunks[i], i, chunks, desk)) continue;
+    const next = chunks.filter((_, index) => index !== i).join("");
+    if (next.trim()) return next;
+  }
+  return "";
+}
+
+function lengthenVoiceText(text, desk, step = 0) {
+  const point = String(desk?.sellingPoint || "").trim() || "这个味道";
+  const pieces = [
+    "我还会再拿～",
+    `还是${point}～`,
+    `咬一口还是${point}，我还会再拿！`,
+  ];
+  const piece = pieces[Math.min(step, pieces.length - 1)];
+  const base = String(text || "");
+  return /[。！？!?～]$/.test(base) ? base + piece : base + "，" + piece;
+}
+
+function keepMiddleFact(text, desk) {
+  const middle = speakingOrderRequests(userWritingRequest(desk)).find((order) => order.kind === "middle");
+  if (!middle) return text;
+  const sentences = spokenSentences(text);
+  if (sentences.length < 2) return text;
+  const last = sentences[sentences.length - 1] || "";
+  if (!speakingOrderSpoken(last, middle.line)) return text;
+  const fact = [middle.line, ...middle.facts.slice().sort((a, b) => b.length - a.length)].find((item) => last.includes(item));
+  if (!fact) return text;
+  const at = String(text).lastIndexOf(fact);
+  if (at < 0) return text;
+  let pos = at + fact.length;
+  const close = String(text).slice(pos).match(/^\{\/[^}]+\}/);
+  if (close) pos += close[0].length;
+  if (/[！!]/.test(String(text)[pos] || "")) return text;
+  return String(text).slice(0, pos) + "！" + String(text).slice(pos);
+}
+
+function syncBeatSpoken(plan) {
+  const chunks = splitSpokenChunks(plan?.voice?.text);
+  const beats = Array.isArray(plan?.beats) ? plan.beats : [];
+  if (!chunks.length || !beats.length) return;
+  let cursor = 0;
+  for (let i = 0; i < beats.length; i += 1) {
+    const remainBeats = beats.length - i;
+    const remainChunks = chunks.length - cursor;
+    const take = Math.max(1, Math.round(remainChunks / remainBeats));
+    const spoken = chunks.slice(cursor, cursor + take).join("") || chunks[chunks.length - 1];
+    beats[i].spoken = spoken;
+    beats[i].spokenChars = countVoiceChars(spoken);
+    cursor += take;
+  }
+}
+
+/** 模型没收进合适秒数时，按句删补，收到所选成片的朗读区间。 */
+function fitVoiceToDuration(plan, budget, desk) {
+  if (!plan?.voice || budget?.mode !== "duration") return false;
+  let text = repairVoicePunctuation(plan.voice.text);
+  let seconds = round1(estimateVoiceSeconds(text));
+  let guard = 0;
+  while (seconds > budget.maxSec && guard < 24) {
+    guard += 1;
+    const dropped = dropOptionalChunk(text, desk) || trimOptionalClause(text, desk);
+    if (!dropped) break;
+    const nextSec = round1(estimateVoiceSeconds(dropped));
+    if (nextSec < budget.minSec) {
+      const trimmed = trimOptionalClause(text, desk);
+      if (!trimmed) break;
+      const trimSec = round1(estimateVoiceSeconds(trimmed));
+      if (trimSec < budget.minSec || trimSec >= seconds) break;
+      text = trimmed;
+      seconds = trimSec;
+      continue;
+    }
+    text = dropped;
+    seconds = nextSec;
+  }
+  while (seconds < budget.minSec && guard < 36) {
+    const grown = lengthenVoiceText(text, desk, guard);
+    guard += 1;
+    const nextSec = round1(estimateVoiceSeconds(grown));
+    if (nextSec > budget.maxSec) continue;
+    text = grown;
+    seconds = nextSec;
+  }
+  text = keepMiddleFact(repairVoicePunctuation(text), desk);
+  seconds = round1(estimateVoiceSeconds(text));
+  if (seconds > budget.maxSec) {
+    const trimmed = trimOptionalClause(text, desk);
+    if (trimmed) {
+      text = keepMiddleFact(trimmed, desk);
+      seconds = round1(estimateVoiceSeconds(text));
+    }
+  }
+  if (text === plan.voice.text && seconds === plan.voice.seconds) return false;
+  plan.voice.text = text;
+  plan.voice.chars = countVoiceChars(text);
+  syncBeatSpoken(plan);
+  applyVoiceBudget(plan, budget);
+  return plan.voice.fit === "ok" && !voicePunctuationMiss(plan.voice.text);
 }
 
 function applyVoiceBudget(plan, budget) {
@@ -1447,11 +1755,11 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
   const timeNote = byTime ? `读完估计要 ${seconds} 秒，目标是 ${budget.targetSec} 秒。` : "";
   const largeCut = byTime && !short && seconds - budget.targetSec >= VOICE_GAP_WARN_SEC && !editingPrevious(desk);
   const how = short
-    ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。在原来的内容上补：把已经说到的数量、便宜感、卖点、体验或使用场景说得更具体一点，或者补一句同一条里接得上的感受。不要另起一条，不要重复前面的句子，也不要补进禁掉的原话。`
+    ? `${timeNote}现在只有 ${chars} 个字，少了大约 ${diff} 个字。换一种句式把已经说到的数量、便宜感、卖点、体验或使用场景说得更具体一点，或者补一句同一条里接得上的感受。不要另起一条，不要重复前面的句子，也不要补进禁掉的原话。秒数必须落在合适范围。`
     : largeCut
-      ? `${timeNote}现在有 ${chars} 个字，大约多了 ${diff} 个字。这不是删一两个字能收住的。先把多余的「！」「～」收掉，一条里各留一两处。还长就删掉重复的数量、重复的卖点和重复的感受，整句删，不要每句都只删一两个字。开头的价格、中间的数量和便宜感、结尾的使用场景各留一遍。`
+      ? `${timeNote}现在有 ${chars} 个字，大约多了 ${diff} 个字。这不是删一两个字能收住的。换一种句式和说法重写，收到目标秒数。先把多余的「！」「～」收掉，一条里各留一两处。还长就删掉重复的数量、重复的卖点和重复的感受，整句删，不要每句都只删一两个字。开头的价格、中间的数量和便宜感、结尾的使用场景各留一遍。`
       : byTime
-        ? `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。先看是不是「！」「～」和逗号停顿太多：去掉多余的拖音和加重，留下至少一处「！」和一处「～」。还长就删重复的意思和可有可无的话，留下原来的口气和顺序。`
+        ? `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。换一种句式和说法，把朗读收到目标秒数。先看是不是「！」「～」太多：去掉多余的拖音和加重，留下至少一处「！」和一处「～」。逗号、句号要留着，用来断句。还长就删重复的意思和可有可无的话。`
         : `${timeNote}现在有 ${chars} 个字，多了大约 ${diff} 个字。在原来的内容上删：去掉重复的意思和可有可无的话，留下原来的口气和顺序。`;
   const beats = (plan.beats || [])
     .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
@@ -1461,7 +1769,7 @@ function voiceFixMessages(desk, messages, plan, budget, attempt) {
     messages[0],
     {
       role: "user",
-      content: withAppendix(`${largeCut ? "下面这条配音读完比片子长了太多，用不了。口气和顺序留下，把朗读时长收到合适范围。" : byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
+      content: withAppendix(`${largeCut ? "下面这条配音读完比片子长了太多，用不了。换一种句式和说法，把朗读时长收到合适范围。" : byTime && !editingPrevious(desk) ? "下面这条配音朗读时长不对，用不了。请换一种句式和说法，把朗读时长改到合适范围。" : byTime ? "下面这条配音朗读时长不对，用不了。请把朗读时长改到合适范围，内容和写法尽量不动。" : "下面这条配音字数不对，用不了。请只改字数，内容和写法尽量不动。"}
 
 产品：${desk.name}（${desk.category}）
 卖点：${desk.sellingPoint}
@@ -1476,10 +1784,46 @@ ${beats}
 只数汉字和数字，标点不算。${budget.relative ? `用户要求在重新生成前那条配音（${budget.relative.base} 个字）的基础上${budget.relative.delta > 0 ? `加 ${budget.relative.delta}` : `减 ${-budget.relative.delta}`} 个字，也就是 ${budget.target} 个字` : budget.requested ? `用户要求写 ${budget.target} 个字` : byTime ? `${budget.sec} 秒的片子，朗读要接近 ${budget.sec} 秒，估出来在 ${budget.minSec} 到 ${budget.maxSec} 秒之间` : `${budget.sec} 秒要写 ${budget.target} 个字`}${byTime ? "" : `，必须落在 ${budget.min} 到 ${budget.max}`}。
 ${how}
 不要用「然后、其实、就是」灌字。材料里没有的配料、功效、价格、销量、活动不要编。
-字幕颜色标记 {黄}{/黄}、{红}{/红} 要留着。改字时标记不算字，也不要整句涂色。保留原来的口播写法和口气：用「我」，「！」和「～」都要留着${byTime ? (short ? "" : "，但不要堆太多。可以去掉多余的「～」「！」和逗号，把停顿减下来") : "，标点不要删"}。画面、时间和镜头顺序不要改，只把每一段配音跟着改。发布照原样保留。${String(desk.extraPrompt || "").trim() ? `\n用户这次要改的：${String(desk.extraPrompt).trim()}` : ""}${userWritingRequest(desk) ? `\n用户这次的写法要求：${userWritingRequest(desk)}\n没做到的地方按这个要求改，不要改回固定开头，也不要把用户要求放到前面的内容挪回去。补时长或补字数时，用户指定的句子和位置保持不动，在其他句子里补。` : ""}
+字幕颜色标记 {黄}{/黄}、{红}{/红} 要留着。改字时标记不算字，也不要整句涂色。保留原来的口播写法和口气：用「我」，「！」和「～」都要留着${byTime ? (short ? "" : "，但不要堆太多。可以去掉多余的「～」「！」") : ""}。逗号、句号要留着，用来断句，不要靠删标点把时长收下来。画面、时间和镜头顺序不要改，只把每一段配音跟着改。发布照原样保留。${String(desk.extraPrompt || "").trim() ? `\n用户这次要改的：${String(desk.extraPrompt).trim()}` : ""}${userWritingRequest(desk) ? `\n用户这次的写法要求：${userWritingRequest(desk)}\n没做到的地方按这个要求改，不要改回固定开头，也不要把用户要求放到前面的内容挪回去。补时长或补字数时，用户指定的句子和位置保持不动，在其他句子里补。` : ""}
 
 ${writingGuideBlock(desk)}
 ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、「～」的停顿和拖音要算进去，不在 ${budget.minSec} 到 ${budget.maxSec} 秒之间就再改。` : `写完自己数一遍全文的字数，不在区间里就再改，直到落在 ${budget.min} 到 ${budget.max}。`}这是第 ${attempt} 次改字数。
+
+输出格式必须是：
+## 画面
+- 0–2秒 | 画面动作 | 这一段配音
+## 配音
+全文：
+## 发布
+标题：${plan.postTitle || ""}
+简介：${plan.brief || ""}
+话题：${plan.topics || ""}`, messages),
+    },
+  ];
+}
+
+function voicePunctuationFixMessages(desk, messages, plan, miss, attempt) {
+  const beats = (plan.beats || [])
+    .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
+    .join("\n");
+  return [
+    messages[0],
+    {
+      role: "user",
+      content: withAppendix(`下面这条配音断句不对，用不了。${miss}
+请只补逗号、句号，把该停的地方断开。字和顺序尽量不动，不要为了凑时长删掉标点。每一段配音和全文都要补上。「！」和「～」留着。
+
+产品：${desk.name}（${desk.category}）
+
+## 画面
+${beats}
+
+## 配音
+全文：${plan.voice?.text || ""}
+
+${writingRequestBlock(desk)}
+${writingGuideBlock(desk)}
+这是第 ${attempt} 次补断句。
 
 输出格式必须是：
 ## 画面
@@ -1529,8 +1873,21 @@ export async function createDeskPlan({ complete, ...input }) {
     fail("脚本库里还没有这个品类的脚本，先去字幕脚本页贴几条再生成");
   }
   const messages = buildDeskPlanMessages({ ...input, imitation: desk.imitation });
-  let raw = await complete(messages);
-  let plan = parseDeskPlan(raw, desk.form);
+  let raw = "";
+  let plan = null;
+  let parseError = null;
+  for (let parseAttempt = 0; parseAttempt < 3; parseAttempt += 1) {
+    raw = await complete(messages);
+    try {
+      plan = parseDeskPlan(raw, desk.form);
+      parseError = null;
+      break;
+    } catch (error) {
+      parseError = error;
+      if (error?.code !== "BAD_OUTPUT") throw error;
+    }
+  }
+  if (!plan) throw parseError;
   const voice = desk.form === "voice";
   const budget = voice ? voiceBudgetFor(desk) : null;
   if (voice && plan.voice) {
@@ -1539,11 +1896,12 @@ export async function createDeskPlan({ complete, ...input }) {
   }
   const voiceOk = (p) => !voice || !p.voice || p.voice.fit === "ok";
   const timeProblem = (p) => beatTimelineProblem(p.beats, desk.durationSec);
+  const punctMiss = (p) => (voice ? voicePunctuationMiss(p.voice?.text) : "");
   const requestMiss = (p) => (voice ? writingRequestMiss(desk, p.voice?.text) : "");
   const rewriteMiss = (p) => showRewriteMiss(desk, p);
   const copyMiss = (p) => showCopyCharMiss(desk, p);
   const score = (p) => ({
-    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0),
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
     voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countVoiceChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
   });
@@ -1553,9 +1911,11 @@ export async function createDeskPlan({ complete, ...input }) {
   const openingGap = voice && plan.voice && budget?.mode === "duration"
     ? Math.abs(round1(estimateVoiceSeconds(plan.voice.text)) - budget.sec)
     : 0;
-  const fixAttempts = (writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS) + (openingGap >= VOICE_GAP_WARN_SEC ? 2 : 0);
+  const punctGap = voice && plan.voice && voicePunctuationMiss(plan.voice.text) ? 2 : 0;
+  const durationGap = voice && budget?.mode === "duration" && plan.voice && plan.voice.fit !== "ok" ? 2 : 0;
+  const fixAttempts = (writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS) + (openingGap >= VOICE_GAP_WARN_SEC ? 2 : 0) + punctGap + durationGap;
   for (let attempt = 1; attempt <= fixAttempts; attempt += 1) {
-    if (!timeProblem(best.plan) && voiceOk(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan)) break;
+    if (!timeProblem(best.plan) && voiceOk(best.plan) && !punctMiss(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan)) break;
     const problem = timeProblem(best.plan);
     let nextRaw;
     let next;
@@ -1566,9 +1926,11 @@ export async function createDeskPlan({ complete, ...input }) {
           ? showRewriteFixMessages(desk, messages, best.plan, copyMiss(best.plan), attempt)
           : problem
             ? timelineFixMessages(desk, messages, best.plan, problem, budget, attempt)
-            : !voiceOk(best.plan)
-              ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
-              : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
+            : punctMiss(best.plan)
+              ? voicePunctuationFixMessages(desk, messages, best.plan, punctMiss(best.plan), attempt)
+              : !voiceOk(best.plan)
+                ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
+                : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
     } catch (error) {
@@ -1585,12 +1947,26 @@ export async function createDeskPlan({ complete, ...input }) {
     if (better(nextScore, best.score)) best = { plan: next, raw: nextRaw, score: nextScore };
     plan = next;
   }
+  if (voice && best.plan.voice) {
+    applyVoiceBudget(best.plan, budget);
+    relaxLongVoice(best.plan, budget);
+    if (voicePunctuationMiss(best.plan.voice.text)) {
+      best.plan.voice.text = repairVoicePunctuation(best.plan.voice.text);
+      best.plan.voice.chars = countVoiceChars(best.plan.voice.text);
+      applyVoiceBudget(best.plan, budget);
+    }
+    fitVoiceToDuration(best.plan, budget, desk);
+  }
   const finalProblem = timeProblem(best.plan);
   if (finalProblem) {
     fail(
       "分镜时间改了 " + fixAttempts + " 次，仍没有从 0 秒连续铺到所选的 " + desk.durationSec + " 秒（" + finalProblem + "）。这次没有保存，请再点一次生成。",
       "BAD_OUTPUT"
     );
+  }
+  const finalPunct = punctMiss(best.plan);
+  if (finalPunct) {
+    fail("这次配音断句不对：" + finalPunct + "这次没有保存，请再点一次生成。", "BAD_OUTPUT");
   }
   const finalMiss = requestMiss(best.plan);
   if (finalMiss) {
@@ -1604,6 +1980,13 @@ export async function createDeskPlan({ complete, ...input }) {
   const finalCopyMiss = copyMiss(best.plan);
   if (finalCopyMiss) {
     fail("这次没有按你写的字数生成：" + finalCopyMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+  }
+  if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok") {
+    const seconds = best.plan.voice.seconds;
+    fail(
+      "这次配音秒数不对：估计朗读约 " + seconds + " 秒，" + budget.sec + " 秒的片子要落在 " + budget.minSec + " 到 " + budget.maxSec + " 秒。这次没有保存，请再点一次生成。",
+      "BAD_OUTPUT"
+    );
   }
   plan = best.plan;
   raw = best.raw;

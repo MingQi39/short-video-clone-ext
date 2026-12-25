@@ -20,7 +20,8 @@ function spoken(chars) {
   const base = "这罐土豆我是拆开才发现的一大桶罐量很足吃起来酥脆咸香脆脆的很入味儿";
   let text = "";
   while (countVoiceChars(text) < chars) text += base[countVoiceChars(text) % base.length];
-  return text + "。";
+  let k = 0;
+  return text.replace(/(.{9})(?=.)/g, (m) => m + (++k % 3 === 0 ? "～" : "，")) + "。";
 }
 
 function planText(text, endSec) {
@@ -64,7 +65,7 @@ const body = {
 };
 
 describe("脚本生成失败不锁死下一次", () => {
-  it("配音偏短时保存最接近的一版", async () => {
+  it("配音秒数不对时收到合适秒数再保存", async () => {
     const short = spoken(40);
     assert.equal(countVoiceChars(short), 40);
     assert.ok(estimateVoiceSeconds(short) < 15.5);
@@ -79,8 +80,8 @@ describe("脚本生成失败不锁死下一次", () => {
     try {
       const first = await runDeskFromBody({ body, settings, llmStore: store });
       assert.equal(first.status, 200);
-      assert.equal(first.json.result.voice.fit, "short");
-      assert.equal(first.json.result.voice.chars, 40);
+      assert.equal(first.json.result.voice.fit, "ok");
+      assert.ok(first.json.result.voice.seconds >= 15.5 && first.json.result.voice.seconds <= 16.5);
     } finally {
       globalThis.fetch = originalFetch;
     }

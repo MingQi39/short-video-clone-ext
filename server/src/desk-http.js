@@ -1,5 +1,5 @@
 import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
-import { createDeskPlan } from "../../shared/desk-plan.js";
+import { createDeskPlan, wantsSpokenDurationFix } from "../../shared/desk-plan.js";
 import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief, assembleGenerationContext, compileKnowledgeRelease } from "../../shared/knowledge.js";
 import { analysesAsCards } from "../../shared/experience.js";
 import { postLessonBlock } from "../../shared/post-review.js";
@@ -49,7 +49,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
         apiBaseUrl,
         apiKey,
         model,
-        temperature: force && !String(body?.extraPrompt || "").trim() ? 0.9 : 0.4,
+        temperature: (force && !String(body?.extraPrompt || "").trim()) || wantsSpokenDurationFix({ extraPrompt: body?.extraPrompt }) ? 0.9 : 0.4,
         maxTokens: 2000,
         messages,
         cache: cacheStore ? { store: cacheStore, force } : undefined,

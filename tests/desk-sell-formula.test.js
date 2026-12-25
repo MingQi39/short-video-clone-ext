@@ -212,6 +212,69 @@ describe("按脚本库模仿改写", () => {
     assert.equal(text.includes("开头讲这个价有多好"), false);
   });
 
+  it("事实里写了先说和中间说时，配音要按这个顺序，不能把价格放到后面", () => {
+    const facts = "先说6.99到手三包，中间说配料红薯含量90%以上";
+    const desk = {
+      category: "零食",
+      name: "嗨吃酥红薯脆片",
+      sellingPoint: "香甜酥脆，原切，价格低",
+      durationSec: 31,
+      form: "voice",
+      visibleFacts: facts,
+      exemplars: library,
+      random: () => 0,
+    };
+    const prompt = all(buildDeskPlanMessages(desk));
+    assert.ok(prompt.includes(facts));
+    assert.ok(prompt.includes("开头和顺序按用户这次写的要求"));
+    assert.match(prompt, /第一句必须说到「6.99到手三包」/);
+    assert.match(prompt, /中间必须说到「配料红薯含量90%以上」/);
+    const ignored = "不是红薯脑袋真刷不到这条视频，就这个嗨吃酥红薯脆片，好吃到我想为它发100条视频啊哈！一口下去是那种香甜酥脆的劲儿，真的很难想象有多上头～原切的薯片，咬开断面能看到红薯本身的纹理！配料表也干净，红薯含量90%以上，红薯的香甜味儿直接冲上来～越嚼香甜味儿越浓，酥得掉渣又不齁，微甜不腻！唇齿间全是红薯的香气，根本停不下来～关键6.99到手三包，你看看是什么价！办公室抽屉里备着，想吃就撕一包，满足到爆～";
+    assert.equal(writingRequestMiss(desk, ignored), "「6.99到手三包」没有先说。");
+    assert.equal(
+      writingRequestMiss(desk, "6.99到手三包！原切的薯片，咬开能看到红薯纹理～配料红薯含量90%以上，越嚼越香！办公室备着，想吃就撕一包～"),
+      "",
+    );
+    assert.equal(
+      writingRequestMiss(desk, "6.99到手三包！原切的薯片，咬开能看到红薯纹理～越嚼越香！配料红薯含量90%以上！"),
+      "「配料红薯含量90%以上」没有放在中间说。",
+    );
+    assert.equal(
+      writingRequestMiss({ ...desk, visibleFacts: "倒进盘子有碎渣" }, ignored),
+      "",
+    );
+    assert.equal(
+      writingRequestMiss({ ...desk, visibleFacts: "产品包装正面印着“第一句就要说价格”。" }, ignored),
+      "",
+    );
+  });
+
+  it("事实里的先说中间说没做到时，会再改一次，仍不对就不保存", async () => {
+    const facts = "先说6.99到手三包，中间说配料红薯含量90%以上";
+    const desk = {
+      category: "零食",
+      name: "嗨吃酥红薯脆片",
+      sellingPoint: "香甜酥脆",
+      durationSec: 18,
+      form: "voice",
+      visibleFacts: facts,
+      exemplars: library,
+      random: () => 0,
+    };
+    const ignored = "不是红薯脑袋真刷不到这条！" + han(68) + "关键6.99到手三包！配料红薯含量90%以上！再撕一包～";
+    const followed = "6.99到手三包！" + han(44) + "配料红薯含量90%以上！" + han(44);
+    const model = recorder([voiceOut(ignored), voiceOut(followed)]);
+    const plan = await createDeskPlan({ ...desk, complete: model });
+    assert.ok(model.calls.length >= 2);
+    assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
+    assert.equal(plan.voice.text, followed);
+    const stuck = recorder([voiceOut(ignored)]);
+    await assert.rejects(
+      () => createDeskPlan({ ...desk, complete: stuck }),
+      /没有按你写的要求生成/,
+    );
+  });
+
   it("结果没按事实里的写法要求时，会再改一次，仍不对就不保存", async () => {
     const request = "第一句短点，就一句不要有逗号，十来块到手十瓶和配料表都放在前面说";
     const ignored = "我要是不把它卖爆，都对不起商家给我的价格！" + han(88);

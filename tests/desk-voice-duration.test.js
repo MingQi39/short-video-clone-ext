@@ -9,6 +9,7 @@ import {
   voiceDurationBudget,
   voiceFitParts,
   voiceFitText,
+  voicePunctuationMiss,
   voiceSyllables,
 } from "../shared/desk-plan.js";
 
@@ -61,9 +62,10 @@ function fakeModel(outputs) {
 
 describe("按估算朗读时长判断", () => {
   it("基础速度从 77 字 13 秒里扣掉一般停顿，18 秒允许约 17.5 到 18.5 秒", () => {
-    // 没有标点时，77 个字只算念字的时间，比 13 秒短；加上一般停顿后才接近 13 秒。
-    assert.ok(estimateVoiceSeconds(han(77, "plain")) < 13);
+    // 缺标点时仍按一般停顿估，不能比正常断句估得更短。
+    assert.ok(Math.abs(estimateVoiceSeconds(han(77, "plain")) - 13) < 1.5);
     assert.ok(Math.abs(estimateVoiceSeconds(han(77, "")) - 13) < 1.5);
+    assert.ok(estimateVoiceSeconds(han(77, "plain")) >= estimateVoiceSeconds(han(77, "plain").replace(/(.{9})(?=.)/g, "$1，")) - 0.2);
     const b = voiceDurationBudget(18);
     assert.equal(b.mode, "duration");
     assert.equal(b.minSec, 17.5);
@@ -89,7 +91,7 @@ describe("按估算朗读时长判断", () => {
 
   it("标点多的稿子估得更长，字数一样也judged不同".replace("judged", "判断"), () => {
     const few = han(100, "plain");
-    const many = han(100, "plain").replace(/(.{6})(?=.)/g, "$1，");
+    const many = han(100, "plain").replace(/(.{3})(?=.)/g, "$1，");
     assert.ok(estimateVoiceSeconds(many) > estimateVoiceSeconds(few) + 1);
   });
 
@@ -115,7 +117,7 @@ describe("按估算朗读时长判断", () => {
   });
 
   it("差到 2 秒以上时，改写要求整句删，不只删一两个字", async () => {
-    const long = "啊".repeat(160) + "！～";
+    const long = "啊，".repeat(80) + "啊！～";
     assert.ok(Math.round(estimateVoiceSeconds(long) * 10) / 10 - 18 >= 2);
     const model = fakeModel([output(long), output(han(106, "。"))]);
     await createDeskPlan({ ...base, complete: model });
@@ -126,9 +128,9 @@ describe("按估算朗读时长判断", () => {
   });
 
   it("改上一版时，差距大也不要求整句删掉没点名的话", async () => {
-    const long = "啊".repeat(160) + "！～";
+    const long = "啊，".repeat(80) + "啊！～";
     const model = fakeModel([output(long)]);
-    await createDeskPlan({
+    const plan = await createDeskPlan({
       ...base,
       previousVoice: "上一版的配音原文！～",
       extraPrompt: "味道再说具体一点",
@@ -137,13 +139,15 @@ describe("按估算朗读时长判断", () => {
     assert.ok(model.calls.length >= 2);
     assert.match(model.calls[1][1].content, /内容和写法尽量不动/);
     assert.doesNotMatch(model.calls[1][1].content, /整句删/);
+    assert.equal(plan.voice.fit, "ok");
   });
 
   it("收拖音时留下颜色标记和前两处重音", () => {
     assert.equal(
       tightenVoiceEmphasis("先说！再说！再喊！拖一下～再拖～还拖～{黄}20%{/黄}！", 2),
-      "先说！再说！再喊拖一下～再拖～还拖{黄}20%{/黄}",
+      "先说！再说！再喊，拖一下～再拖～还拖，{黄}20%{/黄}",
     );
+    assert.equal(voicePunctuationMiss(tightenVoiceEmphasis("先说！再说！再喊！拖一下～再拖～还拖～{黄}20%{/黄}！", 2)), "");
   });
 
   it("提示词按朗读时长要求，不再要求固定字数区间", () => {
@@ -242,7 +246,117 @@ describe("按估算朗读时长判断", () => {
     const fix = model.calls[1][1].content;
     assert.match(fix, /朗读时长不对/);
     assert.match(fix, /停顿|拖音|「～」|「！」/);
-    assert.doesNotMatch(fix, /标点不要删/);
+    assert.match(fix, /逗号、句号要留着/);
+    assert.doesNotMatch(fix, /可以去掉多余的「～」「！」和逗号/);
+  });
+
+  it("只补逗号句号时，估计时长不能因此变长", () => {
+    const generated = "6.99到手三包！这个价我先囤了～平时嘴馋来一包，真不心疼嗨吃酥这个红薯脆片，我是真没想到能这么酥一撕开那股红薯香就飘出来了原切的薯片，片片都能看到红薯本身的纹路不是碎渣压出来的，吃着才有意思配料我特意翻过来看了，配料红薯含量90%以上别的乱七八糟的没往里加咬下去是那种香甜酥脆的劲儿甜味是红薯自己带的，越嚼越香你看这断面，酥得直掉渣嚼起来不齁不腻，嘴里全是红薯的香气办公室抽屉里塞几包，想吃就撕一包，解馋又方便爱吃红薯干的别错过";
+    const edited = "6.99到手三包！这个价我先囤了～平时嘴馋来一包，真不心疼。嗨吃酥这个红薯脆片，我是真没想到能这么酥，一撕开那股红薯香就飘出来了，原切的薯片，片片都能看到红薯本身的纹路，不是碎渣压出来的，吃着才有意思，配料我特意翻过来看了，配料红薯含量90%以上，别的乱七八糟的没往里加。咬下去是那种香甜酥脆的劲儿，甜味是红薯自己带的，越嚼越香，你看这断面，酥得直掉渣，嚼起来不齁不腻，嘴里全是红薯的香气，办公室抽屉里塞几包，想吃就撕一包，解馋又方便，爱吃红薯干的别错过。";
+    assert.equal(countVoiceChars(generated), countVoiceChars(edited));
+    assert.ok(Math.abs(estimateVoiceSeconds(edited) - estimateVoiceSeconds(generated)) < 0.3);
+    assert.match(voicePunctuationMiss(generated), /逗号或句号/);
+    assert.equal(voicePunctuationMiss(edited), "");
+  });
+
+  it("配音断句缺失时会再改一次，补上逗号句号才保存", async () => {
+    const broken = "6.99到手三包！" + han(80, "plain") + "配料红薯含量90%以上别的没往里加";
+    const fixed = "6.99到手三包！" + han(80, "。") + "配料红薯含量90%以上，别的没往里加。";
+    const model = fakeModel([output(broken), output(fixed)]);
+    const plan = await createDeskPlan({ ...base, complete: model });
+    assert.ok(model.calls.length >= 2);
+    assert.match(model.calls[1][1].content, /断句不对/);
+    assert.equal(voicePunctuationMiss(plan.voice.text), "");
+    const stuck = fakeModel([output(broken)]);
+    const repaired = await createDeskPlan({ ...base, complete: stuck });
+    assert.equal(voicePunctuationMiss(repaired.voice.text), "");
+    assert.equal(repaired.voice.fit, "ok");
+  });
+
+  it("要求生成31秒时，不能留下超时的上一版，要换说法收到合适秒数", async () => {
+    const previous = "6.99到手三包！这个价我先囤了～平时嘴馋来一包，真不心疼。嗨吃酥这个红薯脆片，我是真没想到能这么酥，一撕开那股红薯香就飘出来了，原切的薯片，片片都能看到红薯本身的纹路，不是碎渣压出来的，吃着才有意思，配料我特意翻过来看了，配料红薯含量90%以上，别的乱七八糟的没往里加。咬下去是那种香甜酥脆的劲儿，甜味是红薯自己带的，越嚼越香，你看这断面，酥得直掉渣，嚼起来不齁不腻，嘴里全是红薯的香气，办公室抽屉里塞几包，想吃就撕一包，解馋又方便，爱吃红薯干的别错过。";
+    assert.ok(estimateVoiceSeconds(previous) > 31.8);
+    const ok = (() => {
+      const baseText = "这包红薯脆片我是拆开才发现原切的纹路还在嘴里是香甜酥脆的越嚼越有味配料表也干净办公室抽屉里放几包正好";
+      let text = "";
+      while (countVoiceChars(text) < 175) text += baseText[countVoiceChars(text) % baseText.length];
+      let k = 0;
+      text = text.replace(/(.{9})(?=.)/g, (m) => m + (++k % 3 === 0 ? "～" : "，"));
+      return "换一种说法先讲价格！" + text + "。";
+    })();
+    assert.equal(voicePunctuationMiss(ok), "");
+    assert.ok(estimateVoiceSeconds(ok) >= 30.2 && estimateVoiceSeconds(ok) <= 31.8);
+    const longOut = output31(previous);
+    const okOut = output31(ok);
+    const model = fakeModel([longOut, okOut]);
+    const desk = {
+      category: "零食",
+      name: "嗨吃酥红薯脆片",
+      sellingPoint: "香甜酥脆",
+      durationSec: 31,
+      form: "voice",
+      previousVoice: previous,
+      extraPrompt: "时间不是31秒，生成31秒的",
+      basedOnVersion: true,
+      previousPlan: {
+        form: "voice",
+        beats: [
+          { time: "0–2秒", visual: "撕开包装", spoken: previous.slice(0, 40) },
+          { time: "2–31秒", visual: "手持包装", spoken: previous.slice(40) },
+        ],
+        voice: { text: previous },
+        postTitle: "红薯脆片",
+        brief: "原切的薯片。",
+        topics: "红薯 零食",
+      },
+    };
+    const prompt = buildDeskPlanMessages(desk).map((item) => item.content).join("\n");
+    assert.match(prompt, /生成31秒的/);
+    assert.match(prompt, /换一种句式|不要整条沿用/);
+    assert.doesNotMatch(prompt, /只动要求里说到的地方/);
+    assert.doesNotMatch(prompt, /只改要求里说到的地方/);
+    assert.doesNotMatch(prompt, /不要为了换说法而离开那一版/);
+    const plan = await createDeskPlan({ ...desk, complete: model });
+    assert.equal(plan.voice.fit, "ok");
+    assert.ok(plan.voice.seconds >= 30.2 && plan.voice.seconds <= 31.8);
+    assert.notEqual(plan.voice.text, previous);
+    const rewritten = "{黄}6.99到手三包{/黄}！这价格我直接囤了一箱～嗨吃酥红薯脆片，{红}拆开那一下我就知道没买错{/红}！那股红薯香，闻着就舒服～{黄}原切{/黄}的薯片，一片一片都能看到红薯纹路！{红}不是碎渣压出来的{/红}，嚼着才有意思～翻到背面配料表看一眼，{黄}配料红薯含量90%以上{/黄}！{红}没加那些乱七八糟的{/红}～咬一口，{黄}香甜酥脆{/黄}的！那股甜是红薯自己带的，越嚼越有味儿～凑近看这断面，{红}酥得直掉渣{/红}～不齁不腻，满嘴都是红薯香！办公室抽屉里塞几包，嘴馋了撕一包，{黄}解馋又方便{/黄}～爱吃红薯干的，{红}这个别错过{/红}！";
+    assert.ok(estimateVoiceSeconds(rewritten) > 31.8);
+    const stuck = fakeModel([output31(rewritten)]);
+    const fitted = await createDeskPlan({
+      ...desk,
+      visibleFacts: "先说6.99到手三包，中间说配料红薯含量90%以上",
+      complete: stuck,
+    });
+    assert.equal(fitted.voice.fit, "ok");
+    assert.ok(fitted.voice.seconds >= 30.2 && fitted.voice.seconds <= 31.8);
+    assert.equal(voicePunctuationMiss(fitted.voice.text), "");
+    assert.notEqual(fitted.voice.text, previous);
+    assert.match(fitted.voice.text, /6\.99到手三包/);
+    assert.match(fitted.voice.text, /配料红薯含量90%以上/);
+    assert.ok(fitted.voice.text.indexOf("6.99") < fitted.voice.text.indexOf("配料红薯含量90%以上"));
+  });
+
+  it("第一次没解析出画面和配音时会再要一次，不直接留下旧稿", async () => {
+    const ok = (() => {
+      const baseText = "这包红薯脆片我是拆开才发现原切的纹路还在嘴里是香甜酥脆的越嚼越有味配料表也干净办公室抽屉里放几包正好";
+      let text = "";
+      while (countVoiceChars(text) < 175) text += baseText[countVoiceChars(text) % baseText.length];
+      let k = 0;
+      text = text.replace(/(.{9})(?=.)/g, (m) => m + (++k % 3 === 0 ? "～" : "，"));
+      return "换一种说法先讲价格！" + text + "。";
+    })();
+    const model = fakeModel(["这次先随便写一段，没有按格式。", output31(ok)]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "嗨吃酥红薯脆片",
+      sellingPoint: "香甜酥脆",
+      durationSec: 31,
+      form: "voice",
+      complete: model,
+    });
+    assert.ok(model.calls.length >= 2);
+    assert.equal(plan.voice.fit, "ok");
   });
 });
 
@@ -278,6 +392,23 @@ function nearSeconds(chars, target) {
     }
   }
   return best;
+}
+
+function output31(text) {
+  const half = Math.floor(text.length / 2);
+  return [
+    "## 画面",
+    "- 0–2秒 | 撕开包装 | " + text.slice(0, half),
+    "- 2–31秒 | 手持包装 | " + text.slice(half),
+    "",
+    "## 配音",
+    "全文：" + text,
+    "",
+    "## 发布",
+    "标题：红薯脆片",
+    "简介：原切的薯片。",
+    "话题：红薯 零食",
+  ].join("\n");
 }
 
 function output16(text) {

@@ -102,12 +102,12 @@ describe("配音字数卡进区间", () => {
     assert.equal(plan.cover.line, "阿克苏苹果汁");
   });
 
-  it("改了三次时长仍差一点，也保存最接近的一版", async () => {
+  it("改了几次时长仍差一点，会收到合适秒数再保存", async () => {
     const model = fakeModel([output(99)]);
     const plan = await createDeskPlan({ ...base, complete: model });
-    assert.equal(plan.voice.chars, 99);
-    assert.notEqual(plan.voice.fit, "ok");
-    assert.equal(model.calls.length, 4);
+    assert.equal(plan.voice.fit, "ok");
+    assert.ok(plan.voice.seconds >= 17.5 && plan.voice.seconds <= 18.5);
+    assert.ok(model.calls.length >= 2);
   });
 
   it("改写返回解析不了的内容时继续改，不直接崩", async () => {
