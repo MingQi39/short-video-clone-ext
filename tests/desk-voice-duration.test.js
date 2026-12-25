@@ -358,6 +358,42 @@ describe("按估算朗读时长判断", () => {
     assert.ok(model.calls.length >= 2);
     assert.equal(plan.voice.fit, "ok");
   });
+
+  it("为了收到时长删掉最后半句时，配音要说完，不能停在逗号上", async () => {
+    const finished = "这罐佤味混装，我一拆开就是干香！干爽劲道，越啃越想啃～鸡脚混着装，满满一罐一斤，量真足，没有一点腥味怪味，干香干香的，很筋道，嚼着有劲儿，皮贴骨头特别紧，不是软趴趴那种，每个都入味，干辣椒的香味，好香好脆，咬下去干香带辣，越嚼越有味道，真的只有0次和无数次，这罐佤味混装，我劝你直接拿下！";
+    assert.ok(estimateVoiceSeconds(finished) > 20.5);
+    const model = fakeModel([output20(finished)]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      complete: model,
+    });
+    assert.equal(plan.voice.fit, "ok");
+    assert.ok(plan.voice.seconds >= 19.5 && plan.voice.seconds <= 20.5);
+    assert.doesNotMatch(plan.voice.text, /[，,、]$/);
+    assert.match(plan.voice.text, /[。！？!?～]$/);
+    assert.doesNotMatch(plan.voice.text, /这罐佤味混装，$/);
+  });
+
+  it("模型自己把配音停在逗号上时，保存前要补成说完的一句", async () => {
+    const hanging = "这罐佤味混装，我一拆开就是干香！干爽劲道，越啃越想啃～鸡脚混着装，满满一罐一斤，量真足，没有一点腥味怪味，干香干香的，很筋道，嚼着有劲儿，皮贴骨头特别紧，不是软趴趴那种，每个都入味，干辣椒的香味，好香好脆，咬下去干香带辣，越嚼越有味道，真的只有0次和无数次，这罐佤味混装，";
+    assert.ok(estimateVoiceSeconds(hanging) >= 19.5 && estimateVoiceSeconds(hanging) <= 20.5);
+    const model = fakeModel([output20(hanging)]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      complete: model,
+    });
+    assert.equal(plan.voice.fit, "ok");
+    assert.doesNotMatch(plan.voice.text, /[，,、]$/);
+    assert.match(plan.voice.text, /[。！？!?～]$/);
+  });
 });
 
 function nearSeconds(chars, target) {
@@ -408,6 +444,23 @@ function output31(text) {
     "标题：红薯脆片",
     "简介：原切的薯片。",
     "话题：红薯 零食",
+  ].join("\n");
+}
+
+function output20(text) {
+  const half = Math.floor(text.length / 2);
+  return [
+    "## 画面",
+    "- 0–2秒 | 撕开罐口 | " + text.slice(0, half),
+    "- 2–20秒 | 手持整罐 | " + text.slice(half),
+    "",
+    "## 配音",
+    "全文：" + text,
+    "",
+    "## 发布",
+    "标题：佤味鸡脚",
+    "简介：干香干香的。",
+    "话题：佤味 鸡脚",
   ].join("\n");
 }
 

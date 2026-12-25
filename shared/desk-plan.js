@@ -1543,8 +1543,20 @@ function trimOptionalClause(text, desk) {
   const parts = chunks[longest].split(/(?<=[，,])/);
   if (parts.length < 2) return "";
   const nextChunks = chunks.slice();
-  nextChunks[longest] = parts.slice(0, -1).join("");
+  nextChunks[longest] = closeSpokenChunk(parts.slice(0, -1).join(""), parts[parts.length - 1]);
   return nextChunks.join("");
+}
+
+function closeSpokenChunk(chunk, dropped = "") {
+  let kept = String(chunk || "").replace(/[，,、]+((?:\{\/[^}]+\})?)$/g, "$1");
+  const plain = stripVoiceColor(kept).trim();
+  if (!plain || /[。！？!?～]$/.test(plain)) return kept;
+  const closer = (String(dropped || "").match(/[。！？!?～]/g) || []).pop() || "！";
+  return kept + closer;
+}
+
+function closeVoiceEnding(text) {
+  return closeSpokenChunk(String(text || "").trim());
 }
 
 function dropOptionalChunk(text, desk) {
@@ -1606,16 +1618,17 @@ function syncBeatSpoken(plan) {
 /** 模型没收进合适秒数时，按句删补，收到所选成片的朗读区间。 */
 function fitVoiceToDuration(plan, budget, desk) {
   if (!plan?.voice || budget?.mode !== "duration") return false;
-  let text = repairVoicePunctuation(plan.voice.text);
+  let text = closeVoiceEnding(repairVoicePunctuation(plan.voice.text));
   let seconds = round1(estimateVoiceSeconds(text));
   let guard = 0;
   while (seconds > budget.maxSec && guard < 24) {
     guard += 1;
     const dropped = dropOptionalChunk(text, desk) || trimOptionalClause(text, desk);
     if (!dropped) break;
-    const nextSec = round1(estimateVoiceSeconds(dropped));
+    const closed = closeVoiceEnding(dropped);
+    const nextSec = round1(estimateVoiceSeconds(closed));
     if (nextSec < budget.minSec) {
-      const trimmed = trimOptionalClause(text, desk);
+      const trimmed = closeVoiceEnding(trimOptionalClause(text, desk));
       if (!trimmed) break;
       const trimSec = round1(estimateVoiceSeconds(trimmed));
       if (trimSec < budget.minSec || trimSec >= seconds) break;
@@ -1623,7 +1636,7 @@ function fitVoiceToDuration(plan, budget, desk) {
       seconds = trimSec;
       continue;
     }
-    text = dropped;
+    text = closed;
     seconds = nextSec;
   }
   while (seconds < budget.minSec && guard < 36) {
@@ -1634,12 +1647,12 @@ function fitVoiceToDuration(plan, budget, desk) {
     text = grown;
     seconds = nextSec;
   }
-  text = keepMiddleFact(repairVoicePunctuation(text), desk);
+  text = closeVoiceEnding(keepMiddleFact(repairVoicePunctuation(text), desk));
   seconds = round1(estimateVoiceSeconds(text));
   if (seconds > budget.maxSec) {
-    const trimmed = trimOptionalClause(text, desk);
+    const trimmed = closeVoiceEnding(trimOptionalClause(text, desk));
     if (trimmed) {
-      text = keepMiddleFact(trimmed, desk);
+      text = closeVoiceEnding(keepMiddleFact(trimmed, desk));
       seconds = round1(estimateVoiceSeconds(text));
     }
   }
