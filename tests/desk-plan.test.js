@@ -9,6 +9,7 @@ import {
   parseDeskPlan,
   showCopyBudget,
   showCopyCharMiss,
+  showEmotionMiss,
   showRewriteMiss,
   voiceBudget,
   voiceMarkupParts,
@@ -22,7 +23,7 @@ const SAMPLE = `## 画面
 - 12–15秒 | 手持包装 | 看这包
 
 ## 封面
-主文案：这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。
+主文案：这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。谁懂啊！
 为什么：用两句描述这包饼干。
 
 ## 发布
@@ -80,6 +81,7 @@ describe("buildDeskPlanMessages", () => {
     assert.match(text, /41 个字左右/);
     assert.match(text, /落在 39 到 43/);
     assert.match(text, /描述这个商品/);
+    assert.match(text, /要加一个短情绪词/);
     assert.match(text, /谁懂啊/);
     assert.match(text, /情绪词不算进/);
     assert.deepEqual(showCopyBudget({ form: "show" }), { target: 41, min: 39, max: 43, requested: false });
@@ -87,6 +89,8 @@ describe("buildDeskPlanMessages", () => {
     assert.equal(countVoiceChars(sample), 44);
     assert.equal(countShowCopyChars(sample), 41);
     assert.equal(showCopyCharMiss({ form: "show" }, { cover: { line: sample } }), "");
+    assert.equal(showEmotionMiss({ form: "show" }, { cover: { line: sample } }), "");
+    assert.match(showEmotionMiss({ form: "show" }, { cover: { line: "干爽劲道，越啃越想啃，没有一点腥味和怪味。量大装得满一罐一斤，每一个都很入味。皮贴骨头特别紧。" } }), /还没有短情绪词/);
     assert.match(text, /细泡挂杯/);
     assert.match(text, /不要写配音/);
     assert.match(text, /这不是封面/);
@@ -326,7 +330,7 @@ describe("parseDeskPlan", () => {
     assert.equal(plan.beats.length, 4);
     assert.equal(plan.beats[0].caption, "酥到掉渣");
     assert.equal(plan.beats[0].captionChars, 4);
-    assert.equal(plan.cover.line, "这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。");
+    assert.equal(plan.cover.line, "这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。谁懂啊！");
     assert.equal(plan.compliance[0], "包装上的字够用");
   });
 
@@ -420,7 +424,7 @@ describe("createDeskPlan", () => {
 - 5–15秒 | 咬一口
 
 ## 全程文案
-文案：先别急着划走，又脆又香越嚼越停不下来，薯片在它跟前都得往后站，追剧正好抱着慢慢吃一口。
+文案：先别急着划走，又脆又香越嚼越停不下来，薯片在它跟前都得往后站，追剧正好抱着慢慢吃一口。谁懂啊！
 为什么：按贴来的展示文案改写。
 
 ## 合规
@@ -463,7 +467,7 @@ describe("createDeskPlan", () => {
 - 5–15秒 | 咬一口
 
 ## 全程文案
-文案：这罐卷卷土豆一打开就停不下来，咬下去又酥又脆，追剧的时候正好抱着吃，越嚼越香还想再来。
+文案：这罐卷卷土豆一打开就停不下来，咬下去又酥又脆，追剧的时候正好抱着吃，越嚼越香还想再来。谁懂啊！
 为什么：用两句描述这个商品。
 
 ## 合规
@@ -553,7 +557,7 @@ describe("createDeskPlan", () => {
 - 5–15秒 | 咬一口
 
 ## 全程文案
-文案：十多块钱两大罐卷卷土豆，空心酥脆咬一口掉渣。
+文案：十多块钱两大罐卷卷土豆，空心酥脆咬一口掉渣。谁懂啊！
 为什么：按20字左右收短。
 
 ## 合规
@@ -583,7 +587,7 @@ describe("createDeskPlan", () => {
     });
     assert.equal(calls.length, 2);
     assert.match(calls[1][1].content, /这次要求 20 个字左右/);
-    assert.equal(plan.cover.line, "十多块钱两大罐卷卷土豆，空心酥脆咬一口掉渣。");
+    assert.equal(plan.cover.line, "十多块钱两大罐卷卷土豆，空心酥脆咬一口掉渣。谁懂啊！");
   });
 
   it("does not save a show plan that stays outside the requested character count", async () => {
@@ -608,7 +612,7 @@ describe("createDeskPlan", () => {
         extraPrompt: "生成20字左右的",
         complete: async () => long,
       }),
-      /没有按你写的字数生成.*这次没有保存/,
+      /这次没有生成成功，请再点一次生成/,
     );
   });
 });

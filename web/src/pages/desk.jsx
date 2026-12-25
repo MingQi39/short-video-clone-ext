@@ -706,7 +706,6 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
               <b>再发一版</b>
               <button type="button" className="text-btn" onClick={() => setRepublishOpen(false)}>关闭</button>
             </header>
-            <p className="hint">同一产品再拍一条。可以改成只展示，或换卖点、时长、分镜。生成后现在这一版留在历史里。</p>
             {note ? <p className="status">{note}</p> : null}
             <BriefFields
               prefix="republish"
@@ -957,7 +956,6 @@ function ScriptCopyEditor({ plan, versionId = "", client, session, payload, snap
       ) : (
         <>
           <p className="cover-title show-copy">{plan.cover?.line}</p>
-          <p className="hint">{plan.cover?.reason}</p>
         </>
       )}
     </section>
@@ -1188,7 +1186,6 @@ async function copyPlan(current, notify) {
         ...(current.beats || []).map((beat) => `${beat.time}｜${beat.visual}`),
         "",
         current.cover?.line || "",
-        current.cover?.reason || "",
       ];
   if (current.form !== "voice") {
     for (const item of current.citations || []) lines.push(citationLabel(item));

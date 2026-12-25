@@ -427,7 +427,7 @@ export const SHOW_COPY_CHARS = 41;
 /** 脚本库里常见的短情绪词。长的放前面，避免「妈呀」先吃掉「妈呀太香了」。 */
 export const SHOW_EMOTION_PHRASES = ["妈呀太香了", "谁懂啊", "好上头", "卷疯了", "太香了", "哇塞", "哎呦", "哎哟", "哎呀", "妈呀"];
 
-const SHOW_EMOTION_RULE = "可以另加一个短情绪词，一条最多一个，放在开头或结尾，从脚本库里常见的这些里挑：谁懂啊、妈呀、哇塞、哎呦、哎呀、好上头、卷疯了、太香了。可以带「！」。情绪词不算进上面的字数。不要连加好几个，也不要写成配音。";
+const SHOW_EMOTION_RULE = "要加一个短情绪词，一条只加一个，放在开头或结尾，从脚本库里常见的这些里挑：谁懂啊、妈呀、哇塞、哎呦、哎呀、好上头、卷疯了、太香了。可以带「！」。情绪词不算进上面的字数。不要连加好几个，也不要再写别的描述，也不要写成配音。";
 
 /** 只展示全程文案的字数。用户写了「20字左右」这类要求时按用户的，否则按默认 41 个字，上下留 2 个字。 */
 export function showCopyBudget(desk) {
@@ -456,7 +456,15 @@ export function showCopyCharMiss(desk, plan) {
   if (!budget) return "";
   const chars = countShowCopyChars(plan?.cover?.line);
   if (chars >= budget.min && chars <= budget.max) return "";
-  return "全程文案现在 " + chars + " 个字，这次要求 " + budget.target + " 个字左右，要落在 " + budget.min + " 到 " + budget.max + "。情绪词不算";
+  return "全程文案现在 " + chars + " 个字，这次要求 " + budget.target + " 个字左右，要落在 " + budget.min + " 到 " + budget.max;
+}
+
+export function showEmotionMiss(desk, plan) {
+  if (!showCopyBudget(desk)) return "";
+  const line = String(plan?.cover?.line || "");
+  if (!line.trim()) return "";
+  if (SHOW_EMOTION_PHRASES.some((phrase) => line.includes(phrase))) return "";
+  return "全程文案还没有短情绪词。补一个：谁懂啊、妈呀、哇塞、哎呦、哎呀、好上头、卷疯了、太香了。只补这一个，不要再写别的描述";
 }
 
 /**
@@ -582,7 +590,7 @@ function showCopyOverride(desk) {
     if (budget?.requested) {
       return "这次是在当前这一版上改只展示。用户这次要求改全程文案的字数，按这个字数收短或补上，不要保留超长的原句。不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + countLine;
     }
-    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。全程文案仍写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + SHOW_EMOTION_RULE;
+    return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。如果还没有短情绪词，就补上一个，不要为了补它再写新的卖点。全程文案仍写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + SHOW_EMOTION_RULE;
   }
   return "只展示的全程文案写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右，描述这个商品。这不是封面，不要写成产品短名称或标题。知识库里如果写了封面只写短名称，这次不用。" + countLine;
 }
@@ -1927,7 +1935,7 @@ export async function createDeskPlan({ complete, ...input }) {
   const punctMiss = (p) => (voice ? voicePunctuationMiss(p.voice?.text) : "");
   const requestMiss = (p) => (voice ? writingRequestMiss(desk, p.voice?.text) : "");
   const rewriteMiss = (p) => showRewriteMiss(desk, p);
-  const copyMiss = (p) => showCopyCharMiss(desk, p);
+  const copyMiss = (p) => [showCopyCharMiss(desk, p), showEmotionMiss(desk, p)].filter(Boolean).join("。");
   const score = (p) => ({
     bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
@@ -2007,7 +2015,7 @@ export async function createDeskPlan({ complete, ...input }) {
   }
   const finalCopyMiss = copyMiss(best.plan);
   if (finalCopyMiss) {
-    fail((showCopyBudget(desk)?.requested ? "这次没有按你写的字数生成：" : "这次没有按只展示的字数生成：") + finalCopyMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+    fail("这次没有生成成功，请再点一次生成。", "BAD_OUTPUT");
   }
   if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok") {
     const seconds = best.plan.voice.seconds;
@@ -2574,7 +2582,7 @@ export function renderDeskPlanHtml(plan) {
   const cited = !voice && citations ? `<h3>引用</h3><ul>${citations}</ul>` : "";
   const cover = voice
     ? ""
-    : `<h3>全程文案</h3><p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p><p class="hint">${escapeHtml(plan?.cover?.reason || "")}</p>`;
+    : `<h3>全程文案</h3><p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p>`;
   const compliance = voice ? "" : `<h3>合规</h3><ul>${notes}</ul>`;
   return `<section class="desk-plan">
     <h3>${voice ? "画面和配音" : "画面"}</h3>
