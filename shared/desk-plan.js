@@ -741,15 +741,13 @@ function wantsSuipaiOpening(desk) {
   return suipaiOpeningMode(desk) === "required";
 }
 
-/** 事实栏里如果写的是先说、中间说这类顺序，按写法要求用；包装引文和普通事实不升级。 */
+/** 事实栏里如果写的是先说、中间说、放在前面这类顺序，按写法要求用；包装引文和普通事实不升级。 */
 function factsSpeakingOrderNote(desk) {
   const facts = String(desk?.visibleFacts || "").trim();
   if (!facts) return "";
-  if (/包装.{0,16}(印着|写着|写了)|[“"「][^”"」]{0,24}(先说|先讲|第一句|中间说|最后说)/.test(facts)) return "";
-  if (!/(?:^|[，,。；;\s])(?:先说|先讲|开头说|开头讲|中间说|中间讲|最后说|最后讲|结尾说|结尾讲)/.test(facts)
-    && !/^(?:先说|先讲|开头说|开头讲|中间说|中间讲|最后说|最后讲|结尾说|结尾讲)/.test(facts)) {
-    return "";
-  }
+  if (/包装.{0,16}(印着|写着|写了)|[“"「][^”"」]{0,24}(先说|先讲|第一句|中间说|最后说|放在前面|放到前面)/.test(facts)) return "";
+  const cue = /先说|先讲|开头说|开头讲|中间说|中间讲|最后说|最后讲|结尾说|结尾讲|放在前面|放到前面|放前面/;
+  if (!cue.test(facts)) return "";
   return facts;
 }
 
@@ -836,7 +834,65 @@ function factSpoken(text, fact) {
   }
   if (want === "五盒") return /五盒|5盒/.test(got);
   if (want === "蔗糖") return /蔗糖|糖/.test(got);
+  if (want === "鸡爪" || want === "鸡脚") return /鸡爪|鸡脚/.test(got);
   return got.includes(want);
+}
+
+function frontPlacementCue(text) {
+  return /放在前面|放到前面|放前面/.test(String(text || "")) && !/放在前面第|放到前面第/.test(String(text || ""));
+}
+
+function resolveFrontSubject(raw, previous) {
+  const line = cleanPlacementSubject(raw);
+  const chunks = line.split(/[，,。]/).map((item) => item.trim()).filter(Boolean);
+  if (!chunks.length) return cleanPlacementSubject(previous);
+  const last = chunks[chunks.length - 1].replace(/都$/, "");
+  if (PLACEMENT_POINTER.test(last) || last === "这个" || last === "这些") {
+    return cleanPlacementSubject(chunks.slice(0, -1).join("，") || previous);
+  }
+  return last;
+}
+
+function frontPlacementFacts(subject) {
+  const src = String(subject || "").replace(/都$/, "").trim();
+  if (!src) return [];
+  const stripped = src.replace(/^(配料主要就是|配料就是|主要就是|主要是|配料是)/, "");
+  const facts = [];
+  for (const part of stripped.split(/和|、|与/)) {
+    const word = part.replace(/的/g, "").replace(/都$/, "").trim();
+    if (word.length < 2) continue;
+    facts.push(word);
+    const key = (word.match(/鸡爪|鸡脚|干辣椒|配料表/) || [])[0];
+    if (key) facts.push(key);
+  }
+  return [...new Set(facts)];
+}
+
+/** 「配料是鸡爪和干辣椒，这个放在前面说」。 */
+function frontPlacementRequests(note) {
+  const text = String(note || "").trim();
+  if (!frontPlacementCue(text)) return [];
+  const parts = text.split(/[；;]/).map((item) => item.trim()).filter(Boolean);
+  const out = [];
+  const take = (part, previous) => {
+    const match = String(part || "").match(/^(.*?)(?:都)?(?:放在前面|放到前面|放前面)/);
+    if (!match) return;
+    const subject = resolveFrontSubject(match[1], previous);
+    const facts = frontPlacementFacts(subject);
+    if (facts.length) out.push({ line: subject, facts });
+  };
+  for (let i = 0; i < parts.length; i += 1) take(parts[i], i > 0 ? parts[i - 1] : "");
+  if (!out.length) take(text, "");
+  return out;
+}
+
+function frontSpokenWindow(text) {
+  const sentences = spokenSentences(text);
+  if (sentences.length >= 2) return sentences.slice(0, 2).join("！");
+  const only = sentences[0] || String(text || "");
+  if (countVoiceChars(only) <= 24) return only;
+  const plain = plainSpoken(only);
+  return plain.slice(0, Math.max(12, Math.ceil(plain.length / 2)));
 }
 
 /** 用户写的先后顺序：第几句、放在前面、价格放在最后。 */
@@ -999,7 +1055,14 @@ export function writingRequestMiss(desk, voiceText) {
     return "开头还是原来那句，你要求放到前面的内容没有先说。";
   }
   const placements = placementRequests(note);
-  if (/放在前面/.test(note) && !/放在前面第/.test(note)) {
+  const fronts = frontPlacementRequests(note);
+  if (fronts.length) {
+    const head = frontSpokenWindow(text);
+    for (const front of fronts) {
+      const late = front.facts.find((fact) => !factSpoken(head, fact) && !(fact.includes("配料") && head.includes("配料")));
+      if (late) return "「" + late + "」没有放在前面说。";
+    }
+  } else if (/放在前面/.test(note) && !/放在前面第/.test(note)) {
     const named = note.split(/放在前面/)[0].split(/[，,。]/).pop() || "";
     const items = named
       .replace(/都$/, "")
@@ -1063,9 +1126,10 @@ function writingRequestBlock(desk) {
     if (item.kind === "middle") return `\n中间必须说到「${item.line}」，不要放到第一句，也不要放到最后一句。`;
     return `\n最后一句必须说到「${item.line}」。`;
   }).join("");
+  const front = frontPlacementRequests(note).map((item) => `\n前面必须说到「${item.facts.join("、")}」，不要放到后面。`).join("");
   return `## 这次的写法要求
 ${note}
-这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}${spoken}`;
+这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}${spoken}${front}`;
 }
 
 function libraryPool(input = {}) {
@@ -1767,9 +1831,16 @@ ${writingGuideBlock(desk)}
 }
 
 function requestFixMessages(desk, messages, plan, miss, attempt) {
+  const voice = desk.form === "voice";
   const beats = (plan.beats || [])
-    .map((beat) => `- ${beat.time} | ${beat.visual} | ${beat.spoken}`)
+    .map((beat) => (voice ? `- ${beat.time} | ${beat.visual} | ${beat.spoken}` : `- ${beat.time} | ${beat.visual}`))
     .join("\n");
+  const current = voice
+    ? `## 配音\n全文：${plan.voice?.text || ""}`
+    : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}`;
+  const format = voice
+    ? `## 画面\n- 0–2秒 | 画面动作 | 这一段配音\n## 配音\n全文：`
+    : `## 画面\n- 0–2秒 | 画面动作\n## 全程文案\n文案：\n为什么：`;
   return [
     messages[0],
     {
@@ -1782,8 +1853,7 @@ function requestFixMessages(desk, messages, plan, miss, attempt) {
 ## 画面
 ${beats}
 
-## 配音
-全文：${plan.voice?.text || ""}
+${current}
 
 ${writingRequestBlock(desk)}
 
@@ -1791,10 +1861,7 @@ ${writingGuideBlock(desk)}
 这是第 ${attempt} 次按用户的要求改。
 
 输出格式必须是：
-## 画面
-- 0–2秒 | 画面动作 | 这一段配音
-## 配音
-全文：
+${format}
 ## 发布
 标题：${plan.postTitle || ""}
 简介：${plan.brief || ""}
@@ -1958,7 +2025,7 @@ export async function createDeskPlan({ complete, ...input }) {
   const voiceOk = (p) => !voice || !p.voice || p.voice.fit === "ok";
   const timeProblem = (p) => beatTimelineProblem(p.beats, desk.durationSec);
   const punctMiss = (p) => (voice ? voicePunctuationMiss(p.voice?.text) : "");
-  const requestMiss = (p) => (voice ? writingRequestMiss(desk, p.voice?.text) : "");
+  const requestMiss = (p) => writingRequestMiss(desk, voice ? p.voice?.text : p.cover?.line);
   const rewriteMiss = (p) => showRewriteMiss(desk, p);
   const copyMiss = (p) => [showCopyCharMiss(desk, p), showEmotionMiss(desk, p)].filter(Boolean).join("。");
   const score = (p) => ({

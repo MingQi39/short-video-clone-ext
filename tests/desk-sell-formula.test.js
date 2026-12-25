@@ -249,6 +249,61 @@ describe("按脚本库模仿改写", () => {
     );
   });
 
+  it("事实里写了配料放在前面说时，开头要先说这些配料", () => {
+    const facts = "配料主要就是鸡爪和云南的干辣椒，这个放在前面说";
+    const desk = {
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      visibleFacts: facts,
+      exemplars: library,
+      random: () => 0,
+    };
+    const prompt = all(buildDeskPlanMessages(desk));
+    assert.ok(prompt.includes(facts));
+    assert.ok(prompt.includes("开头和顺序按用户这次写的要求"));
+    assert.match(prompt, /前面必须说到「鸡爪」|前面必须说到「鸡脚」|先说.*鸡爪|鸡爪.*放在前面/);
+    const ignored = "快看这罐佤味鸡脚牛皮，干香干香的！一罐一斤，满满当当，量真足～云南普洱西盟的佤味特色，不是软趴趴的，很筋道，皮贴骨头特别紧，没有一点腥味怪味，越啃越想啃。干爽劲道，每一个都很入味，好香好脆，云南干辣椒的香味。";
+    assert.match(writingRequestMiss(desk, ignored), /干辣椒|鸡爪|鸡脚/);
+    assert.equal(
+      writingRequestMiss(desk, "配料就是鸡爪和云南干辣椒！干爽劲道，越啃越想啃～皮贴骨头特别紧，没有一点腥味。"),
+      "",
+    );
+    assert.equal(writingRequestMiss({ ...desk, visibleFacts: "倒进盘子有碎渣" }, ignored), "");
+    assert.equal(
+      writingRequestMiss(desk, "鸡脚配云南干辣椒！干爽劲道，越啃越想啃～皮贴骨头特别紧，没有一点腥味。"),
+      "",
+    );
+  });
+
+  it("事实里的配料没放到前面时，会再改一次，仍不对就不保存", async () => {
+    const facts = "配料主要就是鸡爪和云南的干辣椒，这个放在前面说";
+    const desk = {
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 18,
+      form: "voice",
+      visibleFacts: facts,
+      exemplars: library,
+      random: () => 0,
+    };
+    const ignored = "快看这罐佤味鸡脚牛皮！" + han(88) + "云南干辣椒的香味！";
+    const followed = "鸡爪和云南干辣椒！" + han(96);
+    const model = recorder([voiceOut(ignored), voiceOut(followed)]);
+    const plan = await createDeskPlan({ ...desk, complete: model });
+    assert.ok(model.calls.length >= 2);
+    assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
+    assert.equal(plan.voice.text, followed);
+    const stuck = recorder([voiceOut(ignored)]);
+    await assert.rejects(
+      () => createDeskPlan({ ...desk, complete: stuck }),
+      /没有按你写的要求生成/,
+    );
+  });
+
   it("事实里的先说中间说没做到时，会再改一次，仍不对就不保存", async () => {
     const facts = "先说6.99到手三包，中间说配料红薯含量90%以上";
     const desk = {

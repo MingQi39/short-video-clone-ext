@@ -629,10 +629,10 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         <div className="plan-split">
           <div className="plan-main">
             {regenMark ? <p className="regen-result">{regenMark}</p> : null}
-            {shown.form === "voice" && writingRequestChecked(shown) && writingRequestMiss(shown, shown.voice?.text) ? (
-              <p className="regen-result is-miss">这版没有按你写的要求：{writingRequestMiss(shown, shown.voice?.text)}</p>
+            {writingRequestChecked(shown) && writingRequestMiss(shown, shown.form === "voice" ? shown.voice?.text : shown.cover?.line) ? (
+              <p className="regen-result is-miss">这版没有按你写的要求：{writingRequestMiss(shown, shown.form === "voice" ? shown.voice?.text : shown.cover?.line)}</p>
             ) : null}
-            {shown.form === "voice" && writingRequestChecked(shown) && !writingRequestMiss(shown, shown.voice?.text) ? (
+            {writingRequestChecked(shown) && !writingRequestMiss(shown, shown.form === "voice" ? shown.voice?.text : shown.cover?.line) ? (
               <p className="regen-result">这版按你写的要求生成。</p>
             ) : null}
             <PlanBody
