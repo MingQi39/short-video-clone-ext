@@ -30,7 +30,7 @@ export function normalizeDeskInput(input = {}) {
   if (name.length > 40) fail("产品名太长");
   const sellingPoint = String(input.sellingPoint || "").trim();
   if (!sellingPoint) fail("请填写包装上看得见的一个卖点");
-  if (sellingPoint.length > 40) fail("卖点写短一点，一条片子只讲一个");
+  if (sellingPoint.length > 300) fail("卖点太长");
   const durationSec = Math.round(Number(input.durationSec));
   if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) fail("时长请填 5 到 60 秒");
   const requested = String(input.form || "show").trim();

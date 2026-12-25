@@ -54,6 +54,13 @@ describe("normalizeDeskInput", () => {
     assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "掉渣", durationSec: 90 }));
     assert.throws(() => normalizeDeskInput({ category: "零食", name: "", sellingPoint: "掉渣", durationSec: 15 }));
   });
+
+  it("accepts a longer selling point and rejects one over 300 characters", () => {
+    const longPoint = "包装正面写着云南普洱西盟佤味特色香辣味，一口下去又香又辣，还能看见辣椒和花椒，分量也写在袋子侧面";
+    assert.equal(normalizeDeskInput({ category: "零食", name: "佤味辣条", sellingPoint: longPoint, durationSec: 15 }).sellingPoint, longPoint);
+    assert.equal(normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "酥".repeat(300), durationSec: 15 }).sellingPoint.length, 300);
+    assert.throws(() => normalizeDeskInput({ category: "零食", name: "饼干", sellingPoint: "酥".repeat(301), durationSec: 15 }));
+  });
 });
 
 describe("buildDeskPlanMessages", () => {

@@ -240,7 +240,7 @@ function renderDesk() {
       </select>
     </label>
     <label>产品名 <input id="desk-name" type="text" maxlength="40" /></label>
-    <label>这一个卖点 <input id="desk-point" type="text" maxlength="40" placeholder="包装上看得见的" /></label>
+    <label>这一个卖点 <textarea id="desk-point" maxlength="300" placeholder="包装上看得见的"></textarea></label>
     <label>其他看得见的事实 <textarea id="desk-facts" rows="3"></textarea></label>
     <button type="button" class="primary" id="desk-submit" ${deskBusy ? "disabled" : ""}>${deskBusy ? "正在生成…" : "生成脚本和封面"}</button>
     <p class="hint">${escapeHtml(deskNote)}</p>

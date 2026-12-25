@@ -1579,8 +1579,7 @@ body.sheet-open .tabbar { visibility: hidden; }
   background: #fff;
 }
 .brief-fields,
-.brief-setup,
-.brief-product { display: grid; gap: 14px; }
+.brief-setup { display: grid; gap: 14px; }
 .brief-setup {
   padding: 14px;
   border-radius: 12px;
@@ -1697,7 +1696,6 @@ body.sheet-open .tabbar { visibility: hidden; }
     align-items: end;
   }
   .desk-sheet .brief-setup > .field:last-child { grid-column: 1 / -1; }
-  .brief-product { grid-template-columns: 1fr 1fr; }
 }
 
 @media (min-width: 900px) {

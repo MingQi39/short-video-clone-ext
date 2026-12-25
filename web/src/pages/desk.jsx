@@ -278,16 +278,19 @@ function BriefFields({
           </div>
         </div>
       </div>
-      <div className="brief-product">
-        <label className="field">
-          产品名
-          <input value={name} maxLength={40} required={nameRequired} onChange={(event) => setName(event.target.value)} />
-        </label>
-        <label className="field">
-          这一个卖点
-          <input value={sellingPoint} maxLength={40} required={nameRequired} onChange={(event) => setSellingPoint(event.target.value)} />
-        </label>
-      </div>
+      <label className="field">
+        产品名
+        <input value={name} maxLength={40} required={nameRequired} onChange={(event) => setName(event.target.value)} />
+      </label>
+      <label className="field">
+        这一个卖点
+        <textarea
+          value={sellingPoint}
+          maxLength={300}
+          required={nameRequired}
+          onChange={(event) => setSellingPoint(event.target.value.replace(/\n/g, ""))}
+        />
+      </label>
       <label className="field">
         其他看得见的事实
         <textarea value={visibleFacts} onChange={(event) => setVisibleFacts(event.target.value)} />
