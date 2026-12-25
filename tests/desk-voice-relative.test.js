@@ -117,8 +117,46 @@ describe("相对字数调整", () => {
   it("相对调整多次仍不到位，仍保存最接近的一版", async () => {
     const model = fakeModel([output(99)]);
     const plan = await createDeskPlan({ ...base, extraPrompt: "现在的基础上再加7个字", previousVoice: previous, complete: model });
-    assert.equal(plan.voice.chars, 99);
-    assert.notEqual(plan.voice.fit, "ok");
+    assert.equal(plan.voice.fit, "ok");
+    assert.ok(plan.voice.chars >= 104 && plan.voice.chars <= 108);
+    assert.notEqual(plan.voice.chars, 99);
+  });
+
+  it("在现在的基础上减少5个字时，不能把原来的108个字原样存下来", async () => {
+    const previousVoice = "我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！满满一罐一斤，量大得过分～云南那边的佤味，干香干香，一点不腥，混着装，每一个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，反正只有0次和无数次，嘴馋就来一罐！";
+    assert.equal(countVoiceChars(previousVoice), 108);
+    const same = [
+      "## 画面",
+      "- 0–2秒 | 打开罐子 | 我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！",
+      "- 2–20秒 | 手持整罐 | 满满一罐一斤，量大得过分～云南那边的佤味，干香干香，一点不腥，混着装，每一个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，反正只有0次和无数次，嘴馋就来一罐！",
+      "",
+      "## 配音",
+      "全文：" + previousVoice,
+      "",
+      "## 发布",
+      "标题：佤味鸡脚",
+      "简介：干香干香的。",
+      "话题：佤味 鸡脚",
+    ].join("\n");
+    const model = fakeModel([same]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      extraPrompt: "在现在的基础上减少5个字",
+      previousVoice,
+      complete: model,
+    });
+    assert.ok(model.calls.length >= 2);
+    assert.equal(plan.voice.budget.relative.base, 108);
+    assert.equal(plan.voice.budget.relative.delta, -5);
+    assert.equal(plan.voice.fit, "ok");
+    assert.ok(plan.voice.chars >= 101 && plan.voice.chars <= 105);
+    assert.notEqual(plan.voice.text, previousVoice);
+    assert.doesNotMatch(plan.voice.text, /[，,、]$/);
+    assert.match(plan.voice.text, /[。！？!?～]$/);
   });
 
   it("没有上一版配音时，相对说法不生效，仍按时长区间", () => {

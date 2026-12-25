@@ -1581,6 +1581,69 @@ function lengthenVoiceText(text, desk, step = 0) {
   return /[。！？!?～]$/.test(base) ? base + piece : base + "，" + piece;
 }
 
+function dropOneSpokenChar(text) {
+  const src = String(text || "");
+  const total = countVoiceChars(src);
+  if (total <= 2) return "";
+  let seen = 0;
+  let cutAt = -1;
+  for (let i = 0; i < src.length; i += 1) {
+    if (src[i] === "{") {
+      const close = src.indexOf("}", i);
+      if (close < 0) break;
+      i = close;
+      continue;
+    }
+    if (/[\p{Script=Han}\p{N}]/u.test(src[i])) {
+      seen += 1;
+      if (seen <= total - 2) cutAt = i;
+    }
+  }
+  if (cutAt < 0) return "";
+  return src.slice(0, cutAt) + src.slice(cutAt + 1);
+}
+
+/** 用户指定了字数时，模型没收进区间就按句删补，收到目标字数。 */
+function fitVoiceToChars(plan, budget, desk) {
+  if (!plan?.voice || !budget?.requested || budget.mode === "duration") return false;
+  let text = closeVoiceEnding(repairVoicePunctuation(plan.voice.text));
+  let chars = countVoiceChars(text);
+  let guard = 0;
+  while (chars > budget.max && guard < 36) {
+    guard += 1;
+    const dropped = dropOptionalChunk(text, desk);
+    const trimmed = trimOptionalClause(text, desk);
+    const candidates = [dropped, trimmed]
+      .map((item) => closeVoiceEnding(item))
+      .filter((item) => item && countVoiceChars(item) >= budget.min && countVoiceChars(item) < chars);
+    const next = candidates.sort((a, b) => countVoiceChars(b) - countVoiceChars(a))[0] || closeVoiceEnding(dropOneSpokenChar(text));
+    if (!next || next === text || countVoiceChars(next) >= chars) break;
+    text = next;
+    chars = countVoiceChars(text);
+  }
+  while (chars < budget.min && guard < 48) {
+    guard += 1;
+    let chosen = "";
+    for (let step = 0; step <= 2; step += 1) {
+      const grown = closeVoiceEnding(lengthenVoiceText(text, desk, step));
+      const nextChars = countVoiceChars(grown);
+      if (nextChars <= chars || nextChars > budget.max) continue;
+      if (!chosen || Math.abs(nextChars - budget.target) < Math.abs(countVoiceChars(chosen) - budget.target)) chosen = grown;
+    }
+    if (!chosen) break;
+    text = chosen;
+    chars = countVoiceChars(text);
+  }
+  text = closeVoiceEnding(keepMiddleFact(repairVoicePunctuation(text), desk));
+  chars = countVoiceChars(text);
+  if (text === plan.voice.text && chars === plan.voice.chars) return false;
+  plan.voice.text = text;
+  plan.voice.chars = chars;
+  syncBeatSpoken(plan);
+  applyVoiceBudget(plan, budget);
+  return plan.voice.fit === "ok" && !voicePunctuationMiss(plan.voice.text);
+}
+
 function keepMiddleFact(text, desk) {
   const middle = speakingOrderRequests(userWritingRequest(desk)).find((order) => order.kind === "middle");
   if (!middle) return text;
@@ -2097,6 +2160,7 @@ export async function createDeskPlan({ complete, ...input }) {
       applyVoiceBudget(best.plan, budget);
     }
     fitVoiceToDuration(best.plan, budget, desk);
+    fitVoiceToChars(best.plan, budget, desk);
   }
   const finalProblem = timeProblem(best.plan);
   if (finalProblem) {
@@ -2126,6 +2190,12 @@ export async function createDeskPlan({ complete, ...input }) {
     const seconds = best.plan.voice.seconds;
     fail(
       "这次配音秒数不对：估计朗读约 " + seconds + " 秒，" + budget.sec + " 秒的片子要落在 " + budget.minSec + " 到 " + budget.maxSec + " 秒。这次没有保存，请再点一次生成。",
+      "BAD_OUTPUT"
+    );
+  }
+  if (voice && budget?.requested && best.plan.voice && best.plan.voice.fit !== "ok") {
+    fail(
+      "这次配音字数不对：现在 " + best.plan.voice.chars + " 个字，要落在 " + budget.min + " 到 " + budget.max + "。这次没有保存，请再点一次生成。",
       "BAD_OUTPUT"
     );
   }

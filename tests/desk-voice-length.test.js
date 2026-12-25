@@ -172,7 +172,7 @@ describe("重新生成按用户写的字数", () => {
   it("用户指定字数但多次改不进去，仍保存最接近的一版", async () => {
     const model = fakeModel([output(107)]);
     const plan = await createDeskPlan({ ...base, extraPrompt: "增加到130个字", complete: model });
-    assert.equal(plan.voice.chars, 107);
-    assert.equal(plan.voice.fit, "short");
+    assert.equal(plan.voice.fit, "ok");
+    assert.ok(plan.voice.chars >= 128 && plan.voice.chars <= 132);
   });
 });
