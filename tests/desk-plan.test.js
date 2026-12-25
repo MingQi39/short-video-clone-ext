@@ -540,6 +540,33 @@ describe("createDeskPlan", () => {
     assert.match(text, /不要为了把卖点都写全而超出|不要再按 1 到 3 句把卖点写全/);
   });
 
+  it("asks a show plan to shorten the previous copy by a relative character count", () => {
+    const previous = "谁懂啊！鸡脚牛皮杂烩倒满一盘，干爽劲道，皮贴骨不软趴，牛皮厚片筋道，干香入味，云南干辣椒香，越啃越想啃。";
+    assert.equal(countShowCopyChars(previous), 41);
+    const desk = {
+      category: "零食",
+      name: "鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 15,
+      form: "show",
+      extraPrompt: "比这再少5个字",
+      basedOnVersion: true,
+      previousPlan: {
+        form: "show",
+        beats: [{ time: "0-15秒", visual: "倒出" }],
+        cover: { line: previous, reason: "描述商品" },
+      },
+    };
+    assert.deepEqual(showCopyBudget(desk), { target: 36, min: 34, max: 38, requested: true, relative: { base: 41, delta: -5 } });
+    const text = buildDeskPlanMessages(desk).map((item) => item.content).join("\n");
+    assert.match(text, /比这再少5个字/);
+    assert.match(text, /写 36 个字左右/);
+    assert.match(text, /落在 34 到 38/);
+    assert.match(text, /减 5 个字|少 5 个字/);
+    assert.doesNotMatch(text, /仍写 41 个字左右/);
+    assert.equal(showCopyCharMiss(desk, { cover: { line: previous } }).length > 0, true);
+  });
+
   it("retries a show plan that missed the requested character count", async () => {
     const long = `## 画面
 - 0–5秒 | 打开包装
@@ -588,6 +615,58 @@ describe("createDeskPlan", () => {
     assert.equal(calls.length, 2);
     assert.match(calls[1][1].content, /这次要求 20 个字左右/);
     assert.equal(plan.cover.line, "十多块钱两大罐卷卷土豆，空心酥脆咬一口掉渣。谁懂啊！");
+  });
+
+  it("retries a show plan that kept the previous length after a relative cut", async () => {
+    const previous = "谁懂啊！鸡脚牛皮杂烩倒满一盘，干爽劲道，皮贴骨不软趴，牛皮厚片筋道，干香入味，云南干辣椒香，越啃越想啃。";
+    const same = `## 画面
+- 0–5秒 | 倒出
+- 5–15秒 | 咬一口
+
+## 全程文案
+文案：${previous}
+为什么：按上一版保留。
+
+## 合规
+- 包装上的字够用
+`;
+    const shortened = "谁懂啊！鸡脚牛皮杂烩倒满一盘，干爽劲道，皮贴骨不软趴，牛皮厚片筋道，干香入味，越啃越想啃。";
+    const fitted = `## 画面
+- 0–5秒 | 倒出
+- 5–15秒 | 咬一口
+
+## 全程文案
+文案：${shortened}
+为什么：按要求少5个字。
+
+## 合规
+- 包装上的字够用
+`;
+    assert.equal(countShowCopyChars(previous), 41);
+    assert.ok(countShowCopyChars(shortened) >= 34);
+    assert.ok(countShowCopyChars(shortened) <= 38);
+    const calls = [];
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 15,
+      form: "show",
+      extraPrompt: "比这再少5个字",
+      basedOnVersion: true,
+      previousPlan: {
+        form: "show",
+        beats: [{ time: "0-15秒", visual: "倒出" }],
+        cover: { line: previous, reason: "描述商品" },
+      },
+      complete: async (messages) => {
+        calls.push(messages);
+        return calls.length === 1 ? same : fitted;
+      },
+    });
+    assert.equal(calls.length, 2);
+    assert.match(calls[1][1].content, /36 个字左右|还是上一版/);
+    assert.equal(plan.cover.line, shortened);
   });
 
   it("does not save a show plan that stays outside the requested character count", async () => {

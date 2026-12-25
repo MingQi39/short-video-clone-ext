@@ -87,7 +87,11 @@ function baseVersionBlock(desk) {
   const lines = ["## 所选历史版本（这次的底稿）", "## 画面", beatsText(prev, voice)];
   if (voice) lines.push("", "## 配音", "全文：" + (prev.voice?.text || ""));
   lines.push("", planTail({ ...prev, compliance: prev.compliance }, { cover: !voice }));
-  const kept = voice ? "分镜、画面、配音、标题、简介和话题" : "分镜、画面、全程文案、标题、简介和话题";
+  const kept = voice
+    ? "分镜、画面、配音、标题、简介和话题"
+    : showCopyBudget(desk)?.requested
+      ? "分镜、画面、标题、简介和话题"
+      : "分镜、画面、全程文案、标题、简介和话题";
   const how = wantsSpokenDurationFix(desk)
     ? "用户这次要求把朗读收到所选成片的秒数。上一版如果超时或不够，就换一种句式和说法重写，事实和先说、中间说的顺序留着，不要整条沿用这一版，也不要只改几个字。"
     : note
@@ -429,9 +433,22 @@ export const SHOW_EMOTION_PHRASES = ["妈呀太香了", "谁懂啊", "好上头"
 
 const SHOW_EMOTION_RULE = "要加一个短情绪词，一条只加一个，放在开头或结尾，从脚本库里常见的这些里挑：谁懂啊、妈呀、哇塞、哎呦、哎呀、好上头、卷疯了、太香了。可以带「！」。情绪词不算进上面的字数。不要连加好几个，也不要再写别的描述，也不要写成配音。";
 
-/** 只展示全程文案的字数。用户写了「20字左右」这类要求时按用户的，否则按默认 41 个字，上下留 2 个字。 */
+function previousShowCopy(desk) {
+  return String(desk?.previousPlan?.cover?.line || "").trim();
+}
+
+/** 只展示全程文案的字数。用户写了「20字左右」这类要求时按用户的；写了「再少5个字」就以上一版去掉情绪词后的字数为准。否则按默认 41 个字，上下留 2 个字。 */
 export function showCopyBudget(desk) {
   if (desk?.form === "voice") return null;
+  const change = requestedVoiceChange(desk?.extraPrompt);
+  const prev = previousShowCopy(desk);
+  if (change?.kind === "relative" && prev) {
+    const base = countShowCopyChars(prev);
+    if (base > 0) {
+      const target = Math.max(1, base + change.delta);
+      return { target, min: Math.max(1, target - 2), max: target + 2, requested: true, relative: { base, delta: change.delta } };
+    }
+  }
   const asked = requestedVoiceChars(desk?.extraPrompt);
   const target = asked || SHOW_COPY_CHARS;
   return { target, min: Math.max(1, target - 2), max: target + 2, requested: Boolean(asked) };
@@ -455,6 +472,10 @@ export function showCopyCharMiss(desk, plan) {
   const budget = showCopyBudget(desk);
   if (!budget) return "";
   const chars = countShowCopyChars(plan?.cover?.line);
+  if (budget.relative?.delta && chars === budget.relative.base) {
+    const delta = budget.relative.delta;
+    return "全程文案还是上一版的 " + chars + " 个字，这次要求在上一版基础上" + (delta > 0 ? "加 " + delta : "减 " + (-delta)) + " 个字，要写成 " + budget.target + " 个字左右，落在 " + budget.min + " 到 " + budget.max;
+  }
   if (chars >= budget.min && chars <= budget.max) return "";
   return "全程文案现在 " + chars + " 个字，这次要求 " + budget.target + " 个字左右，要落在 " + budget.min + " 到 " + budget.max;
 }
@@ -588,7 +609,10 @@ function showCopyOverride(desk) {
   }
   if (editingPrevious(desk)) {
     if (budget?.requested) {
-      return "这次是在当前这一版上改只展示。用户这次要求改全程文案的字数，按这个字数收短或补上，不要保留超长的原句。不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + countLine;
+      const relativeLine = budget.relative
+        ? "用户这次要求在上一版全程文案（" + budget.relative.base + " 个字，情绪词不算）的基础上" + (budget.relative.delta > 0 ? "加 " + budget.relative.delta : "减 " + (-budget.relative.delta)) + " 个字，在上一版原文上改，不要原样交回上一版。"
+        : "用户这次要求改全程文案的字数，按这个字数收短或补上，不要保留超长的原句。";
+      return "这次是在当前这一版上改只展示。" + relativeLine + "不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + countLine;
     }
     return "这次是在当前这一版上改只展示。只改用户点到的地方，没点到的句子保留。如果还没有短情绪词，就补上一个，不要为了补它再写新的卖点。全程文案仍写 " + (budget?.target || SHOW_COPY_CHARS) + " 个字左右。不要整条重写，也不要收成产品短名称。知识库里如果写了封面只写短名称，这次不用。" + SHOW_EMOTION_RULE;
   }
@@ -647,8 +671,9 @@ function revisionBlock(desk) {
   const showBudget = showCopyBudget(desk);
   const asked = budget?.requested && !budget.relative ? budget.target : null;
   const relative = budget?.relative || null;
+  const showRelative = showBudget?.relative || null;
   if (!note) return "";
-  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}${showBudget ? `\n这次要求全程文案写 ${showBudget.target} 个字左右，只数汉字和数字，标点不算，落在 ${showBudget.min} 到 ${showBudget.max}。以这个字数为准，不要再按 1 到 3 句把卖点写全。${SHOW_EMOTION_RULE}` : ""}`;
+  const countNote = `${relative ? `\n这次要求是在上一版配音（${relative.base} 个字）的基础上${relative.delta > 0 ? `加 ${relative.delta}` : `减 ${-relative.delta}`} 个字，配音要写成 ${budget.target} 个字，落在 ${budget.min} 到 ${budget.max}。在上一版原文上${relative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要换一种说法重写，也不要再按时长算的字数。` : ""}${asked ? `\n这次要求里写了配音字数，配音就按 ${asked} 个字写，以这次要求为准，不要再按时长算的字数。` : ""}${showRelative ? `\n这次要求是在上一版全程文案（${showRelative.base} 个字，情绪词不算）的基础上${showRelative.delta > 0 ? `加 ${showRelative.delta}` : `减 ${-showRelative.delta}`} 个字，全程文案要写成 ${showBudget.target} 个字，落在 ${showBudget.min} 到 ${showBudget.max}。在上一版原文上${showRelative.delta > 0 ? "补" : "删"}，其他句子尽量不动，不要原样交回上一版。${SHOW_EMOTION_RULE}` : showBudget ? `\n这次要求全程文案写 ${showBudget.target} 个字左右，只数汉字和数字，标点不算，落在 ${showBudget.min} 到 ${showBudget.max}。以这个字数为准，不要再按 1 到 3 句把卖点写全。${SHOW_EMOTION_RULE}` : ""}`;
   if (editingPrevious(desk)) {
     const kept = desk.form === "voice"
       ? "分镜、画面、配音、标题、简介和话题"
