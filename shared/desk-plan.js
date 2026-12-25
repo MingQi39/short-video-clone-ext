@@ -647,6 +647,14 @@ function rewriteBlock(desk) {
   const source = String(desk?.sourceScript || "").trim();
   if (!source) return "";
   const show = desk.form !== "voice";
+  if (wantsDirectSourceScript(desk)) {
+    const spoken = sourceSpokenScript(desk) || source;
+    return `
+## 要改写的脚本
+用户要求直接改成这个版本。配音就用下面这条脚本的原句，原句留着，不要换说法，也不要增删句子。只把标红标黄补上。
+${spoken}
+这条脚本里写到的配料、数量、价格、活动都留着。开头和先后按这条脚本，不要改回别的开头。`;
+  }
   return `
 ## 要改写的脚本
 下面是用户贴来的原文。先看它怎么开头留人、中间按什么顺序讲卖点、结尾怎么收。拆出来的顺序和转化意思留着，原句不要照抄，也不要只换两三个字。用新的说法重写，像同一个人换了一次嘴在说。拆解过程不要写进输出。
@@ -911,9 +919,23 @@ function resolveFrontSubject(raw, previous) {
   return last;
 }
 
+function resolveMoveSubject(raw, previous) {
+  const line = cleanPlacementSubject(String(raw || "").replace(/^.*?调整下?顺序[:：]/, ""));
+  const chunks = line.split(/[，,。]/).map((item) => item.trim()).filter(Boolean);
+  if (!chunks.length) return cleanPlacementSubject(previous);
+  const last = chunks[chunks.length - 1].replace(/都$/, "");
+  if (PLACEMENT_POINTER.test(last) || last === "这个" || last === "这些") {
+    return cleanPlacementSubject(chunks.slice(0, -1).join("，") || previous);
+  }
+  if (chunks.length > 1) return chunks.join("，");
+  return last;
+}
+
 function frontPlacementFacts(subject) {
   const src = String(subject || "").replace(/都$/, "").trim();
   if (!src) return [];
+  const clauses = src.split(/[，,。！!？?；;]/).map((item) => item.trim()).filter((item) => item.length >= 2);
+  if (clauses.length > 1) return [...new Set(clauses.flatMap((clause) => frontPlacementFacts(clause)))];
   const stripped = src.replace(/^(配料主要就是|配料就是|主要就是|主要是|配料是)/, "");
   const facts = [];
   for (const part of stripped.split(/和|、|与/)) {
@@ -924,6 +946,70 @@ function frontPlacementFacts(subject) {
     if (key) facts.push(key);
   }
   return [...new Set(facts)];
+}
+
+function backPlacementCue(text) {
+  return /放到后面|放在后面|放后面/.test(String(text || ""));
+}
+
+/** 「满满一罐一斤，量大得过分，放到后面点说」。 */
+function backPlacementRequests(note) {
+  const text = String(note || "").trim();
+  if (!backPlacementCue(text)) return [];
+  const parts = text.split(/[；;]/).map((item) => item.trim()).filter(Boolean);
+  const out = [];
+  const take = (part, previous) => {
+    const match = String(part || "").match(/^(.*?)(?:都)?(?:放到后面|放在后面|放后面)/);
+    if (!match) return;
+    const subject = resolveMoveSubject(match[1], previous);
+    const facts = frontPlacementFacts(subject);
+    if (facts.length) out.push({ line: subject, facts });
+  };
+  for (let i = 0; i < parts.length; i += 1) take(parts[i], i > 0 ? parts[i - 1] : "");
+  if (!out.length) take(text, "");
+  return out;
+}
+
+function wantsDirectSourceScript(desk) {
+  const text = `${desk?.sourceScript || ""}\n${desk?.extraPrompt || ""}`;
+  return Boolean(String(desk?.sourceScript || "").trim()) && /直接改成这个版本|就用这个版本|按这个版本|原句不要改|不要改字/.test(text);
+}
+
+function sourceSpokenScript(desk) {
+  return String(desk?.sourceScript || "")
+    .replace(/直接改成这个版本吧?[，,。!！]?[\s\S]*$/, "")
+    .replace(/然后标红标黄[\s\S]*$/, "")
+    .trim();
+}
+
+function markDeskVoiceColors(text, desk) {
+  let out = stripVoiceColor(String(text || ""));
+  const yellow = [];
+  const red = [];
+  for (const match of out.match(/满满一?[罐包盒瓶][^，。！？～]{0,6}|[一二三四五六七八九十两\d]+斤/g) || []) yellow.push(match);
+  for (const part of String(desk?.sellingPoint || "").split(/[，,。；;、]/)) {
+    const word = part.trim();
+    if (word.length >= 2 && word.length <= 8 && out.includes(word)) yellow.push(word);
+  }
+  for (const word of ["每个都入味", "好香好脆", "干香干香", "贴骨头特别紧", "只有0次和无数次"]) {
+    if (!out.includes(word)) continue;
+    if (word === "干香干香" || word === "贴骨头特别紧" || word === "只有0次和无数次") red.push(word);
+    else yellow.push(word);
+  }
+  const paint = (phrase, color) => {
+    if (!phrase || out.includes(`{${color}}${phrase}{/${color}}`)) return;
+    const at = out.indexOf(phrase);
+    if (at < 0) return;
+    out = out.slice(0, at) + `{${color}}${phrase}{/${color}}` + out.slice(at + phrase.length);
+  };
+  for (const phrase of [...new Set(yellow)].sort((a, b) => b.length - a.length).slice(0, 4)) paint(phrase, "黄");
+  for (const phrase of [...new Set(red)].sort((a, b) => b.length - a.length).slice(0, 3)) paint(phrase, "红");
+  if (!/\{黄\}/.test(out) || !/\{红\}/.test(out)) {
+    const plain = stripVoiceColor(out);
+    if (!/\{黄\}/.test(out) && plain.length >= 2) paint(plain.slice(0, 2), "黄");
+    if (!/\{红\}/.test(out) && plain.length >= 4) paint(plain.slice(2, 4), "红");
+  }
+  return out;
 }
 
 /** 「配料是鸡爪和干辣椒，这个放在前面说」。 */
@@ -951,6 +1037,34 @@ function frontSpokenWindow(text) {
   if (countVoiceChars(only) <= 24) return only;
   const plain = plainSpoken(only);
   return plain.slice(0, Math.max(12, Math.ceil(plain.length / 2)));
+}
+
+function frontCheckWindow(text, note, fronts) {
+  const backs = backPlacementRequests(note);
+  const plain = plainSpoken(stripVoiceColor(text));
+  if (backs.length) {
+    let cut = plain.length;
+    for (const back of backs) {
+      for (const fact of back.facts) {
+        const at = plain.indexOf(plainSpoken(fact));
+        if (at >= 0 && at < cut) cut = at;
+      }
+    }
+    if (cut > 0 && cut < plain.length) return plain.slice(0, cut);
+  }
+  const multi = (fronts || []).some((front) => /[，,。！!]/.test(front.line));
+  if (multi) return spokenSentences(text).slice(0, 4).join("！");
+  return frontSpokenWindow(text);
+}
+
+function applyDirectSourceScript(plan, desk) {
+  if (!wantsDirectSourceScript(desk) || desk?.form !== "voice" || !plan?.voice) return false;
+  const spoken = sourceSpokenScript(desk);
+  if (!spoken) return false;
+  plan.voice.text = markDeskVoiceColors(spoken, desk);
+  plan.voice.chars = countVoiceChars(plan.voice.text);
+  syncBeatSpoken(plan);
+  return true;
 }
 
 /** 用户写的先后顺序：第几句、放在前面、价格放在最后。 */
@@ -1114,8 +1228,9 @@ export function writingRequestMiss(desk, voiceText) {
   }
   const placements = placementRequests(note);
   const fronts = frontPlacementRequests(note);
+  const backs = backPlacementRequests(note);
   if (fronts.length) {
-    const head = frontSpokenWindow(text);
+    const head = frontCheckWindow(text, note, fronts);
     for (const front of fronts) {
       const late = front.facts.find((fact) => !factSpoken(head, fact) && !(fact.includes("配料") && head.includes("配料")));
       if (late) return "「" + late + "」没有放在前面说。";
@@ -1149,6 +1264,18 @@ export function writingRequestMiss(desk, voiceText) {
       if (!mentionsFollowup(next, placed.after)) {
         return "第" + placed.index + "句后面没有接着说「" + placed.after + "」。";
       }
+    }
+  }
+  if (backs.length) {
+    const plain = plainSpoken(stripVoiceColor(text));
+    for (const back of backs) {
+      const missing = back.facts.find((fact) => !factSpoken(text, fact));
+      if (missing) return "「" + missing + "」没有写进配音。";
+      const frontAt = fronts.length
+        ? Math.min(...fronts.flatMap((front) => front.facts.map((fact) => plain.indexOf(plainSpoken(fact))).filter((at) => at >= 0)))
+        : 0;
+      const backAt = Math.min(...back.facts.map((fact) => plain.indexOf(plainSpoken(fact))).filter((at) => at >= 0));
+      if (Number.isFinite(backAt) && backAt <= frontAt) return "「" + back.line + "」没有放到后面说。";
     }
   }
   const spokenMiss = speakingOrderMiss(note, text);
@@ -1185,9 +1312,10 @@ function writingRequestBlock(desk) {
     return `\n最后一句必须说到「${item.line}」。`;
   }).join("");
   const front = frontPlacementRequests(note).map((item) => `\n前面必须说到「${item.facts.join("、")}」，不要放到后面。`).join("");
+  const back = backPlacementRequests(note).map((item) => `\n「${item.facts.join("、")}」放到后面说，不要放在前面那段之前。`).join("");
   return `## 这次的写法要求
 ${note}
-这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}${spoken}${front}`;
+这段是用户对这条脚本怎么写的要求。和模仿的脚本冲突时，按这段要求写，不要改回去。${order}${spoken}${front}${back}`;
 }
 
 function libraryPool(input = {}) {
@@ -1224,6 +1352,10 @@ function attachLibraryImitation(desk, input = {}) {
 
 function writingGuideBlock(desk) {
   if (desk.sourceScript) {
+    if (wantsDirectSourceScript(desk)) {
+      return `## 这次按用户贴的脚本改写
+用户要求直接改成这个版本。配音就用这条脚本的原句，原句留着，不要换说法。开头、中间、结尾按这条脚本的顺序。只补标红标黄。`;
+    }
     return `## 这次按用户贴的脚本改写
 开头、中间、结尾按「要改写的脚本」的顺序和意思走，说法另写。不要改成别的开头，也不要为了套别的顺序重排。凑时长时也保持这条脚本的顺序和意思。`;
   }
@@ -2182,6 +2314,7 @@ export async function createDeskPlan({ complete, ...input }) {
     raw = await complete(messages);
     try {
       plan = parseDeskPlan(raw, desk.form);
+      applyDirectSourceScript(plan, desk);
       parseError = null;
       break;
     } catch (error) {
@@ -2235,6 +2368,7 @@ export async function createDeskPlan({ complete, ...input }) {
                 : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
+      applyDirectSourceScript(next, desk);
     } catch (error) {
       if (error?.code === "BAD_OUTPUT") continue;
       throw error;
@@ -2257,8 +2391,12 @@ export async function createDeskPlan({ complete, ...input }) {
       best.plan.voice.chars = countVoiceChars(best.plan.voice.text);
       applyVoiceBudget(best.plan, budget);
     }
-    fitVoiceToDuration(best.plan, budget, desk);
-    fitVoiceToChars(best.plan, budget, desk);
+    if (!applyDirectSourceScript(best.plan, desk)) {
+      fitVoiceToDuration(best.plan, budget, desk);
+      fitVoiceToChars(best.plan, budget, desk);
+    } else {
+      applyVoiceBudget(best.plan, budget);
+    }
   }
   const finalProblem = timeProblem(best.plan);
   if (finalProblem) {
@@ -2284,7 +2422,7 @@ export async function createDeskPlan({ complete, ...input }) {
   if (finalCopyMiss) {
     fail("这次没有生成成功，请再点一次生成。", "BAD_OUTPUT");
   }
-  if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok") {
+  if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok" && !wantsDirectSourceScript(desk)) {
     const seconds = best.plan.voice.seconds;
     fail(
       "这次配音秒数不对：估计朗读约 " + seconds + " 秒，" + budget.sec + " 秒的片子要落在 " + budget.minSec + " 到 " + budget.maxSec + " 秒。这次没有保存，请再点一次生成。",

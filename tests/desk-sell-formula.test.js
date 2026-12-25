@@ -355,6 +355,64 @@ describe("按脚本库模仿改写", () => {
     assertNoFixedFormula(all(model.calls[1]));
   });
 
+  it("要求把一段话放到前面、把数量放到后面时，按调整后的顺序核对", () => {
+    const request = "在这个基础上，调整下顺序：满满一罐一斤，量大得过分，放到后面点说；每个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，这个放到前面点说";
+    const current = "我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！满满一罐一斤，量大得过分～云南那边的佤味，干香干香，一点不腥，混着装，每个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，反正只有0次和无数次！";
+    const wanted = "我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！每个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，满满一罐一斤，量大得过分～云南那边的佤味，干香干香，一点不腥，混着装，反正只有0次和无数次！";
+    const desk = {
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      extraPrompt: request,
+    };
+    assert.match(writingRequestMiss(desk, current), /没有放在前面说/);
+    assert.equal(writingRequestMiss(desk, wanted), "");
+    const prompt = all(buildDeskPlanMessages({
+      ...desk,
+      sourceScript: wanted + "直接改成这个版本吧，然后标红标黄的帮我标一下就行了",
+    }));
+    assert.match(prompt, /直接改成这个版本/);
+    assert.match(prompt, /原句留着|不要换说法|就用这条脚本/);
+  });
+
+  it("用户贴了脚本并要求直接改成这个版本时，按这版顺序保存并标上颜色", async () => {
+    const request = "在这个基础上，调整下顺序：满满一罐一斤，量大得过分，放到后面点说；每个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，这个放到前面点说";
+    const wanted = "我跟你讲，这罐佤味鸡脚一打开，香得我直咽口水！每个都入味，越啃越想啃。你瞧这皮，贴骨头特别紧，不是软趴趴那种！好香好脆，干辣椒的香味，嚼着真筋道，满满一罐一斤，量大得过分～云南那边的佤味，干香干香，一点不腥，混着装，反正只有0次和无数次！";
+    const rewritten = "打开这罐佤味鸡脚，香味先冲出来！皮贴骨头特别紧。满满一罐一斤，量大得过分～每个都入味，越啃越想啃。好香好脆，反正只有0次和无数次！";
+    const half = Math.floor(rewritten.length / 2);
+    const model = recorder([[
+      "## 画面",
+      "- 0–2秒 | 撕开罐口 | " + rewritten.slice(0, half),
+      "- 2–20秒 | 手持整罐 | " + rewritten.slice(half),
+      "",
+      "## 配音",
+      "全文：" + rewritten,
+      "",
+      "## 发布",
+      "标题：佤味鸡脚",
+      "简介：干香干香的。",
+      "话题：佤味 鸡脚",
+    ].join("\n")]);
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "佤味鸡脚牛皮杂烩",
+      sellingPoint: "干爽劲道",
+      durationSec: 20,
+      form: "voice",
+      extraPrompt: request,
+      sourceScript: wanted + "直接改成这个版本吧，然后标红标黄的帮我标一下就行了",
+      complete: model,
+    });
+    const plain = plan.voice.text.replace(/\{\/?[黄红]\}/g, "");
+    assert.equal(plain, wanted);
+    assert.match(plan.voice.text, /\{黄\}/);
+    assert.match(plan.voice.text, /\{红\}/);
+    assert.ok(plain.indexOf("每个都入味") < plain.indexOf("满满一罐一斤"));
+    assert.ok(plain.indexOf("好香好脆") < plain.indexOf("量大得过分"));
+  });
+
   it("分镜时间不对的改写请求仍带着抽到的脚本，只展示也一样", async () => {
     const model = recorder([showOut("0–6秒", "6–12秒"), showOut("0–6秒", "6–18秒")]);
     await createDeskPlan({ ...show, complete: model });
