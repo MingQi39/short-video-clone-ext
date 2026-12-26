@@ -1445,7 +1445,7 @@ ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
 
 ${writingGuideBlock(desk)}
-发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
+发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作
@@ -1502,7 +1502,7 @@ ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
 
 ${writingGuideBlock(desk)}
-发布信息也要写：标题像会点进来的短句，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
+发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作 | 这一段配音
@@ -1525,6 +1525,12 @@ function section(raw, title) {
 function hanCount(value) {
   const matched = String(value || "").match(/\p{Script=Han}/gu);
   return matched ? matched.length : 0;
+}
+
+/** 生成出来的发布标题：去掉标点和空白，最多留 10 个字。用户后来手改的标题不走这里。 */
+export function normalizeGeneratedPostTitle(value) {
+  const cleaned = String(value || "").replace(/[\p{P}\p{S}\s]/gu, "");
+  return Array.from(cleaned).slice(0, 10).join("");
 }
 
 export function parseDeskPlan(raw, form) {
@@ -1570,7 +1576,7 @@ export function parseDeskPlan(raw, form) {
         beats.map((beat) => beat.spoken).filter(Boolean).join("")
       : "";
   const publishBlock = section(text, "发布");
-  const postTitle = publishBlock.match(/标题\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
+  const postTitle = normalizeGeneratedPostTitle(publishBlock.match(/标题[ \t]*[:：][ \t]*([^\n]*)/)?.[1] || "");
   const brief = publishBlock.match(/简介\s*[:：]\s*([\s\S]*?)(?=\n话题\s*[:：]|$)/)?.[1]?.trim() || "";
   const topics = publishBlock.match(/话题\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
   return {
@@ -1578,7 +1584,7 @@ export function parseDeskPlan(raw, form) {
     beats,
     cover: { line, reason, chars: hanCount(line), persistent: mode !== "voice" },
     voice: mode === "voice" ? summarizeVoice(spokenText, beats) : null,
-    postTitle: postTitle.slice(0, 80),
+    postTitle,
     brief: brief.slice(0, 500),
     topics: topics.slice(0, 200),
     compliance,

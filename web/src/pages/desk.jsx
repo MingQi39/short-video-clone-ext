@@ -962,6 +962,32 @@ function ScriptCopyEditor({ plan, versionId = "", client, session, payload, snap
   );
 }
 
+function CopyIconButton({ text, label, notify }) {
+  const value = String(text || "").trim();
+  async function copy(event) {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!value) {
+      notify?.("还没有可复制的" + label);
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      notify?.("已复制" + label);
+    } catch {
+      notify?.("没复制上");
+    }
+  }
+  return (
+    <button type="button" className="pub-copy" aria-label={"复制" + label} title={"复制" + label} onClick={copy}>
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="9" y="9" width="11" height="11" rx="2" />
+        <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+      </svg>
+    </button>
+  );
+}
+
 function PublishMetaEditor({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
   const [postTitle, setPostTitle] = useState(String(plan?.postTitle || ""));
   const [brief, setBrief] = useState(String(plan?.brief || ""));
@@ -1025,17 +1051,17 @@ function PublishMetaEditor({ plan, versionId = "", client, session, payload, sna
       </div>
       {editing ? (
         <form className="sheet" onSubmit={save}>
-          <label className="field">标题<input value={postTitle} maxLength={80} placeholder="选填" onChange={(event) => setPostTitle(event.target.value)} /></label>
-          <label className="field">简介<textarea value={brief} rows={3} placeholder="选填" onChange={(event) => setBrief(event.target.value)} /></label>
-          <label className="field">话题<input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} /></label>
+          <label className="field"><span className="pub-label">标题<CopyIconButton text={postTitle} label="标题" notify={notify} /></span><input value={postTitle} maxLength={80} placeholder="选填" onChange={(event) => setPostTitle(event.target.value)} /></label>
+          <label className="field"><span className="pub-label">简介<CopyIconButton text={brief} label="简介" notify={notify} /></span><textarea value={brief} rows={3} placeholder="选填" onChange={(event) => setBrief(event.target.value)} /></label>
+          <label className="field"><span className="pub-label">话题<CopyIconButton text={topics} label="话题" notify={notify} /></span><input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} /></label>
           {note ? <p className="status">{note}</p> : null}
           <button type="submit" className="secondary" disabled={busy}>{busy ? "保存中…" : "保存"}</button>
         </form>
       ) : (
         <dl className="pub-read">
-          <div><dt>标题</dt><dd>{postTitle || "还没有"}</dd></div>
-          <div><dt>简介</dt><dd>{brief || "还没有"}</dd></div>
-          <div><dt>话题</dt><dd>{topics || "还没有"}</dd></div>
+          <div><dt><span className="pub-label">标题<CopyIconButton text={postTitle} label="标题" notify={notify} /></span></dt><dd>{postTitle || "还没有"}</dd></div>
+          <div><dt><span className="pub-label">简介<CopyIconButton text={brief} label="简介" notify={notify} /></span></dt><dd>{brief || "还没有"}</dd></div>
+          <div><dt><span className="pub-label">话题<CopyIconButton text={topics} label="话题" notify={notify} /></span></dt><dd>{topics || "还没有"}</dd></div>
         </dl>
       )}
     </section>
