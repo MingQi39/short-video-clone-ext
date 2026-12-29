@@ -207,6 +207,12 @@ export function readyToShoot(item) {
   return pickPassed(item) && sampleReady(item);
 }
 
+export function shootBlockReason(item) {
+  if (!pickPassed(item)) return "还没通过选品。先打分，结论是可以带，才能写脚本。";
+  if (!sampleReady(item)) return "申样三步还没勾完。勾完才能写脚本。";
+  return "";
+}
+
 export function applyPickResult(item, result) {
   const pick = pickSummaryFromResult(result);
   const name = pick.productName || item.name;

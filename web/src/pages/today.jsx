@@ -12,7 +12,7 @@ import {
   findLoopItem,
   normalizeLoopItems,
   pickPassed,
-  readyToShoot,
+  shootBlockReason,
   statusLabel,
   suggestDecision,
   upsertLoopItem,
@@ -190,7 +190,18 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
           {!pickPassed(open) ? <p className="hint">还没通过选品，先不要进入拍摄。</p> : null}
           <div className="row-actions">
             <button type="button" className="primary" onClick={() => { location.hash = `pick/item/${encodeURIComponent(open.id)}`; }}>去打分</button>
-            <button type="button" className="secondary" disabled={!readyToShoot(open)} onClick={() => { location.hash = `desk/item/${encodeURIComponent(open.id)}`; }}>去写脚本</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                const reason = shootBlockReason(open);
+                if (reason) {
+                  setNote(reason);
+                  return;
+                }
+                location.hash = `desk/item/${encodeURIComponent(open.id)}`;
+              }}
+            >去写脚本</button>
             {open.planId ? <button type="button" className="secondary" onClick={() => { location.hash = `plan/${encodeURIComponent(open.planId)}`; }}>看脚本</button> : null}
             {open.status === "review" || open.status === "testing" || board.groups.review.some((item) => item.id === open.id) ? (
               <button type="button" className="secondary" onClick={() => { location.hash = open.planId ? `analyze-plan/${encodeURIComponent(open.planId)}` : "reviews"; }}>去复盘</button>
@@ -199,7 +210,7 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
         </section>
         <section className="sheet">
           <h2 className="section-title">申样自测</h2>
-          <p className="hint">三步都勾上，才能写脚本。拍摄必须用寄样方的链接。</p>
+          <p className="hint">打分结论是可以带，并且三步都勾上，才能写脚本。拍摄必须用寄样方的链接。</p>
           {SAMPLE_CHECKS.map((check) => (
             <label className="check" key={check.id}>
               <input

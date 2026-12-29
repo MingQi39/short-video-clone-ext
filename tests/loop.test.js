@@ -7,6 +7,7 @@ import {
   applySample,
   pickPassed,
   readyToShoot,
+  shootBlockReason,
   attachReviewToLoop,
   dailyBoard,
   deskFieldsFromItem,
@@ -84,6 +85,26 @@ describe("loop candidates", () => {
     const board = dailyBoard([item], { today: "2026-12-29" });
     assert.equal(board.groups.score.length, 1);
     assert.equal(board.groups.shoot.length, 0);
+  });
+
+  it("explains why writing stays blocked until pick and sample both pass", () => {
+    const sampled = applySample(
+      { id: "lp1", name: "魔芋爽", category: "零食", status: "candidate" },
+      { ordered: true, arrived: true, tasted: true }
+    );
+    assert.equal(readyToShoot(sampled), false);
+    assert.match(shootBlockReason(sampled), /打分|选品/);
+
+    const picked = applyPickResult(
+      { id: "lp1", name: "魔芋爽", category: "零食", status: "candidate" },
+      { status: "scored", verdict: "可以带", score: 80, maxScore: 100, productName: "魔芋爽", seen: [] }
+    );
+    assert.equal(readyToShoot(picked), false);
+    assert.match(shootBlockReason(picked), /申样|三步/);
+
+    const ready = applySample(picked, { ordered: true, arrived: true, tasted: true });
+    assert.equal(readyToShoot(ready), true);
+    assert.equal(shootBlockReason(ready), "");
   });
 });
 
