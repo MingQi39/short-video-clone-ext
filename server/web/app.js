@@ -220,7 +220,7 @@ function renderDesk() {
     .map(
       (plan) => `<article class="card">
         <h3>${escapeHtml(plan.name || "未命名")} · ${escapeHtml(plan.category || "")} · ${Number(plan.durationSec) || ""}秒</h3>
-        <p>${escapeHtml(plan.cover?.line || "")}</p>
+        <p>${escapeHtml(plan.cover?.hook || plan.cover?.line || "")}</p>
         <button type="button" data-open="${escapeHtml(plan.id)}">查看</button>
       </article>`
     )

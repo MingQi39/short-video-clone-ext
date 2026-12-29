@@ -175,7 +175,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                 ? (rewriteOpen ? "正在改写…" : "正在生成…")
                 : rewriteOpen
                   ? "按这条脚本改写"
-                  : form === "voice" ? "生成配音和脚本" : "生成展示文案"}
+                  : form === "voice" ? "生成配音、脚本和封面" : "生成展示文案和封面"}
             </button>
             <button
               type="button"
@@ -875,6 +875,17 @@ function PlanBody({ plan, versionId = "", client, session, payload, snapshot, se
         </div>
         </div>
       </details>
+      {plan.cover?.hook || plan.cover?.shot ? (
+        <section className="plan-block plan-cover">
+          <div className="pub-head">
+            <h2 className="section-title">封面</h2>
+            <CopyIconButton text={[plan.cover?.hook, plan.cover?.shot].filter(Boolean).join("\n")} label="封面" notify={notify} />
+          </div>
+          {plan.cover?.hook ? <p className="cover-title">{plan.cover.hook}</p> : null}
+          {plan.cover?.shot ? <p className="cover-shot">{plan.cover.shot}</p> : null}
+          <p className="hint">按这句大字和这个画面去拍封面。食物占满，包装只做背书，人手入镜，颜色偏暖偏亮。</p>
+        </section>
+      ) : null}
       {voice ? (
         <ScriptCopyEditor
           plan={plan}
@@ -1259,6 +1270,9 @@ async function copyPlan(current, notify) {
         "",
         current.cover?.line || "",
       ];
+  if (current.cover?.hook || current.cover?.shot) {
+    lines.push("", "封面", current.cover?.hook || "", current.cover?.shot || "");
+  }
   if (current.form !== "voice") {
     for (const item of current.citations || []) lines.push(citationLabel(item));
   }

@@ -70,6 +70,9 @@ function normalizePreviousPlan(value) {
     cover: {
       line: String(cover.line || "").trim().slice(0, 500),
       reason: String(cover.reason || "").trim().slice(0, 300),
+      hook: String(cover.hook || "").trim().slice(0, 40),
+      shot: String(cover.shot || "").trim().slice(0, 300),
+      hookReason: String(cover.hookReason || "").trim().slice(0, 300),
     },
     postTitle: String(value.postTitle || "").trim().slice(0, 80),
     brief: String(value.brief || "").trim().slice(0, 500),
@@ -88,10 +91,10 @@ function baseVersionBlock(desk) {
   if (voice) lines.push("", "## 配音", "全文：" + (prev.voice?.text || ""));
   lines.push("", planTail({ ...prev, compliance: prev.compliance }, { cover: !voice }));
   const kept = voice
-    ? "分镜、画面、配音、标题、简介和话题"
+    ? "分镜、画面、配音、封面、标题、简介和话题"
     : showCopyBudget(desk)?.requested
-      ? "分镜、画面、标题、简介和话题"
-      : "分镜、画面、全程文案、标题、简介和话题";
+      ? "分镜、画面、封面、标题、简介和话题"
+      : "分镜、画面、全程文案、封面、标题、简介和话题";
   const how = wantsSpokenDurationFix(desk)
     ? "用户这次要求把朗读收到所选成片的秒数。上一版如果超时或不够，就换一种句式和说法重写，事实和先说、中间说的顺序留着，不要整条沿用这一版，也不要只改几个字。"
     : note
@@ -1377,6 +1380,176 @@ function writingGuideBlock(desk) {
   return [imitation, opening].filter(Boolean).join("\n");
 }
 
+const COVER_RULE = `封面和成片文案分开写。封面不是产品短名称，也不是品牌全称。
+画面：食物本身占满画面，包装只做背书。按这个产品能拍到的状态写近景特写，用手拿着、掰开、夹起或倒出来，能看到油亮、酥脆、流心、果肉或调料。人手要出现，用来增加真实感和尺寸参照。不要只拍包装正面，也不要让包装正面朝镜头当主角。主打一个明确场景，比如办公室解馋、追剧、送礼或家里囤货。色彩偏暖、偏亮、偏高饱和，红黄橙更有食欲。背景可以留桌拍，但要虚化、压暗或提亮主体，不要让电脑、台灯、深色环境抢戏。
+大字写购买理由，给价格或囤货理由、给场景，或制造好奇和情绪。不要写成商品名，也不要只写品牌名，也不要写成这一个卖点。材料里没有的价格、活动和功效不要编。`;
+
+function coverRule() {
+  return COVER_RULE;
+}
+
+function coverFormat() {
+  return `## 封面
+画面：
+大字：
+为什么：`;
+}
+
+function posterTail(plan) {
+  return [
+    "## 封面",
+    "画面：" + (plan?.cover?.shot || ""),
+    "大字：" + (plan?.cover?.hook || ""),
+    "为什么：" + (plan?.cover?.hookReason || ""),
+  ].join("\n");
+}
+
+function labeledField(block, names) {
+  const label = names.join("|");
+  const stop = "画面|大字|主文案|文案|为什么";
+  const matched = String(block || "").match(new RegExp(`(?:^|\\n)\\s*(?:${label})\\s*[:：]\\s*([\\s\\S]*?)(?=\\n\\s*(?:${stop})\\s*[:：]|$)`));
+  return matched?.[1]?.trim() || "";
+}
+
+function parsePoster(block) {
+  const hook = labeledField(block, ["大字"]).split("\n")[0].trim().slice(0, 40);
+  const shot = labeledField(block, ["画面"]).slice(0, 300);
+  const hookReason = hook ? labeledField(block, ["为什么"]).split("\n")[0].trim().slice(0, 300) : "";
+  return { hook, shot, hookReason };
+}
+
+function sameCoverLabel(hook, label) {
+  const compactHook = compactText(hook);
+  const compactLabel = compactText(label);
+  if (!compactHook || !compactLabel) return false;
+  return compactHook === compactLabel || (compactHook.length <= compactLabel.length + 2 && (compactHook.includes(compactLabel) || compactLabel.includes(compactHook)));
+}
+
+function coverShotMiss(shot) {
+  const text = String(shot || "");
+  const foodClose = /近景|特写|掰开|夹起|夹着|倒出|倒出来|咬开|捏起|捏着|油亮|酥脆|流心|果肉|调料|断面|拉丝|切开|掉渣/.test(text);
+  const packagingHero = /包装正面|正面朝镜头|包装盒端正|端正对着镜头|包装对着镜头/.test(text);
+  if (packagingHero && !foodClose) return "封面画面还是包装对着镜头，要让食物占满，包装只做背书";
+  if (!/手|手指/.test(text)) return "封面画面还没有人手，要拿着、掰开、夹起或倒出来";
+  if (!foodClose) return "封面画面还没有食物近景，要让食物占满，包装只做背书";
+  return "";
+}
+
+/** 封面要有画面和大字。大字写成商品名或卖点、画面只拍包装，都不算写完。 */
+export function coverMiss(desk, plan) {
+  const hook = String(plan?.cover?.hook || "").trim();
+  const shot = String(plan?.cover?.shot || "").trim();
+  if (!hook) return "封面还没有大字";
+  if (!shot) return "封面还没有画面";
+  if (sameCoverLabel(hook, desk?.name)) return "封面大字写成了商品名，要改成购买理由";
+  if (sameCoverLabel(hook, desk?.sellingPoint)) return "封面大字写成了这一个卖点，要改成购买理由";
+  return coverShotMiss(shot);
+}
+
+/** 存量脚本还没有封面大字或画面时，需要补封面。 */
+export function planNeedsCover(plan) {
+  return !String(plan?.cover?.hook || "").trim() || !String(plan?.cover?.shot || "").trim();
+}
+
+function coverDeskFromPlan(plan = {}) {
+  const category = String(plan.category || "").trim();
+  if (!DESK_CATEGORIES.includes(category)) fail("品类只能是零食或饮品");
+  const name = String(plan.name || "").trim();
+  if (!name) fail("请填写产品名");
+  const sellingPoint = String(plan.sellingPoint || "").trim();
+  if (!sellingPoint) fail("请填写包装上看得见的一个卖点");
+  const form = plan.form === "voice" ? "voice" : "show";
+  let durationSec = Math.round(Number(plan.durationSec));
+  if (!Number.isInteger(durationSec) || durationSec < 5 || durationSec > 60) durationSec = form === "show" ? 15 : 28;
+  return {
+    category,
+    name,
+    sellingPoint,
+    durationSec,
+    form,
+    visibleFacts: String(plan.visibleFacts || "").trim().slice(0, 300),
+  };
+}
+
+function coverOnlyMessages(desk, plan) {
+  const voice = desk.form === "voice";
+  const beats = (plan.beats || [])
+    .map((beat) => (voice ? `- ${beat.time} | ${beat.visual} | ${beat.spoken || ""}` : `- ${beat.time} | ${beat.visual}`))
+    .join("\n");
+  const current = voice
+    ? `## 配音\n全文：${plan.voice?.text || plan.voice || ""}`
+    : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}`;
+  return [
+    {
+      role: "system",
+      content: "你为零食和饮品桌拍补封面。只写封面，不要改分镜、配音、全程文案或发布信息。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+    },
+    {
+      role: "user",
+      content: `${sharedFacts(desk)}
+
+下面是已经写好的脚本。只补封面，不要改这些内容。
+${coverRule()}
+
+## 画面
+${beats}
+
+${current}
+
+输出格式必须是：
+${coverFormat()}`,
+    },
+  ];
+}
+
+function readCoverPoster(raw) {
+  const text = String(raw || "").trim();
+  if (!text) fail("没有生成结果", "BAD_OUTPUT");
+  const block = section(text, "封面") || text;
+  return parsePoster(block);
+}
+
+/** 给已有脚本只生成封面大字和画面。 */
+export async function createDeskCover({ complete, plan } = {}) {
+  if (typeof complete !== "function") fail("缺少生成函数");
+  if (!plan || typeof plan !== "object") fail("缺少要补封面的脚本");
+  const desk = coverDeskFromPlan(plan);
+  const messages = coverOnlyMessages(desk, plan);
+  let lastMiss = "封面还没有写完";
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const raw = await complete(attempt === 1 ? messages : [
+      messages[0],
+      {
+        role: "user",
+        content: `${messages[1].content}
+
+上一次封面不合格：${lastMiss}
+再写一次，只输出封面。`,
+      },
+    ]);
+    let poster;
+    try {
+      poster = readCoverPoster(raw);
+    } catch (error) {
+      if (error?.code !== "BAD_OUTPUT") throw error;
+      lastMiss = error.message || "没有解析出封面";
+      continue;
+    }
+    const next = {
+      ...plan,
+      cover: {
+        ...(plan.cover && typeof plan.cover === "object" ? plan.cover : {}),
+        hook: poster.hook,
+        shot: poster.shot,
+        hookReason: poster.hookReason,
+      },
+    };
+    lastMiss = coverMiss(desk, next);
+    if (!lastMiss) return next;
+  }
+  fail("这次封面没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+}
+
 function showCopyRule(desk) {
   const budget = showCopyBudget(desk);
   if (budget) {
@@ -1445,6 +1618,7 @@ ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
 
 ${writingGuideBlock(desk)}
+${coverRule()}
 发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
@@ -1452,6 +1626,7 @@ ${writingGuideBlock(desk)}
 ## 全程文案
 文案：
 为什么：
+${coverFormat()}
 ## 发布
 标题：
 简介：
@@ -1502,12 +1677,14 @@ ${baseVersionBlock(desk)}
 ${writingRequestBlock(desk)}
 
 ${writingGuideBlock(desk)}
+${coverRule()}
 发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作 | 这一段配音
 ## 配音
 全文：
+${coverFormat()}
 ## 发布
 标题：
 简介：
@@ -1561,7 +1738,9 @@ export function parseDeskPlan(raw, form) {
   }
   if (!beats.length) fail(mode === "voice" ? "没有解析出画面和配音" : "没有解析出画面", "BAD_OUTPUT");
   const showCopyBlock = section(text, "全程文案");
-  const coverBlock = showCopyBlock || section(text, "封面");
+  const posterBlock = section(text, "封面");
+  const poster = parsePoster(posterBlock);
+  const coverBlock = showCopyBlock || posterBlock;
   const labeled = coverBlock.match(/(?:主文案|文案)\s*[:：]\s*([\s\S]*?)(?=\n\s*为什么\s*[:：]|$)/)?.[1]?.trim() || "";
   const line = labeled || (showCopyBlock ? showCopyBlock.replace(/\n\s*为什么\s*[:：][\s\S]*$/, "").trim() : "");
   const reason = coverBlock.match(/为什么\s*[:：]\s*(.+)/)?.[1]?.trim() || "";
@@ -1582,7 +1761,7 @@ export function parseDeskPlan(raw, form) {
   return {
     form: mode === "legacy" ? "show" : mode,
     beats,
-    cover: { line, reason, chars: hanCount(line), persistent: mode !== "voice" },
+    cover: { line, reason, chars: hanCount(line), persistent: mode !== "voice", hook: poster.hook, shot: poster.shot, hookReason: poster.hookReason },
     voice: mode === "voice" ? summarizeVoice(spokenText, beats) : null,
     postTitle,
     brief: brief.slice(0, 500),
@@ -2005,6 +2184,7 @@ function planTail(plan, options = {}) {
       "为什么：" + (plan.cover?.reason || ""),
     );
   }
+  lines.push(posterTail(plan));
   lines.push(
     "## 发布",
     "标题：" + (plan.postTitle || ""),
@@ -2081,14 +2261,15 @@ function timelineFixMessages(desk, messages, plan, problem, budget, attempt) {
     beatsText(plan, voice),
   ];
   if (voice) lines.push("", "## 配音", "全文：" + (plan.voice?.text || ""));
+  lines.push("", posterTail(plan));
   const showBudget = showCopyBudget(desk);
   const keepCopy = voice
-    ? "发布照原样保留。"
+    ? "封面和发布照原样保留。"
     : showBudget
-      ? "全程文案保持 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "，不要收成产品短名称。" + SHOW_EMOTION_RULE + "发布、合规照原样保留。"
+      ? "全程文案保持 " + showBudget.target + " 个字左右，落在 " + showBudget.min + " 到 " + showBudget.max + "，不要收成产品短名称。" + SHOW_EMOTION_RULE + "封面、发布、合规照原样保留。"
       : desk.sourceScript
-        ? "全程文案按贴来的脚本改写，写成 1 到 3 句，不要收成产品短名称。发布、合规照原样保留。"
-        : "全程文案保持 1 到 3 句描述商品，不要收成产品短名称。发布、合规照原样保留。";
+        ? "全程文案按贴来的脚本改写，写成 1 到 3 句，不要收成产品短名称。封面、发布、合规照原样保留。"
+        : "全程文案保持 1 到 3 句描述商品，不要收成产品短名称。封面、发布、合规照原样保留。";
   lines.push(voiceNote, keepCopy + "\n\n" + writingRequestBlock(desk) + "\n\n" + writingGuideBlock(desk) + "\n这是第 " + attempt + " 次改分镜时间。", "", "输出格式必须是：", "## 画面");
   lines.push(voice ? "- 0–2秒 | 画面动作 | 这一段配音" : "- 0–2秒 | 画面动作");
   if (voice) lines.push("## 配音", "全文：");
@@ -2132,6 +2313,7 @@ ${writingGuideBlock(desk)}
 ## 全程文案
 文案：
 为什么：
+${coverFormat()}
 ## 发布
 标题：${plan.postTitle || ""}
 简介：${plan.brief || ""}
@@ -2148,11 +2330,11 @@ function requestFixMessages(desk, messages, plan, miss, attempt) {
     .map((beat) => (voice ? `- ${beat.time} | ${beat.visual} | ${beat.spoken}` : `- ${beat.time} | ${beat.visual}`))
     .join("\n");
   const current = voice
-    ? `## 配音\n全文：${plan.voice?.text || ""}`
-    : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}`;
+    ? `## 配音\n全文：${plan.voice?.text || ""}\n\n${posterTail(plan)}`
+    : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}\n\n${posterTail(plan)}`;
   const format = voice
-    ? `## 画面\n- 0–2秒 | 画面动作 | 这一段配音\n## 配音\n全文：`
-    : `## 画面\n- 0–2秒 | 画面动作\n## 全程文案\n文案：\n为什么：`;
+    ? `## 画面\n- 0–2秒 | 画面动作 | 这一段配音\n## 配音\n全文：\n${coverFormat()}`
+    : `## 画面\n- 0–2秒 | 画面动作\n## 全程文案\n文案：\n为什么：\n${coverFormat()}`;
   return [
     messages[0],
     {
@@ -2234,6 +2416,7 @@ ${byTime ? `写完自己估一遍朗读时长，逗号、句号、「！」、�
 - 0–2秒 | 画面动作 | 这一段配音
 ## 配音
 全文：
+${coverFormat()}
 ## 发布
 标题：${plan.postTitle || ""}
 简介：${plan.brief || ""}
@@ -2270,10 +2453,53 @@ ${writingGuideBlock(desk)}
 - 0–2秒 | 画面动作 | 这一段配音
 ## 配音
 全文：
+${coverFormat()}
 ## 发布
 标题：${plan.postTitle || ""}
 简介：${plan.brief || ""}
 话题：${plan.topics || ""}`, messages),
+    },
+  ];
+}
+
+function coverFixMessages(desk, messages, plan, miss, attempt) {
+  const voice = desk.form === "voice";
+  const beats = (plan.beats || [])
+    .map((beat) => (voice ? `- ${beat.time} | ${beat.visual} | ${beat.spoken}` : `- ${beat.time} | ${beat.visual}`))
+    .join("\n");
+  const current = voice
+    ? `## 配音\n全文：${plan.voice?.text || ""}`
+    : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}`;
+  const format = voice
+    ? `## 画面\n- 0–2秒 | 画面动作 | 这一段配音\n## 配音\n全文：\n${coverFormat()}`
+    : `## 画面\n- 0–2秒 | 画面动作\n## 全程文案\n文案：\n为什么：\n${coverFormat()}`;
+  return [
+    messages[0],
+    {
+      role: "user",
+      content: withAppendix(`下面这条封面不合格，用不了。${miss}
+只改封面。画面、${voice ? "配音" : "全程文案"}、发布保持能用。
+${coverRule()}
+
+产品：${desk.name}（${desk.category}）
+卖点：${desk.sellingPoint}
+
+## 画面
+${beats}
+
+${current}
+
+${posterTail(plan)}
+
+${writingGuideBlock(desk)}
+这是第 ${attempt} 次改封面。
+
+输出格式必须是：
+${format}
+## 发布
+标题：${plan.postTitle || ""}
+简介：${plan.brief || ""}
+话题：${plan.topics || ""}${voice ? "" : "\n## 合规\n- 包装上的字够用"}`, messages),
     },
   ];
 }
@@ -2300,7 +2526,18 @@ function timelineMiss(beats, durationSec) {
 
 function carryOver(next, prev) {
   // 改写时模型偶尔漏掉封面或发布信息，沿用上一版的。
-  if (!next.cover?.line) next.cover = prev.cover;
+  const prevCover = prev?.cover && typeof prev.cover === "object" ? prev.cover : {};
+  const nextCover = next?.cover && typeof next.cover === "object" ? { ...next.cover } : {};
+  if (!nextCover.line && prevCover.line) {
+    nextCover.line = prevCover.line;
+    nextCover.reason = nextCover.reason || prevCover.reason || "";
+    nextCover.chars = nextCover.chars || prevCover.chars;
+    nextCover.persistent = nextCover.persistent ?? prevCover.persistent;
+  }
+  if (!nextCover.hook && prevCover.hook) nextCover.hook = prevCover.hook;
+  if (!nextCover.shot && prevCover.shot) nextCover.shot = prevCover.shot;
+  if (!nextCover.hookReason && prevCover.hookReason) nextCover.hookReason = prevCover.hookReason;
+  next.cover = nextCover;
   for (const key of ["postTitle", "brief", "topics"]) {
     if (!next[key]) next[key] = prev[key];
   }
@@ -2341,8 +2578,9 @@ export async function createDeskPlan({ complete, ...input }) {
   const requestMiss = (p) => writingRequestMiss(desk, voice ? p.voice?.text : p.cover?.line);
   const rewriteMiss = (p) => showRewriteMiss(desk, p);
   const copyMiss = (p) => [showCopyCharMiss(desk, p), showEmotionMiss(desk, p)].filter(Boolean).join("。");
+  const posterMiss = (p) => coverMiss(desk, p);
   const score = (p) => ({
-    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0),
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0) + (posterMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
     voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countShowCopyChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
   });
@@ -2356,7 +2594,7 @@ export async function createDeskPlan({ complete, ...input }) {
   const durationGap = voice && budget?.mode === "duration" && plan.voice && plan.voice.fit !== "ok" ? 2 : 0;
   const fixAttempts = (writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS) + (openingGap >= VOICE_GAP_WARN_SEC ? 2 : 0) + punctGap + durationGap;
   for (let attempt = 1; attempt <= fixAttempts; attempt += 1) {
-    if (!timeProblem(best.plan) && voiceOk(best.plan) && !punctMiss(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan)) break;
+    if (!timeProblem(best.plan) && voiceOk(best.plan) && !punctMiss(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan) && !posterMiss(best.plan)) break;
     const problem = timeProblem(best.plan);
     let nextRaw;
     let next;
@@ -2371,7 +2609,9 @@ export async function createDeskPlan({ complete, ...input }) {
               ? voicePunctuationFixMessages(desk, messages, best.plan, punctMiss(best.plan), attempt)
               : !voiceOk(best.plan)
                 ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
-                : requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt);
+                : requestMiss(best.plan)
+                  ? requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt)
+                  : coverFixMessages(desk, messages, best.plan, posterMiss(best.plan), attempt);
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
       applyDirectSourceScript(next, desk);
@@ -2426,7 +2666,11 @@ export async function createDeskPlan({ complete, ...input }) {
   }
   const finalCopyMiss = copyMiss(best.plan);
   if (finalCopyMiss) {
-    fail("这次没有生成成功，请再点一次生成。", "BAD_OUTPUT");
+    fail("这次没有生成成功，这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+  }
+  const finalCoverMiss = posterMiss(best.plan);
+  if (finalCoverMiss) {
+    fail("这次封面没有写完：" + finalCoverMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
   }
   if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok" && !wantsDirectSourceScript(desk)) {
     const seconds = best.plan.voice.seconds;
@@ -2507,11 +2751,14 @@ export function renderDeskPlanText(plan) {
   const cover = voice
     ? ""
     : `\n\n全程文案\n${plan?.cover?.line || ""}\n${plan?.cover?.reason || ""}`;
+  const poster = plan?.cover?.hook || plan?.cover?.shot
+    ? `\n\n封面\n大字：${plan?.cover?.hook || ""}\n画面：${plan?.cover?.shot || ""}`
+    : "";
   const notes = voice ? "" : `\n\n合规\n${compliance}`;
   const publish = [plan?.postTitle, plan?.brief, plan?.topics].some(Boolean)
     ? `\n\n发布\n标题：${plan?.postTitle || ""}\n简介：${plan?.brief || ""}\n话题：${displayTopics(plan?.topics)}`
     : "";
-  return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}${cover}${publish}${notes}${cited}`.trim();
+  return `${voice ? "画面和配音" : "画面"}\n${beats}${spoken}${cover}${poster}${publish}${notes}${cited}`.trim();
 }
 
 export function voiceFitParts(voice) {
@@ -2850,7 +3097,8 @@ export function deskPlanVersionLabel(version) {
   if (!version || typeof version !== "object") return "";
   const form = version.form === "voice" ? "口播" : version.form === "show" ? "只展示" : "";
   const seconds = versionSecondsLabel(version);
-  const line = version.cover && version.cover.line ? String(version.cover.line) : "";
+  const hook = version.cover && version.cover.hook ? String(version.cover.hook) : "";
+  const line = hook || (version.cover && version.cover.line ? String(version.cover.line) : "");
   const published = version.published === true ? "已发布" : "";
   return [form, seconds, line, published].filter(Boolean).join(" · ");
 }
@@ -3024,11 +3272,15 @@ export function renderDeskPlanHtml(plan) {
   const cover = voice
     ? ""
     : `<h3>全程文案</h3><p class="desk-cover">${escapeHtml(plan?.cover?.line || "")}</p>`;
+  const poster = plan?.cover?.hook || plan?.cover?.shot
+    ? `<h3>封面</h3><p class="desk-cover">${escapeHtml(plan?.cover?.hook || "")}</p><p>${escapeHtml(plan?.cover?.shot || "")}</p>`
+    : "";
   const compliance = voice ? "" : `<h3>合规</h3><ul>${notes}</ul>`;
   return `<section class="desk-plan">
     <h3>${voice ? "画面和配音" : "画面"}</h3>
     <table class="desk-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table>
     ${spoken}
+    ${poster}
     ${cover}
     ${plan?.postTitle || plan?.brief || plan?.topics ? `<h3>发布</h3><p>标题：${escapeHtml(plan?.postTitle || "")}</p><p>简介：${escapeHtml(plan?.brief || "")}</p><p>话题：${escapeHtml(displayTopics(plan?.topics))}</p>` : ""}
     ${compliance}

@@ -1,0 +1,291 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildDeskPlanMessages,
+  coverMiss,
+  createDeskCover,
+  createDeskPlan,
+  parseDeskPlan,
+  planNeedsCover,
+  renderDeskPlanText,
+} from "../shared/desk-plan.js";
+
+const COVER = `## 封面
+画面：手掰开饼干近景，断面掉渣占满画面，包装只在边上。追剧桌面虚化，主体偏暖偏亮。
+大字：追剧就啃这一口
+为什么：大字给追剧场景，画面先给掉渣。`;
+
+const SHOW = `## 画面
+- 0–5秒 | 打开包装
+- 5–15秒 | 咬一口
+
+## 全程文案
+文案：这包饼干一掰开就掉渣，咬一口还是酥的，咸香刚好，追剧的时候正好拿来慢慢吃，越嚼越想再吃。谁懂啊！
+为什么：描述这包饼干。
+
+${COVER}
+
+## 发布
+标题：酥到掉渣
+简介：自己回购的小饼干。
+话题：饼干 零食
+
+## 合规
+- 包装上的字够用
+`;
+
+const VOICE = `## 画面
+- 0–2秒 | 撕开包装 | 你听这声！
+- 2–15秒 | 手持包装 | 就这一包～
+
+## 配音
+全文：你听这声！是一层一层的，就这一包～
+
+${COVER}
+
+## 发布
+标题：酥到掉渣
+简介：自己回购的小饼干。
+话题：饼干 零食
+`;
+
+describe("封面规则写进生成提示词", () => {
+  it("只展示生成时同时要封面大字和封面画面", () => {
+    const text = buildDeskPlanMessages({
+      category: "零食",
+      name: "卷卷土豆罐",
+      sellingPoint: "又酥又脆",
+      durationSec: 15,
+      form: "show",
+    }).map((item) => item.content).join("\n");
+    assert.match(text, /## 封面/);
+    assert.match(text, /大字/);
+    assert.match(text, /食物本身占满画面/);
+    assert.match(text, /包装只做背书/);
+    assert.match(text, /购买理由/);
+    assert.match(text, /人手/);
+    assert.match(text, /明确场景/);
+    assert.match(text, /偏暖/);
+    assert.match(text, /不要写成商品名|不要写品牌名|不是品牌名/);
+    assert.match(text, /不要写成这一个卖点|不要只写卖点/);
+    assert.match(text, /不要只拍包装正面|包装正面朝镜头/);
+    assert.match(text, /这不是封面/);
+  });
+
+  it("口播生成时也要封面，而且封面不是配音", () => {
+    const text = buildDeskPlanMessages({
+      category: "饮品",
+      name: "阿克苏苹果汁",
+      sellingPoint: "配料只有苹果",
+      durationSec: 15,
+      form: "voice",
+    }).map((item) => item.content).join("\n");
+    assert.match(text, /## 封面/);
+    assert.match(text, /大字/);
+    assert.match(text, /食物本身占满画面/);
+    assert.match(text, /购买理由/);
+    assert.doesNotMatch(text, /封面写产品的短名称|封面只写一句，写这个产品的短名称/);
+  });
+});
+
+describe("解析封面", () => {
+  it("只展示同时读出全程文案和封面", () => {
+    const plan = parseDeskPlan(SHOW, "show");
+    assert.match(plan.cover.line, /一掰开就掉渣/);
+    assert.equal(plan.cover.hook, "追剧就啃这一口");
+    assert.match(plan.cover.shot, /手掰开饼干近景/);
+    assert.match(plan.cover.hookReason, /追剧场景/);
+  });
+
+  it("口播读出封面，不把封面当成配音", () => {
+    const plan = parseDeskPlan(VOICE, "voice");
+    assert.equal(plan.cover.hook, "追剧就啃这一口");
+    assert.match(plan.cover.shot, /断面掉渣/);
+    assert.match(plan.voice.text, /你听这声/);
+  });
+
+  it("旧稿只有封面主文案时，仍把它当成只展示的全程文案", () => {
+    const plan = parseDeskPlan(`## 画面
+- 0–5秒 | 掰开土豆卷
+- 5–15秒 | 咬一口
+
+## 封面
+主文案：先别划走
+又脆又香，越嚼越有味
+为什么：按贴来的展示文案改写。
+
+## 合规
+- 包装上的字够用
+`, "show");
+    assert.match(plan.cover.line, /先别划走/);
+    assert.equal(plan.cover.hook || "", "");
+  });
+});
+
+describe("封面不合格要重写", () => {
+  it("大字写成商品名就不算封面写完", () => {
+    const miss = coverMiss(
+      { name: "阿克苏苹果汁" },
+      { cover: { hook: "阿克苏苹果汁", shot: "手拿着倒出来，果汁占满画面。" } },
+    );
+    assert.match(miss, /商品名|品牌|购买理由/);
+  });
+
+  it("缺画面或缺大字就不算封面写完", () => {
+    assert.match(coverMiss({ name: "饼干" }, { cover: { hook: "追剧就啃这一口", shot: "" } }), /画面/);
+    assert.match(coverMiss({ name: "饼干" }, { cover: { hook: "", shot: "手掰开近景" } }), /大字/);
+  });
+
+  it("大字写成这一个卖点就不算封面写完", () => {
+    const miss = coverMiss(
+      { name: "魔芋爽", sellingPoint: "香辣Q弹" },
+      { cover: { hook: "香辣Q弹", shot: "手指捏起一根魔芋近景，油亮占满画面。" } },
+    );
+    assert.match(miss, /卖点|购买理由/);
+  });
+
+  it("画面只拍包装正面就不算封面写完", () => {
+    const miss = coverMiss(
+      { name: "魔芋爽", sellingPoint: "香辣Q弹" },
+      { cover: { hook: "追剧解馋就拆它", shot: "手持独立小包装正面朝镜头，背景桌面虚化压暗。" } },
+    );
+    assert.match(miss, /包装|食物|占满/);
+  });
+
+  it("食物近景加人手可以通过", () => {
+    assert.equal(
+      coverMiss(
+        { name: "魔芋爽", sellingPoint: "香辣Q弹" },
+        { cover: { hook: "追剧解馋就拆它", shot: "手指捏起一根油亮魔芋近景，包装只在边上虚化。" } },
+      ),
+      "",
+    );
+  });
+
+  it("生成结果缺封面时再要一次，补上才保存", async () => {
+    const missing = SHOW.replace(COVER, "");
+    const calls = [];
+    const plan = await createDeskPlan({
+      category: "零食",
+      name: "饼干",
+      sellingPoint: "掉渣",
+      durationSec: 15,
+      form: "show",
+      complete: async (messages) => {
+        calls.push(messages);
+        return calls.length === 1 ? missing : SHOW;
+      },
+    });
+    assert.equal(calls.length, 2);
+    assert.match(calls[1][1].content, /封面/);
+    assert.equal(plan.cover.hook, "追剧就啃这一口");
+    assert.match(plan.cover.line, /掉渣/);
+  });
+
+  it("画面一直只拍包装正面就不保存", async () => {
+    const packed = SHOW.replace(
+      "画面：手掰开饼干近景，断面掉渣占满画面，包装只在边上。追剧桌面虚化，主体偏暖偏亮。",
+      "画面：手持包装正面朝镜头，背景桌面虚化。",
+    );
+    await assert.rejects(
+      () => createDeskPlan({
+        category: "零食",
+        name: "饼干",
+        sellingPoint: "掉渣",
+        durationSec: 15,
+        form: "show",
+        complete: async () => packed,
+      }),
+      /封面.*这次没有保存/,
+    );
+  });
+
+  it("封面一直写成商品名就不保存", async () => {
+    const named = SHOW.replace("追剧就啃这一口", "饼干");
+    await assert.rejects(
+      () => createDeskPlan({
+        category: "零食",
+        name: "饼干",
+        sellingPoint: "掉渣",
+        durationSec: 15,
+        form: "show",
+        complete: async () => named,
+      }),
+      /封面.*这次没有保存/,
+    );
+  });
+});
+
+describe("存量脚本补封面", () => {
+  const existing = {
+    category: "饮品",
+    name: "百乐洋凤梨汁苹果汁芭乐油柑汁100%果汁含量250ML盒装配料干净",
+    sellingPoint: "100%果汁含量",
+    visibleFacts: "250ML盒装",
+    durationSec: 20,
+    form: "voice",
+    beats: [
+      { time: "0–2秒", visual: "撕开倒出", spoken: "你听这声！" },
+      { time: "2–20秒", visual: "手持这一盒", spoken: "就这一盒～" },
+    ],
+    voice: { text: "你听这声！就这一盒～" },
+    cover: { line: "", hook: "", shot: "" },
+    postTitle: "倒出来就能喝",
+  };
+
+  it("没有大字或画面时判定要补封面", () => {
+    assert.equal(planNeedsCover(existing), true);
+    assert.equal(planNeedsCover({ ...existing, cover: { hook: "追剧就倒这一盒", shot: "手拿着倒出果汁近景，果汁占满画面。" } }), false);
+  });
+
+  it("只补封面，不改原来的配音和产品名", async () => {
+    const calls = [];
+    const next = await createDeskCover({
+      plan: existing,
+      complete: async (messages) => {
+        calls.push(messages);
+        return COVER.replace("手掰开饼干近景，断面掉渣占满画面，包装只在边上。追剧桌面虚化，主体偏暖偏亮。", "手拿着倒出果汁近景，果汁占满画面，包装只在边上。");
+      },
+    });
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].map((item) => item.content).join("\n"), /只补封面|不要改/);
+    assert.equal(next.cover.hook, "追剧就啃这一口");
+    assert.match(next.cover.shot, /倒出果汁近景/);
+    assert.equal(next.voice.text, existing.voice.text);
+    assert.equal(next.name, existing.name);
+    assert.equal(next.beats.length, 2);
+  });
+
+  it("补出来的封面不合格会再要一次", async () => {
+    const calls = [];
+    const next = await createDeskCover({
+      plan: existing,
+      complete: async () => {
+        calls.push(1);
+        if (calls.length === 1) {
+          return `## 封面
+画面：手持包装正面朝镜头
+大字：${existing.name}
+为什么：写成了商品名。`;
+        }
+        return COVER.replace("手掰开饼干近景，断面掉渣占满画面，包装只在边上。追剧桌面虚化，主体偏暖偏亮。", "手拿着倒出果汁近景，果汁占满画面，包装只在边上。");
+      },
+    });
+    assert.equal(calls.length, 2);
+    assert.equal(next.cover.hook, "追剧就啃这一口");
+  });
+});
+
+describe("封面出现在方案文本里", () => {
+  it("复制文本带上封面大字和画面", () => {
+    const text = renderDeskPlanText({
+      form: "voice",
+      beats: [{ time: "0–15秒", visual: "手持", spoken: "就这一包" }],
+      voice: { text: "就这一包" },
+      cover: { hook: "追剧就啃这一口", shot: "手掰开近景", hookReason: "给场景" },
+    });
+    assert.match(text, /封面/);
+    assert.match(text, /追剧就啃这一口/);
+    assert.match(text, /手掰开近景/);
+  });
+});

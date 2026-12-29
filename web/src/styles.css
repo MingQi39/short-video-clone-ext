@@ -492,6 +492,11 @@ input.seconds {
   font-weight: 600;
 }
 
+.secondary:disabled, .file-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .ghost {
   justify-self: start;
   border: 0;
@@ -958,6 +963,12 @@ input.seconds {
   font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1.4;
+}
+.cover-shot {
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--muted);
 }
 .show-copy { white-space: pre-wrap; }
 .plan-notes {

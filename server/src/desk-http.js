@@ -50,7 +50,7 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
         apiKey,
         model,
         temperature: (force && !String(body?.extraPrompt || "").trim()) || wantsSpokenDurationFix({ extraPrompt: body?.extraPrompt }) ? 0.9 : 0.4,
-        maxTokens: 2000,
+        maxTokens: 2400,
         messages,
         cache: cacheStore ? { store: cacheStore, force } : undefined,
       });
