@@ -203,7 +203,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                 <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + item.id; }}>发布后分析</button>
               ) : null}
             </div>
-          )) : <p className="file-empty">还没有</p>}
+          )) : <p className="file-empty">-</p>}
         </aside>
       </div>
     </div>
@@ -1095,9 +1095,9 @@ function PublishMetaEditor({ plan, versionId = "", client, session, payload, sna
         </form>
       ) : (
         <dl className="pub-read">
-          <div><dt><span className="pub-label">标题<CopyIconButton text={postTitle} label="标题" notify={notify} /></span></dt><dd>{postTitle || "还没有"}</dd></div>
-          <div><dt><span className="pub-label">简介<CopyIconButton text={brief} label="简介" notify={notify} /></span></dt><dd>{brief || "还没有"}</dd></div>
-          <div><dt><span className="pub-label">话题<CopyIconButton text={topics} label="话题" notify={notify} /></span></dt><dd>{topics || "还没有"}</dd></div>
+          <div><dt><span className="pub-label">标题<CopyIconButton text={postTitle} label="标题" notify={notify} /></span></dt><dd>{postTitle || "-"}</dd></div>
+          <div><dt><span className="pub-label">简介<CopyIconButton text={brief} label="简介" notify={notify} /></span></dt><dd>{brief || "-"}</dd></div>
+          <div><dt><span className="pub-label">话题<CopyIconButton text={topics} label="话题" notify={notify} /></span></dt><dd>{topics || "-"}</dd></div>
         </dl>
       )}
     </section>

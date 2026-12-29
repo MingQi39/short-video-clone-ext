@@ -207,7 +207,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
           </button>
         </div>
         <p className="file-empty">
-          {!exemplars.length ? "把字幕贴进来。时间轴会去掉，只留口播。" : visibleExemplars.length ? `已有 ${visibleExemplars.length} 条。生成时会随机抽一条来模仿改写。` : `还没有${track}字幕`}
+          {!exemplars.length || !visibleExemplars.length ? "-" : `已有 ${visibleExemplars.length} 条。生成时会随机抽一条来模仿改写。`}
         </p>
         {visibleExemplars.map((item) => (
           <button

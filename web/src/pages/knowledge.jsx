@@ -98,7 +98,7 @@ export function KnowledgePage({ client, session, snapshot, setSnapshot, whenSnap
               >
                 {item.title}
               </button>
-            )) : <p className="file-empty">还没有</p>}
+            )) : <p className="file-empty">-</p>}
           </section>
         ))}
       </aside>

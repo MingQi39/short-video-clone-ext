@@ -228,9 +228,9 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
       <section className="sheet board-sheet">
         <div className="loop-head">
           <h2 className="section-title">今日待办</h2>
-          <span className="hint">{openCount ? `${openCount} 个` : "这会儿没有"}</span>
+          <span className="hint">{openCount ? `${openCount} 个` : "-"}</span>
         </div>
-        {!visibleGroups.length ? <p className="hint">还没有候选。先找品，或手动加一个。</p> : null}
+        {!visibleGroups.length ? <p className="hint">-</p> : null}
         {visibleGroups.map((group) => (
           <div key={group.id} className="board-group">
             <h3 className="board-label">{group.title}<span>{board.groups[group.id].length}</span></h3>

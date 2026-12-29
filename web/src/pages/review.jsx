@@ -223,7 +223,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
           <button type="button" className="primary" onClick={() => setMode("form")}>新建分析</button>
           <button type="button" className="secondary" disabled={compareIds.length < 2 || busy} onClick={runCompare}>对比勾选的（{compareIds.length}）</button>
         </div>
-        {!reviews.length ? <p className="hint">还没有发布后分析。</p> : null}
+        {!reviews.length ? <p className="hint">-</p> : null}
         <ul className="plain">
           {reviews.map((item) => (
             <li key={item.id} className="sheet">
@@ -339,7 +339,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
             </div>
             <div className="field">
               <span>口播（已去掉时间轴）</span>
-              {manualScript ? <p className="cover-line" style={{ whiteSpace: "pre-wrap" }}>{manualScript}</p> : <p className="hint">还没有粘贴。可以不贴，先留下，之后再补。</p>}
+              {manualScript ? <p className="cover-line" style={{ whiteSpace: "pre-wrap" }}>{manualScript}</p> : <p className="hint">-</p>}
             </div>
           </>
         ) : null}
