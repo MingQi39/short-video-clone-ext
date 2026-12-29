@@ -4,6 +4,7 @@ import { compressPickImage } from "../../../shared/pick-image.js";
 import { PICK_CRITERIA, renderPickHtml } from "../../../shared/pick-product.js";
 import { applyPickResult, findLoopItem, normalizeLoopItems, upsertLoopItem } from "../../../shared/loop.js";
 import { persistSnapshotPatch } from "../persist.js";
+import { usePasteImages } from "../paste-image.js";
 
 export function PickPage({ client, session, payload, snapshot, setSnapshot, whenSnapshot, notify, itemId = "" }) {
   const settings = payload.settings || {};
@@ -29,13 +30,21 @@ export function PickPage({ client, session, payload, snapshot, setSnapshot, when
 
   async function addFiles(list) {
     const room = 6 - shots.length;
+    const files = [...list].filter((file) => String(file?.type || "").startsWith("image/")).slice(0, room);
+    if (!files.length) return;
     const next = [...shots];
-    for (const file of [...list].slice(0, room)) {
-      next.push({ url: await compressPickImage(file) });
+    try {
+      for (const file of files) {
+        next.push({ url: await compressPickImage(file) });
+      }
+      setShots(next);
+      setNote(`已选 ${next.length} 张。`);
+    } catch (error) {
+      setNote(error.message || "这张图读不了");
     }
-    setShots(next);
-    setNote(next.length ? `已选 ${next.length} 张。` : note);
   }
+
+  usePasteImages(addFiles);
 
   function toggle(id) {
     setCriteria((current) => (current.includes(id) ? current.filter((item) => item !== id) : [...current, id]));
@@ -132,6 +141,7 @@ export function PickPage({ client, session, payload, snapshot, setSnapshot, when
             ))}
           </div>
         </details>
+        <p className="hint">也可以直接粘贴图片。</p>
         <label className="file-btn upload-btn">
           添加截图
           <input type="file" accept="image/*" multiple hidden onChange={(event) => { addFiles(event.target.files); event.target.value = ""; }} />

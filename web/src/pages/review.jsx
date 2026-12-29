@@ -11,6 +11,7 @@ import {
 import { publishedDeskPlans } from "../../../shared/desk-plan.js";
 import { displayTopics } from "../../../shared/exemplars.js";
 import { applyDecision, attachReviewToLoop, findLoopItemByName, normalizeLoopItems, suggestDecision, upsertLoopItem } from "../../../shared/loop.js";
+import { usePasteImages } from "../paste-image.js";
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -85,6 +86,27 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
   }, [viewKey]);
 
   const selectedPlan = useMemo(() => plans.find((item) => item.id === selectedPlanId) || linkedPlan || null, [plans, selectedPlanId, linkedPlan]);
+
+  async function addPastedShots(files) {
+    const slots = {
+      cover: [coverImages, setCoverImages, 2],
+      work: [workImages, setWorkImages, 4],
+      deal: [dealImages, setDealImages, 4],
+      keyframe: [keyframeImages, setKeyframeImages, 4],
+    };
+    const focused = document.activeElement?.closest?.("[data-shot-slot]")?.getAttribute("data-shot-slot");
+    const slot = focused && slots[focused]
+      ? focused
+      : (!workImages.length ? "work" : !dealImages.length ? "deal" : !keyframeImages.length ? "keyframe" : "cover");
+    const [current, setCurrent, max] = slots[slot];
+    const room = max - current.length;
+    if (room <= 0) return;
+    const added = await readImages(files, room);
+    if (!added.length) return;
+    setCurrent([...current, ...added].slice(0, max));
+  }
+
+  usePasteImages(addPastedShots, mode === "form" && !pasting);
 
   async function saveSnapshot(patch) {
     let snap = snapshot || (await whenSnapshot?.());
@@ -316,7 +338,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
       {note ? <p className="status">{note}</p> : null}
       <form className="sheet" onSubmit={(event) => event.preventDefault()}>
         <h2 className="section-title">发布后分析</h2>
-        <p className="hint">各项都可选。先留下也可以，之后再补。补传后不会自动重做，需再点分析。</p>
+        <p className="hint">各项都可选。先留下也可以，之后再补。补传后不会自动重做，需再点分析。截图也可以直接粘贴，点中某一栏再贴会进那一栏。</p>
         {plans.length && !useManual ? (
           <label className="field">已发布脚本<select value={selectedPlanId} onChange={(event) => setSelectedPlanId(event.target.value)}><option value="">请选择</option>{plans.map((item) => <option key={item.id} value={item.id}>{[item.name, item.cover?.line, item.durationSec ? item.durationSec + "秒" : ""].filter(Boolean).join(" · ")}</option>)}</select></label>
         ) : null}
@@ -346,10 +368,10 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         <label className="field">标题<input value={postTitle} maxLength={80} onChange={(event) => setPostTitle(event.target.value)} /></label>
         <label className="field">简介<textarea value={brief} rows={3} onChange={(event) => setBrief(event.target.value)} /></label>
         <label className="field">话题<input value={topics} maxLength={200} onChange={(event) => setTopics(event.target.value)} /></label>
-        <label className="field upload-field">封面截图<input type="file" accept="image/*" onChange={async (event) => { setCoverImages(await readImages(event.target.files, 2)); event.target.value = ""; }} /><span className="hint">{coverImages.length ? "已选 " + coverImages.length + " 张" : "可选"}</span></label>
-        <label className="field upload-field">作品数据截图<input type="file" accept="image/*" multiple onChange={async (event) => { setWorkImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{workImages.length ? "已选 " + workImages.length + " 张" : "可选"}</span></label>
-        <label className="field upload-field">带货成交截图<input type="file" accept="image/*" multiple onChange={async (event) => { setDealImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{dealImages.length ? "已选 " + dealImages.length + " 张" : "可选"}</span></label>
-        <label className="field upload-field">关键画面截图<input type="file" accept="image/*" multiple onChange={async (event) => { setKeyframeImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{keyframeImages.length ? "已选 " + keyframeImages.length + " 张" : "成片和分镜不一样时可选"}</span></label>
+        <label className="field upload-field" data-shot-slot="cover" tabIndex={0}>封面截图<input type="file" accept="image/*" onChange={async (event) => { setCoverImages(await readImages(event.target.files, 2)); event.target.value = ""; }} /><span className="hint">{coverImages.length ? "已选 " + coverImages.length + " 张" : "可选"}</span></label>
+        <label className="field upload-field" data-shot-slot="work" tabIndex={0}>作品数据截图<input type="file" accept="image/*" multiple onChange={async (event) => { setWorkImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{workImages.length ? "已选 " + workImages.length + " 张" : "可选"}</span></label>
+        <label className="field upload-field" data-shot-slot="deal" tabIndex={0}>带货成交截图<input type="file" accept="image/*" multiple onChange={async (event) => { setDealImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{dealImages.length ? "已选 " + dealImages.length + " 张" : "可选"}</span></label>
+        <label className="field upload-field" data-shot-slot="keyframe" tabIndex={0}>关键画面截图<input type="file" accept="image/*" multiple onChange={async (event) => { setKeyframeImages(await readImages(event.target.files, 4)); event.target.value = ""; }} /><span className="hint">{keyframeImages.length ? "已选 " + keyframeImages.length + " 张" : "成片和分镜不一样时可选"}</span></label>
         <div className="row-actions">
           <button type="button" className="secondary" disabled={busy} onClick={saveOnly}>先留下</button>
           <button type="button" className="primary" disabled={busy} onClick={runAnalyze}>{busy ? "分析中…" : "分析"}</button>

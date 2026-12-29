@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { compressPickImage } from "../../../shared/pick-image.js";
+import { usePasteImages } from "../paste-image.js";
 import {
   cleanCaptionBatch,
   displayTopics,
@@ -50,6 +51,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
 
   async function recognizeShot(file) {
     if (!file || busy || recognizing) return;
+    if (!String(file.type || "").startsWith("image/")) return;
     setRecognizing(true);
     setRecognizeNote("正在识别标题、简介和话题…");
     setPostTitle("");
@@ -75,6 +77,10 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       setRecognizing(false);
     }
   }
+
+  usePasteImages((files) => {
+    if (files[0]) recognizeShot(files[0]);
+  }, pasting);
 
   async function savePasted() {
     if (busy || recognizing) return;
@@ -244,7 +250,7 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
               <h2 className="section-title">上传字幕</h2>
               <button type="button" className="text-btn" disabled={busy} onClick={() => setPasting(false)}>关闭</button>
             </header>
-            <p className="hint">先上传发布页截图，识别标题、简介和话题。再贴字幕，时间轴会去掉，只留口播。保存时一起存下。</p>
+            <p className="hint">先上传发布页截图，识别标题、简介和话题。也可以直接粘贴图片。再贴字幕，时间轴会去掉，只留口播。保存时一起存下。</p>
             <label className="file-btn">
               {shot ? "换一张图片" : "上传图片"}
               <input

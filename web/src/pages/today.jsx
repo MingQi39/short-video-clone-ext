@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { askConfirm } from "../confirm.jsx";
 import { compressPickImage } from "../../../shared/pick-image.js";
+import { usePasteImages } from "../paste-image.js";
 import {
   SAMPLE_CHECKS,
   addCandidatesFromScan,
@@ -56,10 +57,18 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
 
   async function addFiles(list) {
     const room = 6 - shots.length;
+    const files = [...list].filter((file) => String(file?.type || "").startsWith("image/")).slice(0, room);
+    if (!files.length) return;
     const next = [...shots];
-    for (const file of [...list].slice(0, room)) next.push({ url: await compressPickImage(file) });
-    setShots(next);
+    try {
+      for (const file of files) next.push({ url: await compressPickImage(file) });
+      setShots(next);
+    } catch (error) {
+      setNote(error.message || "这张图读不了");
+    }
   }
+
+  usePasteImages(addFiles, !open);
 
   async function scan() {
     if (!shots.length) {
@@ -250,7 +259,7 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
       </section>
       <section className="sheet">
         <h2 className="section-title">从榜单或对标找品</h2>
-        <p className="hint">用罗盘、热点宝或对标主页截图。工具只识图，不爬后台。</p>
+        <p className="hint">用罗盘、热点宝或对标主页截图。工具只识图，不爬后台。也可以直接粘贴图片。</p>
         <div className="seg-row">
           <div className="seg" role="group" aria-label="品类">
             {["零食", "饮品"].map((item) => (
