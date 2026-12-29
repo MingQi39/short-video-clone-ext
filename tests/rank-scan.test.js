@@ -13,6 +13,17 @@ describe("rank scan", () => {
     assert.match(text, /零食/);
   });
 
+  it("asks video-rank screenshots to copy the linked product, not the video title", () => {
+    const text = buildRankScanMessages({ images: [JPEG], kind: "rank", niche: "零食" })
+      .map((item) => (typeof item.content === "string" ? item.content : item.content[0].text))
+      .join("\n");
+    assert.match(text, /关联商品/);
+    assert.match(text, /短视频标题/);
+    assert.match(text, /不能拿来当商品名/);
+    assert.match(text, /看不清品名/);
+    assert.match(text, /标题里没有品名/);
+  });
+
   it("reads unique product names from json", () => {
     const products = parseRankScan(`前言
 {"products":[{"name":"魔芋爽","salesText":"2万"},{"name":"魔芋爽"},{"name":"乳酸菌","hook":"开盖冒泡"}]}`);

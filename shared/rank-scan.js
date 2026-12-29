@@ -45,7 +45,7 @@ export function buildRankScanMessages({ images, kind, niche } = {}) {
   return [
     {
       role: "system",
-      content: "你只负责从截图里抄商品。看不清的字段填空字符串，禁止估算，禁止编造没出现的品。只输出 JSON。",
+      content: "你只负责从截图里抄商品。看不清的字段填空字符串，禁止估算，禁止编造没出现的品。视频榜单的商品名只从关联商品抄，禁止用短视频标题补商品名。只输出 JSON。",
     },
     visionUser(
       `${task}
@@ -62,7 +62,15 @@ export function buildRankScanMessages({ images, kind, niche } = {}) {
 - creator 达人或店铺名，没有就空
 - hook 作品标题或开头动作，没有就空
 - note 其他看得见、对找品有用的一句，没有就空
-最多 ${MAX_PRODUCTS} 个。不是零食或饮品的不要。`,
+最多 ${MAX_PRODUCTS} 个。不是零食或饮品的不要。
+${peer ? "" : `榜单先看表头：
+- 有「关联商品」和「短视频」两列时，候选品是关联商品，按排名顺序一行一个。
+- name 只抄关联商品上能看清的商品名或包装文字。
+- 短视频标题、话题、口播里的词不能拿来当商品名。标题只放进 hook。
+- 关联商品看不清品名时，这一行不要输出，也不要用标题里的词补。
+- 标题里没有品名、但关联商品能看清品名时，仍要输出这一行。
+- 没有关联商品列、整行就是商品时，name 抄这一行的商品名。
+- salesText 只抄这一行写着的成交金额或销量原文。`}`,
       urls
     ),
   ];

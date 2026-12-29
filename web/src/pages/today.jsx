@@ -259,7 +259,7 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
       </section>
       <section className="sheet">
         <h2 className="section-title">从榜单或对标找品</h2>
-        <p className="hint">用罗盘、热点宝或对标主页截图。工具只识图，不爬后台。也可以直接粘贴图片。</p>
+        <p className="hint">用罗盘、热点宝或对标主页截图。工具只识图，不爬后台。视频榜单看关联商品。也可以直接粘贴图片。</p>
         <div className="seg-row">
           <div className="seg" role="group" aria-label="品类">
             {["零食", "饮品"].map((item) => (
