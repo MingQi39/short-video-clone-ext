@@ -224,12 +224,13 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
   return (
     <div className="stack today-page">
       {note ? <p className="status">{note}</p> : null}
+      <div className="today-split">
       <section className="sheet board-sheet">
         <div className="loop-head">
           <h2 className="section-title">今日待办</h2>
           <span className="hint">{openCount ? `${openCount} 个` : "这会儿没有"}</span>
         </div>
-        {!visibleGroups.length ? <p className="hint">还没有候选。先从下面找品，或手动加一个。</p> : null}
+        {!visibleGroups.length ? <p className="hint">还没有候选。先找品，或手动加一个。</p> : null}
         {visibleGroups.map((group) => (
           <div key={group.id} className="board-group">
             <h3 className="board-label">{group.title}<span>{board.groups[group.id].length}</span></h3>
@@ -289,6 +290,7 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
           <button type="button" className="secondary" disabled={busy} onClick={addManual}>加入候选</button>
         </div>
       </section>
+      </div>
     </div>
   );
 }
