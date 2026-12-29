@@ -7,9 +7,11 @@ import { LoginPage } from "./pages/login.jsx";
 import { PickPage } from "./pages/pick.jsx";
 import { SettingsPage } from "./pages/settings.jsx";
 import { ReviewPage } from "./pages/review.jsx";
+import { TodayPage } from "./pages/today.jsx";
 import { findDeskPlan } from "../../shared/desk-plan.js";
 
 const TABS = [
+  { id: "today", label: "今日" },
   { id: "desk", label: "脚本" },
   { id: "knowledge", label: "知识" },
   { id: "pick", label: "选品" },
@@ -23,7 +25,9 @@ function readRoute() {
   if (hash === "reviews") return { tab: "desk", planId: "", view: "reviews" };
   if (hash.startsWith("analyze-plan/")) return { tab: "desk", planId: "", view: "review-new", reviewPlanId: hash.slice(13) };
   if (hash === "knowledge/scripts") return { tab: "knowledge", planId: "", view: "scripts" };
-  const tab = TABS.some((item) => item.id === hash) ? hash : "desk";
+  if (hash.startsWith("pick/item/")) return { tab: "pick", planId: "", view: "", pickItemId: hash.slice(10) };
+  if (hash.startsWith("desk/item/")) return { tab: "desk", planId: "", view: "", loopItemId: hash.slice(10) };
+  const tab = TABS.some((item) => item.id === hash) ? hash : "today";
   return { tab, planId: "", view: "" };
 }
 
@@ -42,6 +46,8 @@ export function App() {
   const reviewsView = route.view === "reviews" || route.view === "review" || route.view === "review-new";
   const reviewId = route.reviewId || "";
   const reviewPlanId = route.reviewPlanId || "";
+  const pickItemId = route.pickItemId || "";
+  const loopItemId = route.loopItemId || "";
   const [toast, setToast] = useState("");
 
   const client = useMemo(
@@ -205,7 +211,7 @@ export function App() {
                 刷新
               </button>
             )}
-            <button type="button" className="text-btn head-logout" onClick={logout}>退出登录</button>
+            <button type="button" className="text-btn head-logout" onClick={logout}>退出</button>
           </div>
         </header>
         <main className="page">
@@ -221,8 +227,11 @@ export function App() {
               notify={setToast}
             />
           ) : null}
+          {!detail && !reviewsView && tab === "today" ? (
+            <TodayPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} whenSnapshot={loadSnapshot} notify={setToast} />
+          ) : null}
           {!detail && !reviewsView && tab === "desk" ? (
-            <DeskPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} notify={setToast} whenSnapshot={loadSnapshot} onOpen={openPlan} draftRef={deskDraftRef} />
+            <DeskPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} notify={setToast} whenSnapshot={loadSnapshot} onOpen={openPlan} draftRef={deskDraftRef} loopItemId={loopItemId} />
           ) : null}
           {!detail && reviewsView ? (
             <ReviewPage
@@ -243,7 +252,7 @@ export function App() {
           {!detail && scripts ? (
             <ScriptLibraryPage client={client} session={sessionRef} snapshot={snapshot} setSnapshot={rememberSnapshot} whenSnapshot={loadSnapshot} notify={setToast} />
           ) : null}
-          {!detail && tab === "pick" ? <PickPage client={client} session={sessionRef} payload={payload} /> : null}
+          {!detail && tab === "pick" ? <PickPage client={client} session={sessionRef} payload={payload} snapshot={snapshot} setSnapshot={rememberSnapshot} whenSnapshot={loadSnapshot} notify={setToast} itemId={pickItemId} /> : null}
           {!detail && tab === "settings" ? (
             <SettingsPage
               client={client}

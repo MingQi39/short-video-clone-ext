@@ -10,6 +10,7 @@ import { createSessionStore } from "./sessions.js";
 import { signAccessToken, verifyAccessToken } from "./jwt.js";
 import { tryServeWebApp } from "./web-app.js";
 import { runPickFromBody } from "./pick-http.js";
+import { runRankScanFromBody } from "./rank-http.js";
 import { runCaptionMetaFromBody } from "./caption-meta-http.js";
 import { runDeskFromBody } from "./desk-http.js";
 import { runScriptAnalysis } from "./script-http.js";
@@ -392,7 +393,8 @@ const server = http.createServer(async (req, res) => {
         const keepReviews = !Array.isArray(payload.postReviews);
         const keepLessons = !Array.isArray(payload.postLessons);
         const keepComparisons = !Array.isArray(payload.postComparisons);
-        if (keepExperiences || keepHidden || keepRemoved || keepExemplars || keepStyles || keepReviews || keepLessons || keepComparisons) {
+        const keepLoop = !Array.isArray(payload.loopItems);
+        if (keepExperiences || keepHidden || keepRemoved || keepExemplars || keepStyles || keepReviews || keepLessons || keepComparisons || keepLoop) {
           const current = await store.getSnapshot();
           const prev = current.payload || {};
           payload = { ...payload };
@@ -404,6 +406,7 @@ const server = http.createServer(async (req, res) => {
           if (keepReviews && Array.isArray(prev.postReviews)) payload.postReviews = prev.postReviews;
           if (keepLessons && Array.isArray(prev.postLessons)) payload.postLessons = prev.postLessons;
           if (keepComparisons && Array.isArray(prev.postComparisons)) payload.postComparisons = prev.postComparisons;
+          if (keepLoop && Array.isArray(prev.loopItems)) payload.loopItems = prev.loopItems;
         }
         if (Array.isArray(payload.deskPlans)) payload.deskPlans = mergeDeskPlansByProduct(payload.deskPlans);
         const before = await store.getSnapshot();
@@ -645,6 +648,29 @@ const server = http.createServer(async (req, res) => {
       const snap = await store.getSnapshot();
       try {
         const out = await runCaptionMetaFromBody({
+          body,
+          settings: snap.payload?.settings || {},
+          llmStore,
+        });
+        sendJson(res, out.status, out.json);
+      } catch (error) {
+        sendJson(res, 502, { ok: false, error: String(error?.message || error) });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && pathName === "/v1/rank-scan") {
+      const buf = await readBody(req, 18 * 1024 * 1024);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      const snap = await store.getSnapshot();
+      try {
+        const out = await runRankScanFromBody({
           body,
           settings: snap.payload?.settings || {},
           llmStore,

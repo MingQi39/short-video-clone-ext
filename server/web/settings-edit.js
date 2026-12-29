@@ -63,6 +63,14 @@ export function applySettingsToPayload(payload, settings) {
     settings: next,
     deskPlans: Array.isArray(base.deskPlans) ? base.deskPlans : [],
     experiences: Array.isArray(base.experiences) ? base.experiences : [],
+    hiddenKnowledge: Array.isArray(base.hiddenKnowledge) ? base.hiddenKnowledge : [],
+    removedExperienceIds: Array.isArray(base.removedExperienceIds) ? base.removedExperienceIds : [],
+    exemplars: Array.isArray(base.exemplars) ? base.exemplars : [],
+    voiceStyles: base.voiceStyles && typeof base.voiceStyles === "object" ? base.voiceStyles : {},
+    postReviews: Array.isArray(base.postReviews) ? base.postReviews : [],
+    postLessons: Array.isArray(base.postLessons) ? base.postLessons : [],
+    postComparisons: Array.isArray(base.postComparisons) ? base.postComparisons : [],
+    loopItems: Array.isArray(base.loopItems) ? base.loopItems : [],
     clientUpdatedAt: new Date().toISOString(),
   };
 }

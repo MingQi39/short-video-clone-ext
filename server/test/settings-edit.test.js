@@ -63,6 +63,14 @@ describe("web settings edit", () => {
     );
     assert.equal(next.deskPlans, plans);
     assert.equal(next.playbookEntries, undefined);
+    assert.deepEqual(next.loopItems, []);
+    const kept = applySettingsToPayload(
+      { deskPlans: plans, loopItems: [{ id: "lp1", name: "魔芋爽" }], postReviews: [{ id: "rv1" }], exemplars: [{ id: "ex1" }] },
+      normalizeWebSettings(form(), getProvider).settings
+    );
+    assert.equal(kept.loopItems[0].name, "魔芋爽");
+    assert.equal(kept.postReviews[0].id, "rv1");
+    assert.equal(kept.exemplars[0].id, "ex1");
     assert.equal(next.settings.apiKey, "sk-live");
     assert.equal(next.settings.extra, true);
     assert.equal(next.settings.defaultNiche, "饮品");

@@ -91,13 +91,14 @@ export function AnalyzePage({ client, session, payload, snapshot, setSnapshot, n
     <div className="stack">
       <form className="sheet" onSubmit={(event) => event.preventDefault()}>
         {note ? <p className="status">{note}</p> : null}
-        <label className="field">
-          品类
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
-            <option value="零食">零食</option>
-            <option value="饮品">饮品</option>
-          </select>
-        </label>
+        <div className="field">
+          <span>品类</span>
+          <div className="seg" role="group" aria-label="品类">
+            {["零食", "饮品"].map((item) => (
+              <button key={item} type="button" aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>
+            ))}
+          </div>
+        </div>
         <label className="field">
           标题
           <input value={title} maxLength={40} onChange={(event) => setTitle(event.target.value)} />

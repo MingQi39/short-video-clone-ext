@@ -327,6 +327,9 @@ export function keepMissingExperiences(currentPayload, incomingPayload) {
   if (!incoming.voiceStyles && currentPayload?.voiceStyles && typeof currentPayload.voiceStyles === "object") {
     incoming.voiceStyles = currentPayload.voiceStyles;
   }
+  if (!Array.isArray(incoming.loopItems) && Array.isArray(currentPayload?.loopItems)) {
+    incoming.loopItems = currentPayload.loopItems;
+  }
   return incoming;
 }
 
@@ -380,6 +383,11 @@ export function snapshotPayload(base, patch = {}) {
       ? next.postComparisons
       : Array.isArray(src.postComparisons)
         ? src.postComparisons
+        : [],
+    loopItems: Object.prototype.hasOwnProperty.call(next, "loopItems")
+      ? next.loopItems
+      : Array.isArray(src.loopItems)
+        ? src.loopItems
         : [],
     clientUpdatedAt: new Date().toISOString(),
   };

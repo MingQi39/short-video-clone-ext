@@ -10,6 +10,7 @@ import {
 } from "../../../shared/post-review.js";
 import { publishedDeskPlans } from "../../../shared/desk-plan.js";
 import { displayTopics } from "../../../shared/exemplars.js";
+import { applyDecision, attachReviewToLoop, findLoopItemByName, normalizeLoopItems, suggestDecision, upsertLoopItem } from "../../../shared/loop.js";
 
 function fileToDataUrl(file) {
   return new Promise((resolve, reject) => {
@@ -136,7 +137,7 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
       const record = buildRecord({ metrics: data.result.metrics, analysis: data.result.analysis });
       const nextReviews = upsertPostReview(reviews, record);
       const nextLessons = mergePostLessons(payload.postLessons, { category: record.category, avoid: data.result.analysis?.lessons?.avoid, keep: data.result.analysis?.lessons?.keep, reviewId: record.id });
-      await saveSnapshot({ postReviews: nextReviews, postLessons: nextLessons });
+      await saveSnapshot({ postReviews: nextReviews, postLessons: nextLessons, loopItems: attachReviewToLoop(payload.loopItems, record) });
       setNote("分析完成"); notify?.("分析完成"); onOpen?.(record.id); setMode("detail");
     } catch (error) { setNote(error.message || "分析失败"); } finally { setBusy(false); }
   }
@@ -283,8 +284,26 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
           <h2 className="section-title">为什么</h2><ul>{(existing.analysis.reasons || []).map((line) => <li key={line}>{line}</li>)}</ul>
           <h2 className="section-title">下一条怎么改</h2><ul>{(existing.analysis.nextActions || []).map((line) => <li key={line}>{line}</li>)}</ul>
           <h2 className="section-title">数据</h2>
-          <p className="hint">成交 {existing.metrics?.dealCount ?? "未识别"} · 播放 {existing.metrics?.playCount ?? "未识别"}</p>
+          <p className="hint">成交 {existing.metrics?.dealCount ?? "未识别"} · 播放 {existing.metrics?.playCount ?? "未识别"} · 小黄车 {existing.metrics?.cartOpenCount ?? "未识别"}</p>
         </article>
+        <LoopDecision
+          item={findLoopItemByName(normalizeLoopItems(payload.loopItems), existing.productName, existing.category) || normalizeLoopItems(payload.loopItems).find((row) => row.planId && row.planId === existing.planId)}
+          metrics={existing.metrics}
+          busy={busy}
+          onDecide={async (decision) => {
+            const items = normalizeLoopItems(payload.loopItems);
+            const item = findLoopItemByName(items, existing.productName, existing.category) || items.find((row) => row.planId && row.planId === existing.planId);
+            if (!item) { setNote("这个品还不在候选清单里，先到今日留下它。"); return; }
+            const suggested = suggestDecision(existing.metrics || {});
+            setBusy(true);
+            try {
+              await saveSnapshot({ loopItems: upsertLoopItem(items, applyDecision(item, decision, decision === suggested.decision ? suggested.reason : "")) });
+              notify?.("已记下这次选择");
+              if (decision !== "drop") location.hash = `desk/item/${encodeURIComponent(item.id)}`;
+              else location.hash = "today";
+            } catch (error) { setNote(error.message || "没保存上"); } finally { setBusy(false); }
+          }}
+        />
         <button type="button" className="primary" disabled={busy} onClick={runAnalyze}>{busy ? "分析中…" : "用当前材料重新分析"}</button>
         {note ? <p className="status">{note}</p> : null}
       </div>
@@ -310,7 +329,14 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
         </div>
         {useManual ? (
           <>
-            <label className="field">品类<select value={category} onChange={(event) => setCategory(event.target.value)}><option value="零食">零食</option><option value="饮品">饮品</option></select></label>
+            <div className="field">
+              <span>品类</span>
+              <div className="seg" role="group" aria-label="品类">
+                {["零食", "饮品"].map((item) => (
+                  <button key={item} type="button" aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>
+                ))}
+              </div>
+            </div>
             <div className="field">
               <span>口播（已去掉时间轴）</span>
               {manualScript ? <p className="cover-line" style={{ whiteSpace: "pre-wrap" }}>{manualScript}</p> : <p className="hint">还没有粘贴。可以不贴，先留下，之后再补。</p>}
@@ -331,6 +357,23 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
       </form>
       {pasteDialog}
     </div>
+  );
+}
+
+function LoopDecision({ item, metrics, busy, onDecide }) {
+  if (!item) return null;
+  const suggested = suggestDecision(metrics || {});
+  return (
+    <section className="sheet">
+      <h2 className="section-title">复盘三选一</h2>
+      <p>{suggested.reason}</p>
+      {item.decision ? <p className="hint">已经选过：{item.decision === "amplify" ? "同品放大" : item.decision === "reshoot" ? "换开头再拍" : "放弃"}</p> : null}
+      <div className="row-actions">
+        <button type="button" className="primary" disabled={busy} onClick={() => onDecide("amplify")}>同品放大</button>
+        <button type="button" className="secondary" disabled={busy} onClick={() => onDecide("reshoot")}>换开头再拍</button>
+        <button type="button" className="text-btn" disabled={busy} onClick={() => onDecide("drop")}>放弃这个品</button>
+      </div>
+    </section>
   );
 }
 

@@ -187,14 +187,21 @@ export function ScriptLibraryPage({ client, session, snapshot, setSnapshot, when
       <aside className="file-tree">
         {note ? <p className="status">{note}</p> : null}
         <div className="tree-field">
-          <select aria-label="脚本品类" value={track} onChange={(event) => {
-            const next = event.target.value;
-            setTrack(next);
-            if (current?.kind === "exemplar" && current.category !== next) setOpen("");
-          }}>
-            <option value="零食">零食</option>
-            <option value="饮品">饮品</option>
-          </select>
+          <div className="seg" role="group" aria-label="脚本品类">
+            {["零食", "饮品"].map((item) => (
+              <button
+                key={item}
+                type="button"
+                aria-pressed={track === item}
+                onClick={() => {
+                  setTrack(item);
+                  if (current?.kind === "exemplar" && current.category !== item) setOpen("");
+                }}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
           <button type="button" className="file-btn tree-upload" disabled={busy} onClick={() => { setNote(""); setDraft(""); setPostTitle(""); setBrief(""); setTopics(""); setShot(""); setRecognizeNote(""); setPasting(true); }}>
             上传字幕
           </button>

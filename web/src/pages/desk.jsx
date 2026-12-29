@@ -4,8 +4,10 @@ import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel,
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
+import { deskFieldsFromItem, findLoopItem, markLoopPlan, markLoopPublished, normalizeLoopItems, pickPassed, readyToShoot, sampleReady } from "../../../shared/loop.js";
+import { persistSnapshotPatch } from "../persist.js";
 
-export function DeskPage({ client, session, payload, snapshot, setSnapshot, notify, whenSnapshot, onOpen, draftRef }) {
+export function DeskPage({ client, session, payload, snapshot, setSnapshot, notify, whenSnapshot, onOpen, draftRef, loopItemId = "" }) {
   const settings = payload.settings || {};
   // 打开脚本详情时这一页会被卸掉，返回时用离开前记下的表单内容恢复。
   const saved = draftRef?.current || null;
@@ -29,6 +31,16 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
   const [shots, setShots] = useState(saved ? saved.shots : []);
   const [rewriteOpen, setRewriteOpen] = useState(saved ? Boolean(saved.rewriteOpen) : false);
   const [sourceScript, setSourceScript] = useState(saved ? saved.sourceScript || "" : "");
+  const loopItem = loopItemId ? findLoopItem(payload.loopItems, loopItemId) : null;
+
+  useEffect(() => {
+    if (!loopItem || saved) return;
+    const fields = deskFieldsFromItem(loopItem);
+    setCategory(fields.category);
+    setName(fields.name);
+    if (fields.sellingPoint) setSellingPoint(fields.sellingPoint);
+    if (fields.visibleFacts) setVisibleFacts(fields.visibleFacts);
+  }, [loopItemId]);
 
   const latestDraft = useRef(null);
   latestDraft.current = { category, duration, form, name, sellingPoint, visibleFacts, customShots, shots, rewriteOpen, sourceScript };
@@ -49,6 +61,14 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
       setNote("先把要改写的脚本贴进来");
       return;
     }
+    if (loopItem && !pickPassed(loopItem)) {
+      setNote("先给这个品打分，结论是可以带，再写脚本。");
+      return;
+    }
+    if (loopItem && !sampleReady(loopItem)) {
+      setNote("先在今日里完成申样自测：申到样、货对板、自己吃过。");
+      return;
+    }
     setBusy(true);
     setNote(rewrite ? "正在按这条脚本改写…" : "正在生成…");
     try {
@@ -58,6 +78,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         setBusy(false);
         return;
       }
+      const loopFields = loopItem ? deskFieldsFromItem(loopItem) : null;
       const body = {
         category,
         durationSec: form === "voice" ? Number(duration) : 15,
@@ -67,6 +88,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         visibleFacts: visibleFacts.trim(),
         shots: shotList,
         sourceScript: rewrite ? script : "",
+        extraPrompt: loopFields?.extraPrompt || "",
       };
       const data = await client.request("/v1/desk-plan", { method: "POST", token: session.current.accessToken, body });
       const generated = {
@@ -86,6 +108,18 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
         ? applyDeskPlanRegeneration(sameProduct, generated)
         : { id: crypto.randomUUID(), savedAt: new Date().toISOString(), ...generated };
       await persistDeskPlan({ client, session, snapshot, payload, plans, whenSnapshot, setSnapshot, plan: nextPlan });
+      if (loopItem) {
+        const latest = (await whenSnapshot?.()) || snapshot;
+        const latestItems = normalizeLoopItems(latest?.payload?.loopItems || payload.loopItems);
+        await persistSnapshotPatch({
+          client,
+          session,
+          snapshot: latest,
+          whenSnapshot,
+          setSnapshot,
+          patch: { loopItems: markLoopPlan(latestItems, { itemId: loopItem.id, planId: nextPlan.id, productName: nextPlan.name, category: nextPlan.category }) },
+        });
+      }
       setNote("");
       notify?.("已生成");
       onOpen?.(nextPlan.id);
@@ -101,6 +135,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
       <div className="desk-top-actions">
         <button type="button" className="secondary" onClick={() => { location.hash = "reviews"; }}>发布后分析</button>
       </div>
+      {loopItem ? <p className="hint">来自候选「{loopItem.name}」。{readyToShoot(loopItem) ? "选品和申样都过了，可以写脚本。" : !pickPassed(loopItem) ? "还没通过选品，先回今日打分。" : "还没完成申样自测，先回今日勾完三步。"}</p> : null}
       <div className="desk-split">
         <form className="sheet desk-sheet" onSubmit={(event) => submit(event, rewriteOpen)}>
           {note ? <p className="status">{note}</p> : null}
@@ -246,13 +281,14 @@ function BriefFields({
             </label>
           </div>
         </div>
-        <label className="field">
-          品类
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
-            <option value="零食">零食</option>
-            <option value="饮品">饮品</option>
-          </select>
-        </label>
+        <div className="field">
+          <span>品类</span>
+          <div className="seg" role="group" aria-label="品类">
+            {["零食", "饮品"].map((item) => (
+              <button key={item} type="button" aria-pressed={category === item} onClick={() => setCategory(item)}>{item}</button>
+            ))}
+          </div>
+        </div>
         {form === "voice" ? (
           <div className="field">
             <span>时长</span>
@@ -1115,7 +1151,17 @@ async function persistDeskPlanPublished({ client, session, snapshot, payload, wh
     const existing = mergeDeskPlansByProduct(base.deskPlans);
     const marked = setDeskPlanVersionPublished(existing, id, versionId, published);
     if (!marked.found) throw new Error("这条脚本已经不在历史记录里");
-    const nextPayload = snapshotPayload(base, { deskPlans: marked.plans });
+    const plan = marked.plans.find((item) => String(item.id) === String(id)) || existing.find((item) => String(item.id) === String(id));
+    const nextPayload = snapshotPayload(base, {
+      deskPlans: marked.plans,
+      loopItems: markLoopPublished(normalizeLoopItems(base.loopItems), {
+        planId: id,
+        productName: plan?.name,
+        category: plan?.category,
+        published,
+        publishedAt: published ? new Date().toISOString() : "",
+      }),
+    });
     try {
       const saved = await client.request("/v1/snapshot", {
         method: "PUT",

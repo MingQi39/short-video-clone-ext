@@ -135,6 +135,15 @@ describe("snapshot", () => {
     assert.equal(next.settings.model, "a");
     assert.deepEqual(next.exemplars, []);
     assert.deepEqual(next.voiceStyles, {});
+    assert.deepEqual(next.loopItems, []);
+  });
+
+  it("keeps loop items when an old client omits the field", () => {
+    const merged = keepMissingExperiences(
+      { loopItems: [{ id: "lp1", name: "魔芋爽" }] },
+      { version: 2, deskPlans: [] }
+    );
+    assert.equal(merged.loopItems.length, 1);
   });
 });
 

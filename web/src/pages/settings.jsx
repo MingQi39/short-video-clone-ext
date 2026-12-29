@@ -97,13 +97,14 @@ export function SettingsPage({ client, session, payload, snapshot, setSnapshot, 
           <span className="fold-meta">{niche} · {duration} 秒</span>
         </summary>
         <div className="fold-body">
-          <label className="field">
-            默认品类
-            <select value={niche} onChange={(event) => { markDirty(); setNiche(event.target.value); }}>
-              <option value="零食">零食</option>
-              <option value="饮品">饮品</option>
-            </select>
-          </label>
+          <div className="field">
+            <span>默认品类</span>
+            <div className="seg" role="group" aria-label="默认品类">
+              {["零食", "饮品"].map((item) => (
+                <button key={item} type="button" aria-pressed={niche === item} onClick={() => { markDirty(); setNiche(item); }}>{item}</button>
+              ))}
+            </div>
+          </div>
           <div className="field">
             <span>默认时长</span>
             <div className="duration">
@@ -133,7 +134,7 @@ export function SettingsPage({ client, session, payload, snapshot, setSnapshot, 
       <details className="fold">
         <summary>
           <span className="fold-title">模型与 API</span>
-          <span className="fold-meta">{provider.label} · {modelLabel}</span>
+          <span className="fold-meta">{String(apiKey || "").trim() ? `${provider.label} · ${modelLabel}` : "还没填对话 Key"}</span>
         </summary>
         <div className="fold-body">
           <label className="field">
