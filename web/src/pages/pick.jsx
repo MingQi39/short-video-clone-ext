@@ -5,6 +5,7 @@ import { PICK_CRITERIA, renderPickHtml } from "../../../shared/pick-product.js";
 import { applyPickResult, findLoopItem, normalizeLoopItems, upsertLoopItem } from "../../../shared/loop.js";
 import { persistSnapshotPatch } from "../persist.js";
 import { usePasteImages } from "../paste-image.js";
+import { ShotPreview } from "../shot-preview.jsx";
 
 export function PickPage({ client, session, payload, snapshot, setSnapshot, whenSnapshot, notify, itemId = "" }) {
   const settings = payload.settings || {};
@@ -23,6 +24,7 @@ export function PickPage({ client, session, payload, snapshot, setSnapshot, when
   }, [payload, linked?.category]);
   const [criteria, setCriteria] = useState(PICK_CRITERIA.map((item) => item.id));
   const [shots, setShots] = useState([]);
+  const [preview, setPreview] = useState("");
   const [html, setHtml] = useState("");
   const [result, setResult] = useState(null);
   const [note, setNote] = useState(linked ? `正在评「${linked.name}」。一次评一个品。` : "一次评一个零食或饮品。只按勾上的标准打分。");
@@ -149,11 +151,12 @@ export function PickPage({ client, session, payload, snapshot, setSnapshot, when
         <div className="shots">
           {shots.map((shot, index) => (
             <figure key={shot.url.slice(0, 48) + index}>
-              <img src={shot.url} alt={`截图 ${index + 1}`} />
+              <img src={shot.url} alt={`截图 ${index + 1}`} onClick={() => setPreview(shot.url)} />
               <button type="button" onClick={async () => { if (!(await askConfirm("确定去掉这张图？"))) return; setShots(shots.filter((_, i) => i !== index)); }}>去掉</button>
             </figure>
           ))}
         </div>
+        <ShotPreview url={preview} onClose={() => setPreview("")} />
         <button className="primary" type="button" disabled={busy} onClick={submit}>{busy ? "正在识图…" : "识别并打分"}</button>
         {result ? <button className="secondary" type="button" disabled={busy} onClick={keepResult}>留下这个品</button> : null}
       </section>

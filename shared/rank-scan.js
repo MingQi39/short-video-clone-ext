@@ -45,7 +45,7 @@ export function buildRankScanMessages({ images, kind, niche } = {}) {
   return [
     {
       role: "system",
-      content: "你只负责从截图里抄商品。看不清的字段填空字符串，禁止估算，禁止编造没出现的品。视频榜单的商品名只从关联商品抄，禁止用短视频标题补商品名。只输出 JSON。",
+      content: "你只负责从截图里抄商品。看不清的字段填空字符串，禁止估算，禁止编造没出现的品。视频榜单先认关联商品图里卖的货；短视频标题只能在和图对得上时用来确认品名。只输出 JSON。",
     },
     visionUser(
       `${task}
@@ -64,11 +64,13 @@ export function buildRankScanMessages({ images, kind, niche } = {}) {
 - note 其他看得见、对找品有用的一句，没有就空
 最多 ${MAX_PRODUCTS} 个。不是零食或饮品的不要。
 ${peer ? "" : `榜单先看表头：
-- 有「关联商品」和「短视频」两列时，候选品是关联商品，按排名顺序一行一个。
-- name 只抄关联商品上能看清的商品名或包装文字。
-- 短视频标题、话题、口播里的词不能拿来当商品名。标题只放进 hook。
-- 关联商品看不清品名时，这一行不要输出，也不要用标题里的词补。
-- 标题里没有品名、但关联商品能看清品名时，仍要输出这一行。
+- 有「关联商品」和「短视频」两列时，候选品是这一行的关联商品，按排名顺序一行一个。
+- 先看关联商品的图和包装，认出正在卖的货。包装上有字就抄包装上的品名。
+- 短视频标题只放进 hook。标题里的话题、口播、标签不能单独当成商品名。
+- 标题写了品名，并且关联商品图对得上这个货时，可以用这个品名，因为卖的就是这件货。
+- 标题在讲别的东西、关联商品图对不上时，不要用标题里的词当商品名。
+- 关联商品图也认不出是什么货时，这一行不要输出。
+- 标题里没有品名、但关联商品能认出是什么货时，仍要输出这一行。
 - 没有关联商品列、整行就是商品时，name 抄这一行的商品名。
 - salesText 只抄这一行写着的成交金额或销量原文。`}`,
       urls
@@ -108,6 +110,6 @@ export function parseRankScan(raw) {
 
 export async function scanRankShots({ images, kind, niche, complete }) {
   const products = parseRankScan(await complete(buildRankScanMessages({ images, kind, niche })));
-  if (!products.length) throw new Error("没认出图里的商品，请换更清楚的截图");
+  if (!products.length) throw new Error("没认出关联商品，请换更清楚的截图");
   return { kind: String(kind || "").trim() === "peer" ? "peer" : "rank", products };
 }

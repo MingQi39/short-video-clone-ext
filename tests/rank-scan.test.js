@@ -19,8 +19,9 @@ describe("rank scan", () => {
       .join("\n");
     assert.match(text, /关联商品/);
     assert.match(text, /短视频标题/);
-    assert.match(text, /不能拿来当商品名/);
-    assert.match(text, /看不清品名/);
+    assert.match(text, /不能单独当成商品名/);
+    assert.match(text, /对得上/);
+    assert.match(text, /认不出是什么货/);
     assert.match(text, /标题里没有品名/);
   });
 
@@ -34,7 +35,7 @@ describe("rank scan", () => {
   it("stops when the screenshot has no product", async () => {
     await assert.rejects(
       () => scanRankShots({ images: [JPEG], complete: async () => "{\"products\":[]}" }),
-      /没认出/
+      /没认出关联商品/
     );
   });
 });

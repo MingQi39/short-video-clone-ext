@@ -2,6 +2,7 @@ import { useState } from "react";
 import { askConfirm } from "../confirm.jsx";
 import { compressPickImage } from "../../../shared/pick-image.js";
 import { usePasteImages } from "../paste-image.js";
+import { ShotPreview } from "../shot-preview.jsx";
 import {
   SAMPLE_CHECKS,
   addCandidatesFromScan,
@@ -37,6 +38,7 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
   const [niche, setNiche] = useState(settings.defaultNiche === "饮品" ? "饮品" : "零食");
   const [kind, setKind] = useState("rank");
   const [shots, setShots] = useState([]);
+  const [preview, setPreview] = useState("");
   const [found, setFound] = useState([]);
   const [manual, setManual] = useState("");
   const [openId, setOpenId] = useState("");
@@ -278,11 +280,12 @@ export function TodayPage({ client, session, payload, snapshot, setSnapshot, whe
         <div className="shots">
           {shots.map((shot, index) => (
             <figure key={shot.url.slice(0, 48) + index}>
-              <img src={shot.url} alt={`截图 ${index + 1}`} />
+              <img src={shot.url} alt={`截图 ${index + 1}`} onClick={() => setPreview(shot.url)} />
               <button type="button" onClick={() => setShots(shots.filter((_, i) => i !== index))}>去掉</button>
             </figure>
           ))}
         </div>
+        <ShotPreview url={preview} onClose={() => setPreview("")} />
         <button className="primary" type="button" disabled={busy} onClick={scan}>{busy && shots.length ? "正在识图…" : "识别候选品"}</button>
         {found.length ? (
           <div className="found-list">
