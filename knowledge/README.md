@@ -7,6 +7,7 @@
 | 要写什么 | 文件 |
 |---|---|
 | 脚本和封面写什么 | `principles/on-screen-words.md` |
+| 生成时要守住的合规红线 | `principles/ad-compliance.md` |
 | 15 秒或 28 秒的画面顺序 | `structures/desk-beats.md` |
 | 零食桌拍镜头 | `structures/snack-desk.md` |
 | 饮品桌拍镜头 | `structures/drink-desk.md` |

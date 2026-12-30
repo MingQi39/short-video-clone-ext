@@ -2,7 +2,7 @@
 
 | 场景 | 带上 |
 |---|---|
-| 生成脚本和封面 | `principles/on-screen-words.md`，再加对应品类的结构 |
+| 生成脚本和封面 | `principles/on-screen-words.md`、`principles/ad-compliance.md`，再加对应品类的结构 |
 | 零食 | `structures/snack-desk.md` |
 | 饮品 | `structures/drink-desk.md` |
 | 生成脚本 | 原则和对应结构一定带上。笔记按用户字段、概念和明确意图检索，对不上就不带。用到的写来自知识库和卡片 id。写法以脚本库抽到的那条为准 |

@@ -6,8 +6,10 @@ import { displayTopics, libraryImitationText, libraryScripts, pickLibraryScript 
 
 import { auditCitations, buildQueryPlan, citationLabel, detectRestatement, evaluateKnowledgeUse, parseCitations, parseCitationsRaw, parseIntentInstructions, resolveCitations } from "./knowledge.js";
 import { PROMPT_MANIFEST } from "./prompt-manifest.js";
+import { COMPLIANCE_RULE, deskComplianceMiss } from "./desk-compliance.js";
 
 export { PROMPT_MANIFEST };
+export { deskComplianceMiss };
 
 export const DESK_CATEGORIES = ["零食", "饮品"];
 export const DESK_DURATIONS = [15, 28];
@@ -1502,7 +1504,7 @@ function coverOnlyMessages(desk, plan) {
   return [
     {
       role: "system",
-      content: "你为零食和饮品桌拍写封面。只写封面，不要改分镜、配音、全程文案或发布信息。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+      content: "你为零食和饮品桌拍写封面。只写封面，不要改分镜、配音、全程文案或发布信息。材料里没有的配料、功效、价格、销量不要编。不要碰合规红线。只按指定格式输出。",
     },
     {
       role: "user",
@@ -1564,7 +1566,7 @@ export async function createDeskCover({ complete, plan, extraPrompt } = {}) {
         hookReason: poster.hookReason,
       },
     };
-    lastMiss = coverMiss(desk, next);
+    lastMiss = coverMiss(desk, next) || deskComplianceMiss(next);
     if (!lastMiss) return next;
   }
   fail("这次封面没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
@@ -1622,7 +1624,7 @@ function publishOnlyMessages(desk, plan) {
   return [
     {
       role: "system",
-      content: "你为零食和饮品桌拍写发布信息。只写标题、简介和话题，不要改分镜、配音、全程文案或封面。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+      content: "你为零食和饮品桌拍写发布信息。只写标题、简介和话题，不要改分镜、配音、全程文案或封面。材料里没有的配料、功效、价格、销量不要编。不要碰合规红线。只按指定格式输出。",
     },
     {
       role: "user",
@@ -1684,7 +1686,7 @@ export async function createDeskPublish({ complete, plan, extraPrompt } = {}) {
       continue;
     }
     const next = { ...plan, ...published };
-    lastMiss = publishMiss(next);
+    lastMiss = publishMiss(next) || deskComplianceMiss(next);
     if (!lastMiss) return next;
   }
   fail("这次发布没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
@@ -1703,7 +1705,9 @@ function sharedFacts(desk) {
 产品名：${desk.name}
 这一个卖点（包装上看得见）：${desk.sellingPoint}
 成片时长：${desk.durationSec} 秒
-其他看得见的事实：${desk.visibleFacts || "无"}`;
+其他看得见的事实：${desk.visibleFacts || "无"}
+
+${COMPLIANCE_RULE}`;
 }
 
 function referenceTail(hasKnowledge) {
@@ -1742,8 +1746,8 @@ function showMessages(desk) {
     {
       role: "system",
       content: rewriting
-        ? "你为零食和饮品桌拍改写一条贴在画面上的展示文案，并列出拍摄画面。这条片子没有配音。画面上全程展示的就是改写后的文案，" + (budget ? copyAsk : "写成 1 到 3 句") + "，这不是封面，不要写成产品短名称，也不要另写配音。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。"
-        : "你为零食和饮品桌拍写" + copyAsk + "，并列出拍摄画面。这条片子没有配音。这不是封面，不要写成产品短名称或标题。不要写配音、旁白、念白、对白。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+        ? "你为零食和饮品桌拍改写一条贴在画面上的展示文案，并列出拍摄画面。这条片子没有配音。画面上全程展示的就是改写后的文案，" + (budget ? copyAsk : "写成 1 到 3 句") + "，这不是封面，不要写成产品短名称，也不要另写配音。材料里没有的配料、功效、价格、销量不要编。不要碰合规红线。只按指定格式输出。"
+        : "你为零食和饮品桌拍写" + copyAsk + "，并列出拍摄画面。这条片子没有配音。这不是封面，不要写成产品短名称或标题。不要写配音、旁白、念白、对白。材料里没有的配料、功效、价格、销量不要编。不要碰合规红线。只按指定格式输出。",
     },
     {
       role: "user",
@@ -1790,7 +1794,7 @@ function voiceMessages(desk) {
     {
       role: "system",
       content:
-        "你为零食和饮品桌拍写配音，并列出这句话在说的时候该拍什么。配音是喝过或吃过的人在跟朋友安利，用「我」，口语可以松一点。不要写成镜头说明。配音必须留下「！」和「～」，这是录音时的重音和拖音，不要省成只剩句号。画面只有桌子、手和产品，不要露脸。不要在画面上再叠短脚本。材料里没有的配料、功效、价格、销量、活动不要编。只按指定格式输出。",
+        "你为零食和饮品桌拍写配音，并列出这句话在说的时候该拍什么。配音是喝过或吃过的人在跟朋友安利，用「我」，口语可以松一点。不要写成镜头说明。配音必须留下「！」和「～」，这是录音时的重音和拖音，不要省成只剩句号。画面只有桌子、手和产品，不要露脸。不要在画面上再叠短脚本。材料里没有的配料、功效、价格、销量、活动不要编。不要碰合规红线。只按指定格式输出。",
     },
     {
       role: "user",
@@ -2305,7 +2309,7 @@ function referenceAppendix(messages) {
 }
 
 function withAppendix(content, messages) {
-  return content + referenceAppendix(messages);
+  return content + "\n\n" + COMPLIANCE_RULE + referenceAppendix(messages);
 }
 
 function beatsText(plan, voice) {
@@ -2644,6 +2648,47 @@ ${format}
   ];
 }
 
+function complianceFixMessages(desk, messages, plan, miss, attempt) {
+  const voice = desk.form === "voice";
+  const beats = (plan.beats || [])
+    .map((beat) => (voice ? `- ${beat.time} | ${beat.visual} | ${beat.spoken}` : `- ${beat.time} | ${beat.visual}`))
+    .join("\n");
+  const current = voice
+    ? `## 配音\n全文：${plan.voice?.text || ""}`
+    : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}`;
+  const format = voice
+    ? `## 画面\n- 0–2秒 | 画面动作 | 这一段配音\n## 配音\n全文：\n${coverFormat()}`
+    : `## 画面\n- 0–2秒 | 画面动作\n## 全程文案\n文案：\n为什么：\n${coverFormat()}`;
+  return [
+    messages[0],
+    {
+      role: "user",
+      content: withAppendix(`下面这条碰到合规红线，用不了。${miss}
+只改碰到红线的文案、封面、画面、标题、简介或话题。没碰到的句子、分镜时间和顺序尽量保留。不要再用极限词，不要宣称无防腐剂或无添加剂，不要拉踩竞品，不要用医生厨师做背书，不要引导私下交易或站外，不要说代替正餐，不要编产地工艺，不要拍腐烂或不洁食材。
+
+产品：${desk.name}（${desk.category}）
+卖点：${desk.sellingPoint}
+
+## 画面
+${beats}
+
+${current}
+
+${posterTail(plan)}
+
+${writingGuideBlock(desk)}
+这是第 ${attempt} 次按合规红线改。
+
+输出格式必须是：
+${format}
+## 发布
+标题：
+简介：
+话题：${voice ? "" : "\n## 合规\n- 包装上的字够用"}`, messages),
+    },
+  ];
+}
+
 function voiceMissDistance(plan, budget) {
   if (budget.mode === "duration") {
     const seconds = round1(estimateVoiceSeconds(plan.voice.text));
@@ -2719,8 +2764,9 @@ export async function createDeskPlan({ complete, ...input }) {
   const rewriteMiss = (p) => showRewriteMiss(desk, p);
   const copyMiss = (p) => [showCopyCharMiss(desk, p), showEmotionMiss(desk, p)].filter(Boolean).join("。");
   const posterMiss = (p) => coverMiss(desk, p);
+  const complianceMiss = (p) => deskComplianceMiss(p);
   const score = (p) => ({
-    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0) + (posterMiss(p) ? 1 : 0),
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0) + (posterMiss(p) ? 1 : 0) + (complianceMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
     voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countShowCopyChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
   });
@@ -2734,7 +2780,7 @@ export async function createDeskPlan({ complete, ...input }) {
   const durationGap = voice && budget?.mode === "duration" && plan.voice && plan.voice.fit !== "ok" ? 2 : 0;
   const fixAttempts = (writingRequestChecked(desk) ? VOICE_FIX_ATTEMPTS + 3 : VOICE_FIX_ATTEMPTS) + (openingGap >= VOICE_GAP_WARN_SEC ? 2 : 0) + punctGap + durationGap;
   for (let attempt = 1; attempt <= fixAttempts; attempt += 1) {
-    if (!timeProblem(best.plan) && voiceOk(best.plan) && !punctMiss(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan) && !posterMiss(best.plan)) break;
+    if (!timeProblem(best.plan) && voiceOk(best.plan) && !punctMiss(best.plan) && !requestMiss(best.plan) && !rewriteMiss(best.plan) && !copyMiss(best.plan) && !posterMiss(best.plan) && !complianceMiss(best.plan)) break;
     const problem = timeProblem(best.plan);
     let nextRaw;
     let next;
@@ -2751,7 +2797,9 @@ export async function createDeskPlan({ complete, ...input }) {
                 ? voiceFixMessages(desk, messages, best.plan, budget, attempt)
                 : requestMiss(best.plan)
                   ? requestFixMessages(desk, messages, best.plan, requestMiss(best.plan), attempt)
-                  : coverFixMessages(desk, messages, best.plan, posterMiss(best.plan), attempt);
+                  : posterMiss(best.plan)
+                    ? coverFixMessages(desk, messages, best.plan, posterMiss(best.plan), attempt)
+                    : complianceFixMessages(desk, messages, best.plan, complianceMiss(best.plan), attempt);
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
       applyDirectSourceScript(next, desk);
@@ -2811,6 +2859,10 @@ export async function createDeskPlan({ complete, ...input }) {
   const finalCoverMiss = posterMiss(best.plan);
   if (finalCoverMiss) {
     fail("这次封面没有写完：" + finalCoverMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+  }
+  const finalComplianceMiss = complianceMiss(best.plan);
+  if (finalComplianceMiss) {
+    fail("这次碰到合规红线：" + finalComplianceMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
   }
   if (voice && budget?.mode === "duration" && best.plan.voice && best.plan.voice.fit !== "ok" && !wantsDirectSourceScript(desk)) {
     const seconds = best.plan.voice.seconds;

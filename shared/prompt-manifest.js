@@ -2,7 +2,7 @@ import { contentHash } from "./knowledge-eval.js";
 
 /** 生成提示词里已经编译进去的规则。检索跳过这些卡片前，必须核对版本和内容哈希。 */
 export const PROMPT_MANIFEST = {
-  promptVersion: "generate-v15",
+  promptVersion: "generate-v16",
   injectedRules: [],
 };
 

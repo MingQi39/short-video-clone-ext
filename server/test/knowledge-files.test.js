@@ -15,6 +15,7 @@ describe("knowledge files", () => {
       input: { category: "零食", name: "饼干", sellingPoint: "酥" },
     });
     assert.ok(generated.selected.some((card) => card.title === "画面脚本和展示文案"));
+    assert.ok(generated.selected.some((card) => card.id === "ad-compliance"));
     assert.ok(generated.selected.some((card) => card.title === "零食桌拍"));
     assert.ok(generated.selected.some((card) => card.title === "桌拍顺序"));
     assert.equal(generated.selected.some((card) => card.title === "自然流三件套"), false);
