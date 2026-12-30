@@ -50,6 +50,30 @@ describe("发布信息可以按要求重新生成", () => {
     assert.equal(next.beats.length, 2);
   });
 
+  it("产品名改过之后，按最新产品名写，不把删掉的旧叫法写回去", async () => {
+    const calls = [];
+    await createDeskPublish({
+      plan: {
+        ...existing,
+        name: "亚玲佤味鸡脚",
+        postTitle: "牛皮杂烩",
+        brief: "鸡脚加牛皮杂烩。",
+        voice: { text: "这一罐是鸡脚加牛皮杂烩。" },
+      },
+      complete: async (messages) => {
+        calls.push(messages);
+        return `## 发布
+标题：佤味鸡脚
+简介：这是亚玲佤味鸡脚。
+话题：鸡脚 零食`;
+      },
+    });
+    const prompt = calls[0].map((item) => item.content).join("\n");
+    assert.match(prompt, /当前产品名是用户确认的最新标题：亚玲佤味鸡脚/);
+    assert.match(prompt, /都按这个最新产品名来写/);
+    assert.match(prompt, /旧叫法，不要再写回去/);
+  });
+
   it("没有写要求时也可以重写发布信息，不沿用上一版标题", async () => {
     const calls = [];
     await createDeskPublish({

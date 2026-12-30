@@ -545,7 +545,9 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
 
   async function regeneratePart(kind, extraPrompt) {
     if (busy) return;
-    const base = viewVersion ? versionAsPage(plan, viewVersion) : plan;
+    const viewed = viewVersion ? versionAsPage(plan, viewVersion) : plan;
+    const latestName = String(plan?.name || viewed.name || "").trim();
+    const base = latestName ? { ...viewed, name: latestName } : viewed;
     setBusy(true);
     setNote("");
     try {

@@ -1595,17 +1595,26 @@ function publishMiss(plan) {
   return "";
 }
 
+function latestProductTitleRule(desk) {
+  return `当前产品名是用户确认的最新标题：${desk.name}
+标题、简介、话题都按这个最新产品名来写。旧的发布标题、简介、配音或脚本里如果还有和这个产品名对不上的旧叫法，不要再写回去。`;
+}
+
 function publishRewriteNote(desk, plan) {
   const extra = String(desk.extraPrompt || "").trim();
   const hasPublish = Boolean(String(plan?.postTitle || "").trim() || String(plan?.brief || "").trim() || String(plan?.topics || "").trim());
+  const titleRule = latestProductTitleRule(desk);
   if (extra) {
     return `这次只改发布信息。用户写了要求：${extra}
-只改要求里说到的地方。没提到的标题、简介和话题尽量保留。不要改分镜、配音、全程文案或封面。`;
+只改要求里说到的地方。没提到的标题、简介和话题尽量保留。不要改分镜、配音、全程文案或封面。
+${titleRule}`;
   }
   if (hasPublish) {
-    return "这次重新写发布信息。不要沿用上一版的标题、简介和话题说法。不要改分镜、配音、全程文案或封面。";
+    return `这次重新写发布信息。不要沿用上一版的标题、简介和话题说法。不要改分镜、配音、全程文案或封面。
+${titleRule}`;
   }
-  return "只补发布信息，不要改这些内容。";
+  return `只补发布信息，不要改这些内容。
+${titleRule}`;
 }
 
 function publishOnlyMessages(desk, plan) {
