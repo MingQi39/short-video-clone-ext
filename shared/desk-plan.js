@@ -894,7 +894,7 @@ function placementFacts(text, priceOnly = false) {
 }
 
 function factSpoken(text, fact) {
-  const got = plainSpoken(text);
+  const got = plainSpoken(stripVoiceColor(text));
   const want = String(fact || "");
   if (!want) return true;
   if (/^[A-Z0-9]+$/.test(want)) return got.toUpperCase().includes(want);
@@ -987,11 +987,20 @@ function sourceSpokenScript(desk) {
     .trim();
 }
 
+function voiceHasColors(text) {
+  const src = String(text || "");
+  return /\{黄\}/.test(src) && /\{红\}/.test(src);
+}
+
+function voiceColorMiss(text) {
+  return voiceHasColors(text) ? "" : "配音还没有标上黄字和红字。";
+}
+
 function markDeskVoiceColors(text, desk) {
   let out = stripVoiceColor(String(text || ""));
   const yellow = [];
   const red = [];
-  for (const match of out.match(/满满一?[罐包盒瓶][^，。！？～]{0,6}|[一二三四五六七八九十两\d]+斤/g) || []) yellow.push(match);
+  for (const match of out.match(/满满一?[罐包盒瓶][^，。！？～]{0,6}|[一二三四五六七八九十两\d]+(?:盒|瓶|罐|包|袋|毫升|ml|斤|克)/gi) || []) yellow.push(match);
   for (const part of String(desk?.sellingPoint || "").split(/[，,。；;、]/)) {
     const word = part.trim();
     if (word.length >= 2 && word.length <= 8 && out.includes(word)) yellow.push(word);
@@ -1001,6 +1010,7 @@ function markDeskVoiceColors(text, desk) {
     if (word === "干香干香" || word === "贴骨头特别紧" || word === "只有0次和无数次") red.push(word);
     else yellow.push(word);
   }
+  for (const match of out.match(/不是[^，。！？～]{1,12}|干净得[^，。！？～]{0,8}/g) || []) red.push(match);
   const paint = (phrase, color) => {
     if (!phrase || out.includes(`{${color}}${phrase}{/${color}}`)) return;
     const at = out.indexOf(phrase);
@@ -1009,12 +1019,27 @@ function markDeskVoiceColors(text, desk) {
   };
   for (const phrase of [...new Set(yellow)].sort((a, b) => b.length - a.length).slice(0, 4)) paint(phrase, "黄");
   for (const phrase of [...new Set(red)].sort((a, b) => b.length - a.length).slice(0, 3)) paint(phrase, "红");
-  if (!/\{黄\}/.test(out) || !/\{红\}/.test(out)) {
-    const plain = stripVoiceColor(out);
-    if (!/\{黄\}/.test(out) && plain.length >= 2) paint(plain.slice(0, 2), "黄");
-    if (!/\{红\}/.test(out) && plain.length >= 4) paint(plain.slice(2, 4), "红");
-  }
   return out;
+}
+
+function restoreVoiceColors(plan, prev) {
+  if (!plan?.voice || !prev?.voice) return false;
+  if (voiceHasColors(plan.voice.text)) return false;
+  if (!voiceHasColors(prev.voice.text)) return false;
+  if (stripVoiceColor(plan.voice.text) !== stripVoiceColor(prev.voice.text)) return false;
+  plan.voice.text = prev.voice.text;
+  plan.voice.chars = countVoiceChars(plan.voice.text);
+  syncBeatSpoken(plan);
+  return true;
+}
+
+function ensureVoiceColors(plan, desk) {
+  if (!plan?.voice || desk?.form !== "voice") return false;
+  if (voiceHasColors(plan.voice.text)) return false;
+  plan.voice.text = markDeskVoiceColors(plan.voice.text, desk);
+  plan.voice.chars = countVoiceChars(plan.voice.text);
+  syncBeatSpoken(plan);
+  return true;
 }
 
 /** 「配料是鸡爪和干辣椒，这个放在前面说」。 */
@@ -1219,7 +1244,7 @@ export function writingRequestChecked(desk) {
 /** 用户写了开头、逗号或先后顺序时，结果有没有照做。没写这类要求就返回空。 */
 export function writingRequestMiss(desk, voiceText) {
   const note = userWritingRequest(desk);
-  const text = String(voiceText || "").trim();
+  const text = stripVoiceColor(String(voiceText || "")).trim();
   if (!note || !text) return "";
   const first = firstSpokenSentence(text);
   if (/不要有逗号|不要逗号|就一句/.test(note) && /[，,]/.test(first)) {
@@ -1498,9 +1523,114 @@ function coverRewriteNote(desk, plan) {
   return "只补封面，不要改这些内容。";
 }
 
+const OVERLAP_FILLER = /[的了着过地得这那就也都很真挺啊呀吧呢嘛哦啦哈]/g;
+
+function overlapChars(value) {
+  return String(value || "").toLowerCase().replace(/[^\p{Script=Han}\p{L}\p{N}]/gu, "");
+}
+
+/** 去掉和产品名相同的部分，两边都提到产品名不算重复。 */
+function withoutProductName(text, name) {
+  const product = overlapChars(name);
+  // 很长的商品标题里常带着卖点，不能整段排除。
+  if (product.length < 2 || product.length > 12) return text;
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    let len = 0;
+    while (i + len < text.length && product.includes(text.slice(i, i + len + 1))) len += 1;
+    if (len >= 2) {
+      i += len;
+    } else {
+      out += text[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+function overlapCore(value, name) {
+  return Array.from(withoutProductName(overlapChars(value), name).replace(OVERLAP_FILLER, ""));
+}
+
+function overlapClauses(value, name) {
+  return String(value || "")
+    .split(/[，,。！!？?；;、：:\s～~…|｜/]+/)
+    .map((part) => ({ part: part.trim(), core: overlapCore(part, name) }))
+    .filter((item) => item.core.length >= 2);
+}
+
+/** 按顺序相同的字数，以及连续相同的最长一段。 */
+function sharedChars(a, b) {
+  let prev = new Array(b.length + 1).fill(0);
+  let run = new Array(b.length + 1).fill(0);
+  let longest = 0;
+  for (let i = 1; i <= a.length; i += 1) {
+    const row = new Array(b.length + 1).fill(0);
+    const nextRun = new Array(b.length + 1).fill(0);
+    for (let j = 1; j <= b.length; j += 1) {
+      if (a[i - 1] === b[j - 1]) {
+        row[j] = prev[j - 1] + 1;
+        nextRun[j] = run[j - 1] + 1;
+        longest = Math.max(longest, nextRun[j]);
+      } else {
+        row[j] = Math.max(prev[j], row[j - 1]);
+      }
+    }
+    prev = row;
+    run = nextRun;
+  }
+  return { ordered: prev[b.length], longest };
+}
+
+function sameAngle(a, b) {
+  if (a.length < 3 || b.length < 3) return a.length >= 2 && a.join("") === b.join("");
+  const { ordered, longest } = sharedChars(a, b);
+  if (longest >= 4) return true;
+  const shorter = Math.min(a.length, b.length);
+  if (Math.max(a.length, b.length) > shorter * 3) return false;
+  if (ordered >= 3 && ordered / shorter >= 0.75) return true;
+  // 前后调换了顺序的同一句话。
+  const setA = new Set(a);
+  const setB = new Set(b);
+  const common = [...setA].filter((ch) => setB.has(ch)).length;
+  return common >= 4 && common / Math.max(setA.size, setB.size) >= 0.75;
+}
+
+function repeatedHookPart(hook, other, name) {
+  const whole = overlapCore(hook, name);
+  const target = overlapCore(other, name);
+  if (!whole.length || !target.length) return "";
+  const others = overlapClauses(other, name);
+  for (const clause of overlapClauses(hook, name)) {
+    if (others.some((item) => sameAngle(clause.core, item.core))) return clause.part;
+  }
+  return sharedChars(whole, target).longest >= 4 ? String(hook).trim() : "";
+}
+
+function publishOverlaps(desk, plan) {
+  const hook = String(plan?.cover?.hook || "").trim();
+  if (!hook) return [];
+  const out = [];
+  const title = repeatedHookPart(hook, plan?.postTitle, desk?.name);
+  if (title) out.push({ key: "postTitle", text: `发布标题和封面大字「${title}」重复了` });
+  const brief = repeatedHookPart(hook, plan?.brief, desk?.name);
+  if (brief) out.push({ key: "brief", text: `发布简介和封面大字「${brief}」重复了` });
+  return out;
+}
+
+/** 发布标题或简介照搬、改写了封面大字时，返回哪里重复。 */
+export function publishOverlapMiss(desk, plan) {
+  return publishOverlaps(desk, plan).map((item) => item.text).join("；");
+}
+
 function coverOnlyMessages(desk, plan) {
   const { beats, current } = partPlanScript(desk, plan);
   const hasCover = Boolean(String(plan?.cover?.hook || "").trim() || String(plan?.cover?.shot || "").trim());
+  const hasPublish = Boolean(String(plan?.postTitle || "").trim() || String(plan?.brief || "").trim());
+  const apart = hasPublish
+    ? `\n封面大字要和下面已有的发布标题、简介错开，换一个角度写购买理由，不要照搬，也不要只改一两个字。产品名可以照常用。${desk.extraPrompt ? "用户这次的要求优先。" : ""}`
+    : "";
   return [
     {
       role: "system",
@@ -1511,13 +1641,13 @@ function coverOnlyMessages(desk, plan) {
       content: `${sharedFacts(desk)}
 
 下面是已经写好的脚本。${coverRewriteNote(desk, plan)}
-${coverRule()}
+${coverRule()}${apart}
 
 ## 画面
 ${beats}
 
 ${current}
-${hasCover ? `\n${posterTail(plan)}\n` : ""}
+${hasCover ? `\n${posterTail(plan)}\n` : ""}${hasPublish ? `\n${publishTail(plan)}\n` : ""}
 输出格式必须是：
 ${coverFormat()}`,
     },
@@ -1538,6 +1668,7 @@ export async function createDeskCover({ complete, plan, extraPrompt } = {}) {
   const desk = coverDeskFromPlan({ ...plan, extraPrompt: extraPrompt ?? plan.extraPrompt });
   const messages = coverOnlyMessages(desk, plan);
   let lastMiss = "封面还没有写完";
+  let fallback = null;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const raw = await complete(attempt === 1 ? messages : [
       messages[0],
@@ -1567,12 +1698,18 @@ export async function createDeskCover({ complete, plan, extraPrompt } = {}) {
       },
     };
     lastMiss = coverMiss(desk, next) || deskComplianceMiss(next);
-    if (!lastMiss) return next;
+    if (lastMiss) continue;
+    const overlaps = desk.extraPrompt ? 0 : publishOverlaps(desk, next).length;
+    if (!overlaps) return next;
+    if (!fallback || overlaps < fallback.overlaps) fallback = { next, overlaps };
+    lastMiss = publishOverlapMiss(desk, next) + "。大字换一个角度写";
   }
+  if (fallback) return fallback.next;
   fail("这次封面没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
 }
 
 const PUBLISH_RULE = "发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。";
+const PUBLISH_APART_RULE = "发布标题、简介要和封面大字错开，换一个角度写。封面大字用过的卖点、场景、情绪和说法，标题和简介都不要再写，也不要只换一两个字。标题从规格、配料、口感、用法、场景这些角度里另挑一个封面没用过的，简介补充封面没说到的内容。产品名可以照常用，仍然只用材料里有的事实。";
 
 function publishFormat() {
   return `## 发布
@@ -1632,6 +1769,7 @@ function publishOnlyMessages(desk, plan) {
 
 下面是已经写好的脚本。${publishRewriteNote(desk, plan)}
 ${PUBLISH_RULE}
+${PUBLISH_APART_RULE}${desk.extraPrompt ? "用户这次的要求优先。" : ""}
 
 ## 画面
 ${beats}
@@ -1666,6 +1804,7 @@ export async function createDeskPublish({ complete, plan, extraPrompt } = {}) {
   const desk = coverDeskFromPlan({ ...plan, extraPrompt: extraPrompt ?? plan.extraPrompt });
   const messages = publishOnlyMessages(desk, plan);
   let lastMiss = "发布还没有写完";
+  let fallback = null;
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     const raw = await complete(attempt === 1 ? messages : [
       messages[0],
@@ -1687,9 +1826,66 @@ export async function createDeskPublish({ complete, plan, extraPrompt } = {}) {
     }
     const next = { ...plan, ...published };
     lastMiss = publishMiss(next) || deskComplianceMiss(next);
-    if (!lastMiss) return next;
+    if (lastMiss) continue;
+    const overlaps = desk.extraPrompt ? 0 : publishOverlaps(desk, next).length;
+    if (!overlaps) return next;
+    if (!fallback || overlaps < fallback.overlaps) fallback = { next, overlaps };
+    lastMiss = publishOverlapMiss(desk, next) + "。换一个角度写";
   }
+  if (fallback) return fallback.next;
   fail("这次发布没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+}
+
+/** 整条生成完以后，发布标题或简介还在重复封面大字，就只重写重复的那一项。改不开时保留原样。 */
+async function separatePublishFromCover({ complete, desk, plan, messages }) {
+  if (/标题|简介|发布/.test(String(desk.extraPrompt || ""))) return;
+  const { beats, current } = partPlanScript(desk, plan);
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    const overlaps = publishOverlaps(desk, plan);
+    if (!overlaps.length) return;
+    const keys = overlaps.map((item) => item.key);
+    const fields = keys.map((key) => (key === "postTitle" ? "标题" : "简介")).join("和");
+    try {
+      const raw = await complete([
+        {
+          role: "system",
+          content: "你为零食和饮品桌拍写发布信息。只写标题、简介和话题，不要改分镜、配音、全程文案或封面。材料里没有的配料、功效、价格、销量不要编。不要碰合规红线。只按指定格式输出。",
+        },
+        {
+          role: "user",
+          content: withAppendix(`${sharedFacts(desk)}
+
+${overlaps.map((item) => item.text).join("；")}。只重写${fields}，其他内容照原样保留。
+${PUBLISH_RULE}
+${PUBLISH_APART_RULE}
+
+## 画面
+${beats}
+
+${current}
+
+${posterTail(plan)}
+
+${publishTail(plan)}
+
+这是第 ${attempt} 次把发布信息和封面大字错开。
+
+输出格式必须是：
+${publishFormat()}`, messages),
+        },
+      ]);
+      const published = readPublish(raw);
+      for (const key of keys) {
+        if (!published[key]) continue;
+        const next = { ...plan, [key]: published[key] };
+        if (deskComplianceMiss(next) || publishOverlaps(desk, next).some((item) => item.key === key)) continue;
+        plan[key] = published[key];
+      }
+    } catch {
+      // 这一步只是把内容错开，失败时不丢掉已经合格的脚本。
+      return;
+    }
+  }
 }
 
 function showCopyRule(desk) {
@@ -1763,7 +1959,8 @@ ${writingRequestBlock(desk)}
 
 ${writingGuideBlock(desk)}
 ${coverRule()}
-发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
+${PUBLISH_RULE}
+${PUBLISH_APART_RULE}
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作
@@ -1822,7 +2019,8 @@ ${writingRequestBlock(desk)}
 
 ${writingGuideBlock(desk)}
 ${coverRule()}
-发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。
+${PUBLISH_RULE}
+${PUBLISH_APART_RULE}
 输出格式必须是：
 ## 画面
 - 0–2秒 | 画面动作 | 这一段配音
@@ -2622,8 +2820,9 @@ function coverFixMessages(desk, messages, plan, miss, attempt) {
     {
       role: "user",
       content: withAppendix(`下面这条封面不合格，用不了。${miss}
-只改封面。画面、${voice ? "配音" : "全程文案"}、发布保持能用。
+只改封面。画面、${voice ? "配音" : "全程文案"}、发布保持能用。${voice ? "配音里的{黄}{/黄}、{红}{/红}标记留着，不要删掉。" : ""}
 ${coverRule()}
+封面大字要和下面的发布标题、简介错开，换一个角度写。
 
 产品：${desk.name}（${desk.category}）
 卖点：${desk.sellingPoint}
@@ -2765,8 +2964,9 @@ export async function createDeskPlan({ complete, ...input }) {
   const copyMiss = (p) => [showCopyCharMiss(desk, p), showEmotionMiss(desk, p)].filter(Boolean).join("。");
   const posterMiss = (p) => coverMiss(desk, p);
   const complianceMiss = (p) => deskComplianceMiss(p);
+  const colorMiss = (p) => (voice ? voiceColorMiss(p.voice?.text) : "");
   const score = (p) => ({
-    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0) + (posterMiss(p) ? 1 : 0) + (complianceMiss(p) ? 1 : 0),
+    bad: (timeProblem(p) ? 1 : 0) + (voiceOk(p) ? 0 : 1) + (punctMiss(p) ? 1 : 0) + (requestMiss(p) ? 1 : 0) + (rewriteMiss(p) ? 1 : 0) + (copyMiss(p) ? 1 : 0) + (posterMiss(p) ? 1 : 0) + (complianceMiss(p) ? 1 : 0) + (colorMiss(p) ? 1 : 0),
     time: timelineMiss(p.beats, desk.durationSec),
     voiceDist: voice && p.voice ? voiceMissDistance(p, budget) : copyMiss(p) ? Math.abs(countShowCopyChars(p.cover?.line) - (showCopyBudget(desk)?.target || 0)) : 0,
   });
@@ -2803,6 +3003,7 @@ export async function createDeskPlan({ complete, ...input }) {
       nextRaw = await complete(fix);
       next = parseDeskPlan(nextRaw, desk.form);
       applyDirectSourceScript(next, desk);
+      restoreVoiceColors(next, best.plan);
     } catch (error) {
       if (error?.code === "BAD_OUTPUT") continue;
       throw error;
@@ -2831,6 +3032,7 @@ export async function createDeskPlan({ complete, ...input }) {
     } else {
       applyVoiceBudget(best.plan, budget);
     }
+    ensureVoiceColors(best.plan, desk);
   }
   const finalProblem = timeProblem(best.plan);
   if (finalProblem) {
@@ -2879,6 +3081,7 @@ export async function createDeskPlan({ complete, ...input }) {
   }
   plan = best.plan;
   raw = best.raw;
+  await separatePublishFromCover({ complete, desk, plan, messages });
   const citationsRaw = Array.isArray(plan.citationsRaw) ? plan.citationsRaw : parseCitationsRaw(raw);
   const citations = Array.isArray(input.knowledgeCards)
     ? resolveCitations(plan.citations, input.knowledgeCards)

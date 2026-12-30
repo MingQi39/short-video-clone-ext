@@ -375,3 +375,65 @@ describe("封面出现在方案文本里", () => {
     assert.match(text, /手掰开近景/);
   });
 });
+
+describe("配音颜色标记", () => {
+  const spoken = "维纳斯黄金苹果汁，这口蜂蜜香我先尝了！到手8盒，一盒210毫升，解腻刚刚好～山东来的维纳斯黄金苹果，不是随便哪颗都行。配料就水和苹果汁，干净得没多余话！入口柔和顺滑，清甜不齁，还带一点蜂蜜香～甜里透着酸，清爽得很，喝一口就懂！小朋友孕妈妈都能放心喝，这点我挺在意。新品尝鲜价，到手8盒，没试过的真该尝尝～";
+  const colored = spoken
+    .replace("到手8盒", "到手{黄}8盒{/黄}")
+    .replace("一盒210毫升", "一盒{黄}210毫升{/黄}")
+    .replace("不是随便哪颗都行", "{红}不是随便哪颗都行{/红}")
+    .replace("干净得没多余话", "{红}干净得没多余话{/红}")
+    .replace("清爽得很", "{黄}清爽{/黄}得很")
+    .replace("这点我挺在意", "{红}这点我挺在意{/红}")
+    .replace("新品尝鲜价，到手8盒", "新品尝鲜价，{黄}到手8盒{/黄}");
+  const beats = (voice) => `## 画面
+- 0–2秒 | 手抽出一盒倒出果汁 | ${voice.slice(0, 18)}
+- 2–23秒 | 手持整箱 | ${voice.slice(18)}`;
+  const badCover = `## 封面
+画面：手扶一盒果汁停在桌面上，旁边是倒好的一杯。
+大字：甜里带酸，解腻刚刚好
+为什么：点出口味和饮用场景。`;
+  const goodCover = `## 封面
+画面：手掰开一盒果汁，果汁倒进杯中近景，果汁和杯子占满画面，包装只在桌角做背书。
+大字：甜里带酸，解腻刚刚好
+为什么：食物近景占满画面。`;
+  const publish = `## 发布
+标题：配料只有水和苹果汁
+简介：入口柔和顺滑，清甜不齁。
+话题：苹果汁 维纳斯黄金苹果`;
+  const desk = {
+    category: "饮品",
+    name: "维纳斯黄金苹果汁",
+    sellingPoint: "清爽，甜中带酸",
+    durationSec: 23,
+    form: "voice",
+  };
+
+  it("封面重写把颜色标记丢掉时，保存的配音仍要有黄字和红字", async () => {
+    const first = [beats(colored), "", "## 配音", "全文：" + colored, "", badCover, "", publish].join("\n");
+    const second = [beats(spoken), "", "## 配音", "全文：" + spoken, "", goodCover, "", publish].join("\n");
+    const calls = [];
+    const plan = await createDeskPlan({
+      ...desk,
+      complete: async (messages) => {
+        calls.push(messages);
+        return calls.length === 1 ? first : second;
+      },
+    });
+    assert.ok(calls.length >= 2);
+    assert.match(plan.voice.text, /\{黄\}/);
+    assert.match(plan.voice.text, /\{红\}/);
+    assert.equal(plan.voice.text.replace(/\{\/?[黄红]\}/g, ""), spoken);
+  });
+
+  it("模型没写颜色标记时，保存前也要补上黄字和红字", async () => {
+    const plain = [beats(spoken), "", "## 配音", "全文：" + spoken, "", goodCover, "", publish].join("\n");
+    const plan = await createDeskPlan({
+      ...desk,
+      complete: async () => plain,
+    });
+    assert.match(plan.voice.text, /\{黄\}/);
+    assert.match(plan.voice.text, /\{红\}/);
+    assert.equal(plan.voice.text.replace(/\{\/?[黄红]\}/g, ""), spoken);
+  });
+});

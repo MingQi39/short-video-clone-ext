@@ -298,7 +298,7 @@ describe("按脚本库模仿改写", () => {
     const plan = await createDeskPlan({ ...desk, complete: model });
     assert.ok(model.calls.length >= 2);
     assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
-    assert.equal(plan.voice.text, followed);
+    assert.equal(plan.voice.text.replace(/\{\/?[黄红]\}/g, ""), followed);
     const stuck = recorder([voiceOut(ignored)]);
     await assert.rejects(
       () => createDeskPlan({ ...desk, complete: stuck }),
@@ -324,7 +324,7 @@ describe("按脚本库模仿改写", () => {
     const plan = await createDeskPlan({ ...desk, complete: model });
     assert.ok(model.calls.length >= 2);
     assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
-    assert.equal(plan.voice.text, followed);
+    assert.equal(plan.voice.text.replace(/\{\/?[黄红]\}/g, ""), followed);
     const stuck = recorder([voiceOut(ignored)]);
     await assert.rejects(
       () => createDeskPlan({ ...desk, complete: stuck }),
@@ -340,7 +340,7 @@ describe("按脚本库模仿改写", () => {
     const plan = await createDeskPlan({ ...voice, extraPrompt: request, complete: model });
     assert.ok(model.calls.length >= 2);
     assert.ok(all(model.calls[1]).includes("没有按用户写的要求生成"));
-    assert.equal(plan.voice.text, followed);
+    assert.equal(plan.voice.text.replace(/\{\/?[黄红]\}/g, ""), followed);
     const stuck = recorder([voiceOut(ignored)]);
     await assert.rejects(
       () => createDeskPlan({ ...voice, extraPrompt: request, complete: stuck }),
