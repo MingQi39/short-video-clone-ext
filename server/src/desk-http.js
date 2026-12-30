@@ -1,5 +1,5 @@
 import { loadKnowledgeCards, loadUserKnowledgeCards } from "./knowledge-files.js";
-import { createDeskPlan, wantsSpokenDurationFix } from "../../shared/desk-plan.js";
+import { createDeskCover, createDeskPlan, createDeskPublish, wantsSpokenDurationFix } from "../../shared/desk-plan.js";
 import { assertRetrievableCards, retrieveKnowledge, buildKnowledgeBrief, assembleGenerationContext, compileKnowledgeRelease } from "../../shared/knowledge.js";
 import { analysesAsCards } from "../../shared/experience.js";
 import { postLessonBlock } from "../../shared/post-review.js";
@@ -123,4 +123,72 @@ async function runDeskOnce({ body, settings, complete, llmStore }) {
     }
     throw error;
   }
+}
+
+function deskPartRunner({ body, settings, complete, llmStore, pendingCache }) {
+  if (complete) return { run: complete };
+  const prefs = settings && typeof settings === "object" ? settings : {};
+  const apiBaseUrl = resolveApiBaseUrl(prefs);
+  const apiKey = String(prefs.apiKey || "").trim();
+  const model = String(prefs.model || "").trim();
+  if (!apiBaseUrl || !apiKey || !model) {
+    return {
+      error: {
+        status: 400,
+        json: { ok: false, error: "请先在设置里填好对话模型和 API Key，并同步到云端" },
+      },
+    };
+  }
+  const force = body?.force === true;
+  const cacheStore = llmStore
+    ? {
+        get: (key) => llmStore.get(key),
+        put: (key, value) => {
+          pendingCache.push([key, value]);
+        },
+      }
+    : null;
+  return {
+    run: (messages) =>
+      chatCompletions({
+        apiBaseUrl,
+        apiKey,
+        model,
+        temperature: force && !String(body?.extraPrompt || "").trim() ? 0.9 : 0.4,
+        maxTokens: 800,
+        messages,
+        cache: cacheStore ? { store: cacheStore, force } : undefined,
+      }),
+  };
+}
+
+async function runDeskPartFromBody({ body, settings, complete, llmStore, generate }) {
+  const pendingCache = [];
+  const ready = deskPartRunner({ body, settings, complete, llmStore, pendingCache });
+  if (ready.error) return ready.error;
+  try {
+    const plan = body?.plan && typeof body.plan === "object" ? body.plan : body;
+    const result = await generate({
+      complete: ready.run,
+      plan,
+      extraPrompt: body?.extraPrompt,
+    });
+    if (llmStore) {
+      for (const [key, value] of pendingCache) await llmStore.put(key, value);
+    }
+    return { status: 200, json: { ok: true, result } };
+  } catch (error) {
+    if (error?.code === "BAD_INPUT" || error?.code === "BAD_OUTPUT" || error?.code === "BAD_KNOWLEDGE") {
+      return { status: 400, json: { ok: false, error: error.message } };
+    }
+    throw error;
+  }
+}
+
+export async function runDeskCoverFromBody(args) {
+  return runDeskPartFromBody({ ...args, generate: createDeskCover });
+}
+
+export async function runDeskPublishFromBody(args) {
+  return runDeskPartFromBody({ ...args, generate: createDeskPublish });
 }

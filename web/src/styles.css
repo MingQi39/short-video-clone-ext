@@ -991,6 +991,22 @@ input.seconds {
   justify-content: space-between;
 }
 .pub-head .section-title { margin: 0; }
+.pub-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.part-revise {
+  display: grid;
+  gap: 8px;
+}
+.part-revise textarea { min-height: 64px; }
+.part-revise .secondary {
+  width: auto;
+  justify-self: start;
+  min-height: 36px;
+  padding: 0 14px;
+}
 .pub-read { display: grid; gap: 10px; margin: 0; }
 .pub-read div { display: grid; gap: 2px; }
 .pub-read dt { color: var(--muted); font-size: 12px; }
@@ -1025,6 +1041,30 @@ input.seconds {
 .plan-page .section-title { margin: 0; }
 .table td.time { width: 72px; white-space: nowrap; color: var(--muted); }
 .page-head h1 { flex: 1; min-width: 0; }
+.plan-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.plan-title h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-title.is-editing input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+.plan-title .status { flex: none; }
 
 .tabbar {
   position: fixed;

@@ -8,6 +8,7 @@ import {
   parseDeskPlan,
   planNeedsCover,
   renderDeskPlanText,
+  reviseDeskPlanCover,
 } from "../shared/desk-plan.js";
 
 const COVER = `## 封面
@@ -273,6 +274,91 @@ describe("存量脚本补封面", () => {
     });
     assert.equal(calls.length, 2);
     assert.equal(next.cover.hook, "追剧就啃这一口");
+  });
+});
+
+describe("已有封面可以按要求重新生成", () => {
+  const existing = {
+    category: "零食",
+    name: "饼干",
+    sellingPoint: "掉渣",
+    visibleFacts: "独立小包装",
+    durationSec: 15,
+    form: "show",
+    beats: [
+      { time: "0–5秒", visual: "打开包装" },
+      { time: "5–15秒", visual: "咬一口" },
+    ],
+    cover: {
+      line: "这包饼干一掰开就掉渣，咬一口还是酥的。",
+      reason: "描述这包饼干。",
+      hook: "追剧就啃这一口",
+      shot: "手掰开饼干近景，断面掉渣占满画面，包装只在边上。",
+      hookReason: "给追剧场景",
+    },
+    postTitle: "酥到掉渣",
+    brief: "自己回购的小饼干。",
+    topics: "饼干 零食",
+  };
+
+  it("重新生成封面时带上当前大字画面和用户要求，不改脚本和发布信息", async () => {
+    const calls = [];
+    const next = await createDeskCover({
+      plan: existing,
+      extraPrompt: "大字改成办公室解馋，不要写追剧",
+      complete: async (messages) => {
+        calls.push(messages);
+        return `## 封面
+画面：手指捏起饼干近景，断面掉渣占满画面，包装只在边上。办公室桌面虚化，主体偏暖偏亮。
+大字：工位饿了就拆这包
+为什么：给办公室解馋场景。`;
+      },
+    });
+    const prompt = calls[0].map((item) => item.content).join("\n");
+    assert.match(prompt, /追剧就啃这一口/);
+    assert.match(prompt, /手掰开饼干近景/);
+    assert.match(prompt, /大字改成办公室解馋，不要写追剧/);
+    assert.match(prompt, /只改封面|不要改分镜|不要改.*发布/);
+    assert.equal(next.cover.hook, "工位饿了就拆这包");
+    assert.match(next.cover.shot, /办公室/);
+    assert.equal(next.cover.line, existing.cover.line);
+    assert.equal(next.postTitle, existing.postTitle);
+    assert.equal(next.brief, existing.brief);
+    assert.equal(next.topics, existing.topics);
+    assert.equal(next.beats.length, 2);
+  });
+
+  it("没有写要求时也可以重写封面，不沿用上一版大字", async () => {
+    const calls = [];
+    await createDeskCover({
+      plan: existing,
+      complete: async (messages) => {
+        calls.push(messages);
+        return COVER;
+      },
+    });
+    const prompt = calls[0].map((item) => item.content).join("\n");
+    assert.match(prompt, /重新写封面|换一种|不要沿用/);
+    assert.match(prompt, /追剧就啃这一口/);
+  });
+
+  it("手改封面大字和画面，不另存一版", () => {
+    const plan = {
+      ...existing,
+      savedAt: "2026-12-30T00:00:00.000Z",
+      versions: [{ id: "old", cover: { hook: "旧大字", shot: "旧画面" }, savedAt: "2026-12-29T00:00:00.000Z" }],
+    };
+    const current = reviseDeskPlanCover(plan, "", { hook: "追剧就啃这一口", shot: "手掰开饼干近景，断面掉渣占满画面。" });
+    assert.equal(current.found, true);
+    assert.equal(current.plan.cover.hook, "追剧就啃这一口");
+    assert.match(current.plan.cover.shot, /手掰开饼干近景/);
+    assert.equal(current.plan.cover.line, existing.cover.line);
+    assert.equal(current.plan.versions.length, 1);
+    assert.equal(current.plan.savedAt, plan.savedAt);
+    const history = reviseDeskPlanCover(plan, "old", { hook: "旧版改大字", shot: "手拿着饼干近景，食物占满画面。" });
+    assert.equal(history.plan.cover.hook, existing.cover.hook);
+    assert.equal(history.plan.versions[0].cover.hook, "旧版改大字");
+    assert.equal(reviseDeskPlanCover(plan, "", { hook: "", shot: "手掰开近景" }).found, false);
   });
 });
 

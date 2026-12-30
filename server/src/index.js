@@ -12,7 +12,7 @@ import { tryServeWebApp } from "./web-app.js";
 import { runPickFromBody } from "./pick-http.js";
 import { runRankScanFromBody } from "./rank-http.js";
 import { runCaptionMetaFromBody } from "./caption-meta-http.js";
-import { runDeskFromBody } from "./desk-http.js";
+import { runDeskCoverFromBody, runDeskFromBody, runDeskPublishFromBody } from "./desk-http.js";
 import { runScriptAnalysis } from "./script-http.js";
 import { runVoiceStyle } from "./exemplar-http.js";
 import { runPostReview, runPostCompare } from "./post-review-http.js";
@@ -537,6 +537,31 @@ const server = http.createServer(async (req, res) => {
             requireLibrary: true,
             postLessons: payload.postLessons || [],
           },
+          settings: payload.settings || {},
+          llmStore,
+        });
+        sendJson(res, out.status, out.json);
+      } catch (error) {
+        sendJson(res, 502, { ok: false, error: String(error?.message || error) });
+      }
+      return;
+    }
+
+    if (req.method === "POST" && (pathName === "/v1/desk-cover" || pathName === "/v1/desk-publish")) {
+      const buf = await readBody(req, 256 * 1024);
+      let body;
+      try {
+        body = JSON.parse(buf.toString("utf8") || "{}");
+      } catch {
+        sendJson(res, 400, { ok: false, error: "invalid json" });
+        return;
+      }
+      const snap = await store.getSnapshot();
+      try {
+        const payload = snap.payload || {};
+        const run = pathName === "/v1/desk-cover" ? runDeskCoverFromBody : runDeskPublishFromBody;
+        const out = await run({
+          body,
           settings: payload.settings || {},
           llmStore,
         });

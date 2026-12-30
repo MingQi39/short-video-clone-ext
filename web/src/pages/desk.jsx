@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
-import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
+import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, reviseDeskPlanCover, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
@@ -543,6 +543,59 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
     }
   }
 
+  async function regeneratePart(kind, extraPrompt) {
+    if (busy) return;
+    const base = viewVersion ? versionAsPage(plan, viewVersion) : plan;
+    setBusy(true);
+    setNote("");
+    try {
+      const path = kind === "cover" ? "/v1/desk-cover" : "/v1/desk-publish";
+      const data = await client.request(path, {
+        method: "POST",
+        token: session.current.accessToken,
+        body: { plan: base, extraPrompt: String(extraPrompt || "").trim(), force: true },
+      });
+      const result = data.result || {};
+      const nextPlan = applyDeskPlanRegeneration(plan, {
+        category: base.category,
+        durationSec: base.durationSec,
+        form: base.form,
+        name: base.name,
+        sellingPoint: base.sellingPoint,
+        visibleFacts: base.visibleFacts,
+        shots: base.shots,
+        extraPrompt: "",
+        beats: base.beats,
+        cover: kind === "cover" ? result.cover : base.cover,
+        voice: base.voice,
+        postTitle: kind === "publish" ? result.postTitle : base.postTitle,
+        brief: kind === "publish" ? result.brief : base.brief,
+        topics: kind === "publish" ? result.topics : base.topics,
+        compliance: base.compliance,
+        citations: base.citations,
+      });
+      await persistDeskPlan({
+        client,
+        session,
+        snapshot,
+        payload,
+        plans: Array.isArray(payload?.deskPlans) ? payload.deskPlans : [],
+        whenSnapshot,
+        setSnapshot,
+        plan: nextPlan,
+      });
+      setVersionsOpen(false);
+      setRepublishOpen(false);
+      setViewVersionId("");
+      setRegenMark(kind === "cover" ? "刚刚重新生成了封面。旧版留在生成历史里。" : "刚刚重新生成了发布信息。旧版留在生成历史里。");
+    } catch (error) {
+      setNote(error.message || (kind === "cover" ? "封面重新生成失败" : "发布信息重新生成失败"));
+      throw error;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function publishVersion(version) {
     if (busy || !version) return;
     setBusy(true);
@@ -681,6 +734,8 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
               setSnapshot={setSnapshot}
               whenSnapshot={whenSnapshot}
               notify={notify}
+              busy={busy}
+              onRegenCover={(extraPrompt) => regeneratePart("cover", extraPrompt)}
             />
             <section className="revise-box">
               <h2 className="section-title">这次要改的</h2>
@@ -731,6 +786,8 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
               setSnapshot={setSnapshot}
               whenSnapshot={whenSnapshot}
               notify={notify}
+              busy={busy}
+              onRegen={(extraPrompt) => regeneratePart("publish", extraPrompt)}
             />
           </aside>
         </div>
@@ -832,7 +889,7 @@ function versionAsPage(plan, version) {
   };
 }
 
-function PlanBody({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
+function PlanBody({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify, busy = false, onRegenCover }) {
   const voice = plan.form === "voice";
   const captions = !voice && (plan.beats || []).some((beat) => beat.caption);
   return (
@@ -875,17 +932,19 @@ function PlanBody({ plan, versionId = "", client, session, payload, snapshot, se
         </div>
         </div>
       </details>
-      {plan.cover?.hook || plan.cover?.shot ? (
-        <section className="plan-block plan-cover">
-          <div className="pub-head">
-            <h2 className="section-title">封面</h2>
-            <CopyIconButton text={[plan.cover?.hook, plan.cover?.shot].filter(Boolean).join("\n")} label="封面" notify={notify} />
-          </div>
-          {plan.cover?.hook ? <p className="cover-title">{plan.cover.hook}</p> : null}
-          {plan.cover?.shot ? <p className="cover-shot">{plan.cover.shot}</p> : null}
-          <p className="hint">按这句大字和这个画面去拍封面。食物占满，包装只做背书，人手入镜，颜色偏暖偏亮。</p>
-        </section>
-      ) : null}
+      <CoverEditor
+        plan={plan}
+        versionId={versionId}
+        client={client}
+        session={session}
+        payload={payload}
+        snapshot={snapshot}
+        setSnapshot={setSnapshot}
+        whenSnapshot={whenSnapshot}
+        notify={notify}
+        busy={busy}
+        onRegen={onRegenCover}
+      />
       {voice ? (
         <ScriptCopyEditor
           plan={plan}
@@ -1009,6 +1068,133 @@ function ScriptCopyEditor({ plan, versionId = "", client, session, payload, snap
   );
 }
 
+function PartRegenBox({ label, placeholder, busy, disabled, onRegen }) {
+  const [extraPrompt, setExtraPrompt] = useState("");
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    setExtraPrompt("");
+    setNote("");
+  }, [label]);
+  async function regen() {
+    if (busy || disabled) return;
+    setNote("");
+    try {
+      await onRegen?.(extraPrompt);
+      setExtraPrompt("");
+    } catch (error) {
+      setNote(error.message || "重新生成失败");
+    }
+  }
+  return (
+    <div className="part-revise">
+      <label className="field">
+        这次要改的
+        <textarea
+          value={extraPrompt}
+          maxLength={500}
+          placeholder={placeholder}
+          disabled={busy || disabled}
+          onChange={(event) => setExtraPrompt(event.target.value)}
+        />
+      </label>
+      <p className="hint">写在这里的话只用这一次。不写也可以直接重新生成{label}，其它内容不动。</p>
+      {note ? <p className="status">{note}</p> : null}
+      <button type="button" className="secondary" disabled={busy || disabled} onClick={regen}>
+        {busy ? "正在重新生成…" : "重新生成" + label}
+      </button>
+    </div>
+  );
+}
+
+function CoverEditor({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify, busy = false, onRegen }) {
+  const savedHook = String(plan?.cover?.hook || "");
+  const savedShot = String(plan?.cover?.shot || "");
+  const [hook, setHook] = useState(savedHook);
+  const [shot, setShot] = useState(savedShot);
+  const [saving, setSaving] = useState(false);
+  const [note, setNote] = useState("");
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    setHook(savedHook);
+    setShot(savedShot);
+    setEditing(false);
+    setNote("");
+  }, [plan?.id, versionId, savedHook, savedShot]);
+  async function save(event) {
+    event.preventDefault();
+    if (saving || busy) return;
+    const nextHook = hook.trim();
+    const nextShot = shot.trim();
+    if (!nextHook || !nextShot) {
+      setNote("封面大字和画面都要填");
+      return;
+    }
+    setSaving(true);
+    setNote("");
+    try {
+      let current = snapshot || (await whenSnapshot?.());
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
+        const existing = mergeDeskPlansByProduct(base?.deskPlans);
+        const currentPlan = findDeskPlan(existing, plan.id);
+        if (!currentPlan) throw new Error("这条脚本已经不在历史记录里");
+        const revised = reviseDeskPlanCover(currentPlan, versionId, { hook: nextHook, shot: nextShot });
+        if (!revised.found) throw new Error("这一版已经不在了");
+        const nextPlans = existing.map((item) => (String(item.id) === String(currentPlan.id) ? revised.plan : item));
+        const nextPayload = snapshotPayload(base, { deskPlans: nextPlans });
+        try {
+          const saved = await client.request("/v1/snapshot", { method: "PUT", token: session.current.accessToken, body: { revision: current?.revision, payload: nextPayload } });
+          setSnapshot({ revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload });
+          setEditing(false);
+          notify?.("已保存封面");
+          return;
+        } catch (error) {
+          if (attempt > 0 || error.status !== 409) throw error;
+          const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+          current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+        }
+      }
+    } catch (error) {
+      setNote(error.message || "没存上");
+    } finally {
+      setSaving(false);
+    }
+  }
+  return (
+    <section className="plan-block plan-cover">
+      <div className="pub-head">
+        <h2 className="section-title">封面</h2>
+        <div className="pub-head-actions">
+          <CopyIconButton text={[savedHook, savedShot].filter(Boolean).join("\n")} label="封面" notify={notify} />
+          <button type="button" className="text-btn" disabled={busy || saving} onClick={() => { setHook(savedHook); setShot(savedShot); setNote(""); setEditing((open) => !open); }}>{editing ? "收起" : "编辑"}</button>
+        </div>
+      </div>
+      {editing ? (
+        <form className="sheet copy-edit" onSubmit={save}>
+          <label className="field">大字<input value={hook} maxLength={40} onChange={(event) => setHook(event.target.value)} /></label>
+          <label className="field">画面<textarea value={shot} maxLength={300} rows={3} onChange={(event) => setShot(event.target.value)} /></label>
+          <p className="hint">这次只改这一版的封面，不会重新生成。</p>
+          {note ? <p className="status">{note}</p> : null}
+          <button type="submit" className="secondary" disabled={saving || busy}>{saving ? "保存中…" : "保存"}</button>
+        </form>
+      ) : (
+        <>
+          {savedHook ? <p className="cover-title">{savedHook}</p> : <p className="hint">还没有封面大字</p>}
+          {savedShot ? <p className="cover-shot">{savedShot}</p> : <p className="hint">还没有封面画面</p>}
+          <p className="hint">按这句大字和这个画面去拍封面。食物占满，包装只做背书，人手入镜，颜色偏暖偏亮。</p>
+        </>
+      )}
+      <PartRegenBox
+        label="封面"
+        placeholder="比如：大字改成办公室解馋，不要写追剧。"
+        busy={busy}
+        disabled={saving}
+        onRegen={onRegen}
+      />
+    </section>
+  );
+}
+
 function CopyIconButton({ text, label, notify }) {
   const value = String(text || "").trim();
   async function copy(event) {
@@ -1035,7 +1221,7 @@ function CopyIconButton({ text, label, notify }) {
   );
 }
 
-function PublishMetaEditor({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify }) {
+function PublishMetaEditor({ plan, versionId = "", client, session, payload, snapshot, setSnapshot, whenSnapshot, notify, busy: pageBusy = false, onRegen }) {
   const [postTitle, setPostTitle] = useState(String(plan?.postTitle || ""));
   const [brief, setBrief] = useState(String(plan?.brief || ""));
   const [topics, setTopics] = useState(displayTopics(plan?.topics));
@@ -1050,7 +1236,7 @@ function PublishMetaEditor({ plan, versionId = "", client, session, payload, sna
   }, [plan?.id, versionId, plan?.postTitle, plan?.brief, plan?.topics]);
   async function save(event) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || pageBusy) return;
     setBusy(true);
     setNote("");
     try {
@@ -1094,7 +1280,7 @@ function PublishMetaEditor({ plan, versionId = "", client, session, payload, sna
     <section className="pub-card">
       <div className="pub-head">
         <h2 className="section-title">发布信息</h2>
-        <button type="button" className="text-btn" onClick={() => setEditing((open) => !open)}>{editing ? "收起" : "编辑"}</button>
+        <button type="button" className="text-btn" disabled={busy || pageBusy} onClick={() => setEditing((open) => !open)}>{editing ? "收起" : "编辑"}</button>
       </div>
       {editing ? (
         <form className="sheet" onSubmit={save}>
@@ -1102,7 +1288,7 @@ function PublishMetaEditor({ plan, versionId = "", client, session, payload, sna
           <label className="field"><span className="pub-label">简介<CopyIconButton text={brief} label="简介" notify={notify} /></span><textarea value={brief} rows={3} placeholder="选填" onChange={(event) => setBrief(event.target.value)} /></label>
           <label className="field"><span className="pub-label">话题<CopyIconButton text={topics} label="话题" notify={notify} /></span><input value={topics} maxLength={200} placeholder="选填，多个用空格分开" onChange={(event) => setTopics(event.target.value)} /></label>
           {note ? <p className="status">{note}</p> : null}
-          <button type="submit" className="secondary" disabled={busy}>{busy ? "保存中…" : "保存"}</button>
+          <button type="submit" className="secondary" disabled={busy || pageBusy}>{busy ? "保存中…" : "保存"}</button>
         </form>
       ) : (
         <dl className="pub-read">
@@ -1111,6 +1297,16 @@ function PublishMetaEditor({ plan, versionId = "", client, session, payload, sna
           <div><dt><span className="pub-label">话题<CopyIconButton text={topics} label="话题" notify={notify} /></span></dt><dd>{topics || "-"}</dd></div>
         </dl>
       )}
+      <PartRegenBox
+        label="发布信息"
+        placeholder="比如：标题不要写掉渣，改成追剧场景。"
+        busy={pageBusy}
+        disabled={busy}
+        onRegen={async (extraPrompt) => {
+          await onRegen?.(extraPrompt);
+          setEditing(false);
+        }}
+      />
     </section>
   );
 }

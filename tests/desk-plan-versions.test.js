@@ -10,6 +10,7 @@ import {
   snapshotDeskPlanVersion,
   trimDeskPlans,
   reviseDeskPlanCopy,
+  renameDeskPlan,
   countVoiceChars,
 } from "../shared/desk-plan.js";
 import { snapshotPayload } from "../shared/experience.js";
@@ -185,5 +186,20 @@ describe("desk plan generation versions", () => {
     assert.equal(edited.plan.beats[0].spoken, "软糯好吃");
     assert.equal(edited.plan.versions, undefined);
     assert.equal(basePlan.voice.text, "软糯好吃真不错啊");
+  });
+
+  it("manually renames the product title without adding a version", () => {
+    const plan = {
+      ...basePlan,
+      versions: [{ id: "old", name: "旺仔牛奶糖", form: "voice", savedAt: "2026-12-19T00:00:00.000Z" }],
+    };
+    const renamed = renameDeskPlan([plan, { id: "plan-2", name: "魔芋爽" }], "plan-1", "  佤味鸡脚  ");
+    assert.equal(renamed.found, true);
+    assert.equal(renamed.plans[0].name, "佤味鸡脚");
+    assert.equal(renamed.plans[0].versions[0].name, "佤味鸡脚");
+    assert.equal(renamed.plans[0].versions.length, 1);
+    assert.equal(renamed.plans[0].voice.text, plan.voice.text);
+    assert.equal(renameDeskPlan([plan], "plan-1", "   ").found, false);
+    assert.equal(renameDeskPlan([plan, { id: "plan-2", name: "魔芋爽" }], "plan-1", "魔芋爽").found, false);
   });
 });

@@ -8,7 +8,9 @@ import { PickPage } from "./pages/pick.jsx";
 import { SettingsPage } from "./pages/settings.jsx";
 import { ReviewPage } from "./pages/review.jsx";
 import { TodayPage } from "./pages/today.jsx";
-import { findDeskPlan } from "../../shared/desk-plan.js";
+import { findDeskPlan, mergeDeskPlansByProduct, renameDeskPlan } from "../../shared/desk-plan.js";
+import { snapshotPayload } from "../../shared/experience.js";
+import { normalizeLoopItems } from "../../shared/loop.js";
 
 const TABS = [
   { id: "today", label: "今日" },
@@ -194,7 +196,19 @@ export function App() {
           {reviewsView ? (
             <button type="button" className="text-btn" onClick={() => openTab("desk")}>返回</button>
           ) : null}
-          <h1>{title}</h1>
+          {planId && openPlanItem ? (
+            <PlanTitle
+              plan={openPlanItem}
+              client={client}
+              session={sessionRef}
+              snapshot={snapshot}
+              setSnapshot={rememberSnapshot}
+              whenSnapshot={loadSnapshot}
+              notify={setToast}
+            />
+          ) : (
+            <h1>{title}</h1>
+          )}
           <div className="head-actions">
             {!detail && !scripts && tab === "knowledge" ? (
               <button type="button" className="entry-btn" onClick={() => { location.hash = "knowledge/scripts"; }}>
@@ -276,6 +290,85 @@ export function App() {
       </nav>
       {toast ? <p className="toast">{toast}</p> : null}
     </div>
+  );
+}
+
+function PlanTitle({ plan, client, session, snapshot, setSnapshot, whenSnapshot, notify }) {
+  const saved = String(plan?.name || "");
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(saved);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    setDraft(saved);
+    setEditing(false);
+    setNote("");
+  }, [plan?.id, saved]);
+  async function save(event) {
+    event.preventDefault();
+    if (busy) return;
+    const nextName = draft.trim();
+    if (!nextName) {
+      setNote("产品名不能空");
+      return;
+    }
+    setBusy(true);
+    setNote("");
+    try {
+      let current = snapshot || (await whenSnapshot?.());
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const base = current?.payload && typeof current.payload === "object" ? current.payload : {};
+        const renamed = renameDeskPlan(base.deskPlans, plan.id, nextName);
+        if (!renamed.found) throw new Error(renamed.error || "没改上");
+        const loopItems = normalizeLoopItems(base.loopItems).map((item) => (
+          item.planId && String(item.planId) === String(plan.id) ? { ...item, name: nextName } : item
+        ));
+        const nextPayload = snapshotPayload(base, {
+          deskPlans: mergeDeskPlansByProduct(renamed.plans),
+          loopItems,
+        });
+        try {
+          const savedSnap = await client.request("/v1/snapshot", {
+            method: "PUT",
+            token: session.current.accessToken,
+            body: { revision: current?.revision, payload: nextPayload },
+          });
+          setSnapshot({ revision: savedSnap.revision, updatedAt: savedSnap.updatedAt, payload: nextPayload });
+          setEditing(false);
+          notify?.("已保存标题");
+          return;
+        } catch (error) {
+          if (attempt > 0 || error.status !== 409) throw error;
+          const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+          current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+        }
+      }
+    } catch (error) {
+      setNote(error.message || "没存上");
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!editing) {
+    return (
+      <div className="plan-title">
+        <h1>{saved || "方案"}</h1>
+        <button type="button" className="text-btn" onClick={() => { setDraft(saved); setNote(""); setEditing(true); }}>编辑</button>
+      </div>
+    );
+  }
+  return (
+    <form className="plan-title is-editing" onSubmit={save}>
+      <input
+        aria-label="产品标题"
+        value={draft}
+        maxLength={40}
+        onChange={(event) => setDraft(event.target.value)}
+      />
+      <button type="submit" className="text-btn" disabled={busy}>{busy ? "保存中…" : "保存"}</button>
+      <button type="button" className="text-btn" disabled={busy} onClick={() => { setDraft(saved); setNote(""); setEditing(false); }}>取消</button>
+      {note ? <span className="status">{note}</span> : null}
+    </form>
   );
 }
 

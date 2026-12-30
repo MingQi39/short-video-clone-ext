@@ -1468,10 +1468,11 @@ function coverDeskFromPlan(plan = {}) {
     durationSec,
     form,
     visibleFacts: String(plan.visibleFacts || "").trim().slice(0, 300),
+    extraPrompt: String(plan.extraPrompt || "").trim().slice(0, 500),
   };
 }
 
-function coverOnlyMessages(desk, plan) {
+function partPlanScript(desk, plan) {
   const voice = desk.form === "voice";
   const beats = (plan.beats || [])
     .map((beat) => (voice ? `- ${beat.time} | ${beat.visual} | ${beat.spoken || ""}` : `- ${beat.time} | ${beat.visual}`))
@@ -1479,23 +1480,42 @@ function coverOnlyMessages(desk, plan) {
   const current = voice
     ? `## 配音\n全文：${plan.voice?.text || plan.voice || ""}`
     : `## 全程文案\n文案：${plan.cover?.line || ""}\n为什么：${plan.cover?.reason || ""}`;
+  return { beats, current };
+}
+
+function coverRewriteNote(desk, plan) {
+  const extra = String(desk.extraPrompt || "").trim();
+  const hasCover = Boolean(String(plan?.cover?.hook || "").trim() || String(plan?.cover?.shot || "").trim());
+  if (extra) {
+    return `这次只改封面。用户写了要求：${extra}
+只改要求里说到的地方。没提到的大字和画面尽量保留。不要改分镜、配音、全程文案或发布信息。`;
+  }
+  if (hasCover) {
+    return "这次重新写封面。不要沿用上一版的大字和画面说法，换一种购买理由和拍法。不要改分镜、配音、全程文案或发布信息。";
+  }
+  return "只补封面，不要改这些内容。";
+}
+
+function coverOnlyMessages(desk, plan) {
+  const { beats, current } = partPlanScript(desk, plan);
+  const hasCover = Boolean(String(plan?.cover?.hook || "").trim() || String(plan?.cover?.shot || "").trim());
   return [
     {
       role: "system",
-      content: "你为零食和饮品桌拍补封面。只写封面，不要改分镜、配音、全程文案或发布信息。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+      content: "你为零食和饮品桌拍写封面。只写封面，不要改分镜、配音、全程文案或发布信息。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
     },
     {
       role: "user",
       content: `${sharedFacts(desk)}
 
-下面是已经写好的脚本。只补封面，不要改这些内容。
+下面是已经写好的脚本。${coverRewriteNote(desk, plan)}
 ${coverRule()}
 
 ## 画面
 ${beats}
 
 ${current}
-
+${hasCover ? `\n${posterTail(plan)}\n` : ""}
 输出格式必须是：
 ${coverFormat()}`,
     },
@@ -1509,11 +1529,11 @@ function readCoverPoster(raw) {
   return parsePoster(block);
 }
 
-/** 给已有脚本只生成封面大字和画面。 */
-export async function createDeskCover({ complete, plan } = {}) {
+/** 给已有脚本只生成或重写封面大字和画面。 */
+export async function createDeskCover({ complete, plan, extraPrompt } = {}) {
   if (typeof complete !== "function") fail("缺少生成函数");
   if (!plan || typeof plan !== "object") fail("缺少要补封面的脚本");
-  const desk = coverDeskFromPlan(plan);
+  const desk = coverDeskFromPlan({ ...plan, extraPrompt: extraPrompt ?? plan.extraPrompt });
   const messages = coverOnlyMessages(desk, plan);
   let lastMiss = "封面还没有写完";
   for (let attempt = 1; attempt <= 3; attempt += 1) {
@@ -1548,6 +1568,117 @@ export async function createDeskCover({ complete, plan } = {}) {
     if (!lastMiss) return next;
   }
   fail("这次封面没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
+}
+
+const PUBLISH_RULE = "发布信息也要写：标题控制在10个字以内，不要加标点符号，简介两到四句口语，话题三到六个、用空格分开。没有依据就写短一点，不要编功效和销量。";
+
+function publishFormat() {
+  return `## 发布
+标题：
+简介：
+话题：`;
+}
+
+function publishTail(plan) {
+  return [
+    "## 发布",
+    "标题：" + (plan?.postTitle || ""),
+    "简介：" + (plan?.brief || ""),
+    "话题：" + (plan?.topics || ""),
+  ].join("\n");
+}
+
+function publishMiss(plan) {
+  if (!String(plan?.postTitle || "").trim()) return "发布还没有标题";
+  if (!String(plan?.brief || "").trim()) return "发布还没有简介";
+  if (!String(plan?.topics || "").trim()) return "发布还没有话题";
+  return "";
+}
+
+function publishRewriteNote(desk, plan) {
+  const extra = String(desk.extraPrompt || "").trim();
+  const hasPublish = Boolean(String(plan?.postTitle || "").trim() || String(plan?.brief || "").trim() || String(plan?.topics || "").trim());
+  if (extra) {
+    return `这次只改发布信息。用户写了要求：${extra}
+只改要求里说到的地方。没提到的标题、简介和话题尽量保留。不要改分镜、配音、全程文案或封面。`;
+  }
+  if (hasPublish) {
+    return "这次重新写发布信息。不要沿用上一版的标题、简介和话题说法。不要改分镜、配音、全程文案或封面。";
+  }
+  return "只补发布信息，不要改这些内容。";
+}
+
+function publishOnlyMessages(desk, plan) {
+  const { beats, current } = partPlanScript(desk, plan);
+  return [
+    {
+      role: "system",
+      content: "你为零食和饮品桌拍写发布信息。只写标题、简介和话题，不要改分镜、配音、全程文案或封面。材料里没有的配料、功效、价格、销量不要编。只按指定格式输出。",
+    },
+    {
+      role: "user",
+      content: `${sharedFacts(desk)}
+
+下面是已经写好的脚本。${publishRewriteNote(desk, plan)}
+${PUBLISH_RULE}
+
+## 画面
+${beats}
+
+${current}
+
+${posterTail(plan)}
+
+${publishTail(plan)}
+
+输出格式必须是：
+${publishFormat()}`,
+    },
+  ];
+}
+
+function readPublish(raw) {
+  const text = String(raw || "").trim();
+  if (!text) fail("没有生成结果", "BAD_OUTPUT");
+  const block = section(text, "发布") || text;
+  return {
+    postTitle: normalizeGeneratedPostTitle(block.match(/标题[ \t]*[:：][ \t]*([^\n]*)/)?.[1] || ""),
+    brief: (block.match(/简介\s*[:：]\s*([\s\S]*?)(?=\n话题\s*[:：]|$)/)?.[1] || "").trim().slice(0, 500),
+    topics: (block.match(/话题\s*[:：]\s*(.+)/)?.[1] || "").trim().slice(0, 200),
+  };
+}
+
+/** 给已有脚本只生成或重写标题、简介和话题。 */
+export async function createDeskPublish({ complete, plan, extraPrompt } = {}) {
+  if (typeof complete !== "function") fail("缺少生成函数");
+  if (!plan || typeof plan !== "object") fail("缺少要补发布信息的脚本");
+  const desk = coverDeskFromPlan({ ...plan, extraPrompt: extraPrompt ?? plan.extraPrompt });
+  const messages = publishOnlyMessages(desk, plan);
+  let lastMiss = "发布还没有写完";
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const raw = await complete(attempt === 1 ? messages : [
+      messages[0],
+      {
+        role: "user",
+        content: `${messages[1].content}
+
+上一次发布不合格：${lastMiss}
+再写一次，只输出发布信息。`,
+      },
+    ]);
+    let published;
+    try {
+      published = readPublish(raw);
+    } catch (error) {
+      if (error?.code !== "BAD_OUTPUT") throw error;
+      lastMiss = error.message || "没有解析出发布信息";
+      continue;
+    }
+    const next = { ...plan, ...published };
+    lastMiss = publishMiss(next);
+    if (!lastMiss) return next;
+  }
+  fail("这次发布没有写完：" + lastMiss + "。这次没有保存，请再点一次生成。", "BAD_OUTPUT");
 }
 
 function showCopyRule(desk) {
@@ -3185,6 +3316,63 @@ function applyCopyEdit(target, text) {
     ...target,
     cover: { ...(target.cover && typeof target.cover === "object" ? target.cover : {}), line, chars: hanCount(line) },
   };
+}
+
+function applyCoverPosterEdit(target, fields) {
+  const hook = String(fields?.hook || "").trim().slice(0, 40);
+  const shot = String(fields?.shot || "").trim().slice(0, 300);
+  if (!hook || !shot) return null;
+  return {
+    ...target,
+    cover: {
+      ...(target.cover && typeof target.cover === "object" ? target.cover : {}),
+      hook,
+      shot,
+    },
+  };
+}
+
+/** 手动改产品标题。当前版和历史版一起改，不重新生成，也不另存一版。 */
+export function renameDeskPlan(plans, planId, name) {
+  const nextName = String(name || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  const list = mergeDeskPlansByProduct(plans);
+  if (!nextName) return { plans: list, found: false, error: "产品名不能空" };
+  const current = findDeskPlan(list, planId);
+  if (!current) return { plans: list, found: false, error: "这条脚本已经不在历史记录里" };
+  const clash = list.find((item) => String(item.id) !== String(current.id) && productNameKey(item.name) === productNameKey(nextName));
+  if (clash) return { plans: list, found: false, error: "已经有同名产品" };
+  return {
+    found: true,
+    plans: list.map((item) => {
+      if (String(item.id) !== String(current.id)) return item;
+      return {
+        ...item,
+        name: nextName,
+        versions: Array.isArray(item.versions) ? item.versions.map((version) => ({ ...version, name: nextName })) : item.versions,
+      };
+    }),
+  };
+}
+
+/** 在正在看的这一版上直接改封面大字和画面，不重新生成，也不另存一版。 */
+export function reviseDeskPlanCover(plan, versionId, fields) {
+  if (!plan || typeof plan !== "object") return { plan, found: false };
+  const key = String(versionId ?? "");
+  if (!key) {
+    const next = applyCoverPosterEdit(plan, fields);
+    return next ? { plan: next, found: true } : { plan, found: false };
+  }
+  const versions = deskPlanVersions(plan);
+  if (!versions.some((item) => String(item.id) === key)) return { plan, found: false };
+  let found = false;
+  const nextVersions = versions.map((item) => {
+    if (String(item.id) !== key) return item;
+    const next = applyCoverPosterEdit(item, fields);
+    if (!next) return item;
+    found = true;
+    return next;
+  });
+  return found ? { plan: { ...plan, versions: nextVersions }, found: true } : { plan, found: false };
 }
 
 /** 在正在看的这一版上直接改文案并保存，不重新生成，也不另存一版。 */

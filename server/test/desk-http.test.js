@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { runDeskFromBody } from "../src/desk-http.js";
+import { runDeskCoverFromBody, runDeskFromBody, runDeskPublishFromBody } from "../src/desk-http.js";
 import { countVoiceChars, estimateVoiceSeconds } from "../../shared/desk-plan.js";
 
 function memoryStore() {
@@ -117,5 +117,57 @@ describe("脚本生成失败不锁死下一次", () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+const existingPlan = {
+  category: "零食",
+  name: "饼干",
+  sellingPoint: "掉渣",
+  visibleFacts: "独立小包装",
+  durationSec: 15,
+  form: "show",
+  beats: [
+    { time: "0–5秒", visual: "打开包装" },
+    { time: "5–15秒", visual: "咬一口" },
+  ],
+  cover: {
+    line: "这包饼干一掰开就掉渣，咬一口还是酥的。",
+    hook: "追剧就啃这一口",
+    shot: "手掰开饼干近景，断面掉渣占满画面，包装只在边上。",
+  },
+  postTitle: "酥到掉渣",
+  brief: "自己回购的小饼干。",
+  topics: "饼干 零食",
+};
+
+describe("只重生成封面或发布信息", () => {
+  it("按用户要求重生成封面，不改脚本", async () => {
+    const out = await runDeskCoverFromBody({
+      body: { plan: existingPlan, extraPrompt: "大字改成办公室解馋" },
+      settings,
+      complete: async () => `## 封面
+画面：手指捏起饼干近景，断面掉渣占满画面，包装只在边上。办公室桌面虚化。
+大字：工位饿了就拆这包
+为什么：给办公室场景。`,
+    });
+    assert.equal(out.status, 200);
+    assert.equal(out.json.result.cover.hook, "工位饿了就拆这包");
+    assert.equal(out.json.result.cover.line, existingPlan.cover.line);
+    assert.equal(out.json.result.postTitle, existingPlan.postTitle);
+  });
+
+  it("按用户要求重生成发布信息，不改封面", async () => {
+    const out = await runDeskPublishFromBody({
+      body: { plan: existingPlan, extraPrompt: "标题改成追剧场景" },
+      settings,
+      complete: async () => `## 发布
+标题：追剧就啃它
+简介：这包饼干一掰开就掉渣。追剧正好。
+话题：饼干 零食 追剧`,
+    });
+    assert.equal(out.status, 200);
+    assert.equal(out.json.result.postTitle, "追剧就啃它");
+    assert.equal(out.json.result.cover.hook, existingPlan.cover.hook);
   });
 });
