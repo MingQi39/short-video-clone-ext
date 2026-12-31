@@ -1,0 +1,19 @@
+---
+description: 本项目改完后跳过浏览器验证，直接提交、推送并部署
+alwaysApply: true
+---
+
+# 改完直接提交部署
+
+用户已长期授权：本项目的修改完成后，默认跳过浏览器验证，直接提交、推送并部署，无需再次询问。本规则在本项目内优先于「改动后必须做浏览器验证」「提交、推送、部署前先询问」等通用规则。用户当次另有要求时，以当次要求为准。
+
+1. **跳过浏览器验证**：不启动本地预览服务，不打开浏览器或页面测试，不搭临时预览页。照常运行相关的单元测试（`npm test`，改了服务端再跑 `npm test --prefix server`）；本次改动导致测试失败时先修好。
+2. **提交**：只提交本次改动的文件，提交信息沿用 `feat: ...`、`fix: ...` 这类中文格式。
+3. **推送**：`GIT_TERMINAL_PROMPT=0 git -c http.version=HTTP/1.1 push origin HEAD`。推送失败不阻塞部署，在回复里说明。
+4. **部署**：改动涉及 `web/`、`server/`、`shared/`、`knowledge/` 或根目录 `package.json` 时，在 `main` 分支的仓库根目录执行下面的命令（需要关闭沙箱，并过滤输出里的密钥和密码）。部署脚本会上传整个工作区，如果工作区里有别人未完成的改动，先问用户。
+
+```bash
+set -o pipefail; ./server/deploy-remote.sh 2>&1 | grep --line-buffered -Ev 'SYNC_TOKEN|ENCRYPTION_KEY|账号登录|JWT_SECRET|PASSWORD'
+```
+
+5. **回复**：说明改了什么、提交号、推送和部署结果，并附上线上地址 https://hot.houmq.cn/。
