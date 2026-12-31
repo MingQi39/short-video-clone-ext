@@ -3530,6 +3530,60 @@ export function preferredDeskPlanOpenVersionId(plan) {
   return candidates[0].id;
 }
 
+function publishedVersionKey(planId, versionId) {
+  return String(planId) + ":" + String(versionId);
+}
+
+/**
+ * 一条产品做发布后分析时默认用哪一版：最近生成的已发布版本。
+ * 返回值对应 publishedDeskPlans 里的 id；一版都没发布时返回空字符串。
+ */
+export function deskPlanReviewTargetId(plan) {
+  if (!plan || typeof plan !== "object" || plan.id == null || plan.id === "") return "";
+  const versionId = preferredDeskPlanOpenVersionId(plan);
+  if (versionId) return publishedVersionKey(plan.id, versionId);
+  return isDeskPlanPublished(plan) ? String(plan.id) : "";
+}
+
+/** 带着产品 id 进发布后分析时，换成这个产品已发布的那一版。已经指定某一版或找不到时原样返回。 */
+export function resolveDeskPlanReviewId(plans, id) {
+  const key = String(id ?? "");
+  if (!key) return "";
+  return deskPlanReviewTargetId(findDeskPlan(plans, key)) || key;
+}
+
+function reviewScriptOf(item) {
+  return String(item?.voice?.text || (item?.beats || []).map((beat) => beat?.spoken || beat?.caption || "").join("")).trim().slice(0, 4000);
+}
+
+/**
+ * 找这一版已有的复盘。
+ * 一版在「当前」和「历史」之间挪动后 id 会变，所以再按同一产品、同一份脚本认回旧记录。
+ */
+export function findDeskPlanReview(reviews, plans, id) {
+  const key = String(id ?? "");
+  const list = Array.isArray(reviews) ? reviews : [];
+  if (!key || !list.length) return null;
+  const direct = list.find((item) => item?.planId === key);
+  if (direct) return direct;
+  const published = publishedDeskPlans(plans);
+  const target = published.find((item) => String(item.id) === key);
+  if (!target) return null;
+  const product = mergeDeskPlansByProduct(plans).find((plan) => key === String(plan.id) || key.startsWith(publishedVersionKey(plan.id, "")));
+  if (!product) return null;
+  const live = new Set(published.map((item) => String(item.id)));
+  const productIds = [String(product.id), ...(product.formerIds || [])];
+  const script = reviewScriptOf(target);
+  const beats = JSON.stringify(target.beats || []);
+  return list.find((item) => {
+    const old = String(item?.planId || "");
+    if (!old || live.has(old)) return false;
+    if (!productIds.some((pid) => old === pid || old.startsWith(publishedVersionKey(pid, "")))) return false;
+    if (script) return String(item.script || "") === script;
+    return beats !== "[]" && JSON.stringify(item.beats || []) === beats;
+  }) || null;
+}
+
 /** 之后上传截图时，从这里读已发布的脚本。一个产品里发布了几版，就各算一条。 */
 export function publishedDeskPlans(plans) {
   const out = [];
@@ -3539,7 +3593,7 @@ export function publishedDeskPlans(plans) {
       if (version.published !== true) continue;
       out.push({
         ...deskPlanVersionAsPlan(plan, version),
-        id: String(plan.id) + ":" + String(version.id),
+        id: publishedVersionKey(plan.id, version.id),
         name: plan.name,
         published: true,
         publishedAt: version.publishedAt || version.savedAt || "",

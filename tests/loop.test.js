@@ -139,4 +139,12 @@ describe("loop review", () => {
     const next = dailyBoard(items, { today: "2026-12-29" });
     assert.equal(next.groups.amplify.length, 1);
   });
+
+  it("attaches a review of an older published version by product plan id", () => {
+    const items = upsertLoopItem([], { id: "lp1", name: "候选名", category: "零食", status: "testing", planId: "p1" });
+    const next = attachReviewToLoop(items, { id: "rv1", planId: "p1:v1", productName: "改过的名", category: "零食" });
+    assert.equal(next[0].reviewId, "rv1");
+    const other = attachReviewToLoop(items, { id: "rv2", planId: "p10:v1", productName: "别的", category: "零食" });
+    assert.equal(other[0].reviewId || "", "");
+  });
 });

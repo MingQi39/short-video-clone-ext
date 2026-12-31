@@ -348,11 +348,17 @@ export function applyDecision(item, decision, reason = "") {
   );
 }
 
+/** 历史版本的复盘记的是「产品 id:版本 id」，也算这个产品。 */
+export function loopPlanMatches(loopPlanId, reviewPlanId) {
+  if (!loopPlanId || !reviewPlanId) return false;
+  return loopPlanId === reviewPlanId || String(reviewPlanId).startsWith(loopPlanId + ":");
+}
+
 export function attachReviewToLoop(list, review) {
   const items = normalizeLoopItems(list);
   if (!review || typeof review !== "object") return items;
   const hit =
-    items.find((item) => review.planId && item.planId === review.planId) ||
+    items.find((item) => loopPlanMatches(item.planId, review.planId)) ||
     findLoopItemByName(items, review.productName, review.category);
   if (!hit) return items;
   return upsertLoopItem(items, {

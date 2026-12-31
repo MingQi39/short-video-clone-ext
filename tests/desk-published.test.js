@@ -1,9 +1,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyDeskPlanRegeneration,
+  deskPlanReviewTargetId,
+  findDeskPlanReview,
+  removeCurrentDeskPlanVersion,
   isDeskPlanPublished,
+  mergeDeskPlansByProduct,
   preferredDeskPlanOpenVersionId,
   publishedDeskPlans,
+  resolveDeskPlanReviewId,
   setDeskPlanPublished,
   trimDeskPlans,
 } from "../shared/desk-plan.js";
@@ -61,6 +67,49 @@ describe("desk plan published mark", () => {
     assert.equal(preferredDeskPlanOpenVersionId(plan), "published-new");
     assert.equal(preferredDeskPlanOpenVersionId({ ...plan, published: true, publishedAt: "2026-12-25T05:00:00.000Z" }), "");
     assert.equal(preferredDeskPlanOpenVersionId({ ...old, versions: [{ id: "draft", savedAt: "2026-12-24T04:00:00.000Z" }] }), "");
+  });
+
+  it("points post-publish review at an older published version", () => {
+    const first = { ...old, savedAt: "2026-12-25T04:00:00.000Z", published: true, postTitle: "已发布标题" };
+    assert.equal(deskPlanReviewTargetId(first), "a");
+    const [plan] = mergeDeskPlansByProduct([
+      applyDeskPlanRegeneration(first, { postTitle: "草稿标题" }, "2026-12-26T04:00:00.000Z"),
+    ]);
+    const target = deskPlanReviewTargetId(plan);
+    assert.equal(target, "a:" + plan.versions[0].id);
+    const listed = publishedDeskPlans([plan]).find((item) => item.id === target);
+    assert.equal(listed.postTitle, "已发布标题");
+    assert.equal(resolveDeskPlanReviewId([plan], "a"), target);
+    assert.equal(resolveDeskPlanReviewId([{ ...plan, formerIds: ["legacy"] }], "legacy"), target);
+    assert.equal(resolveDeskPlanReviewId([plan], target), target);
+  });
+
+  it("finds an earlier review after the version moves in or out of history", () => {
+    const first = { ...old, savedAt: "2026-12-25T04:00:00.000Z", published: true, voice: { text: "第一版口播" } };
+    const reviews = [{ id: "rv1", planId: "a", script: "第一版口播" }];
+    assert.equal(findDeskPlanReview(reviews, [first], "a").id, "rv1");
+    const [plan] = mergeDeskPlansByProduct([
+      applyDeskPlanRegeneration(first, { voice: { text: "第二版口播" } }, "2026-12-26T04:00:00.000Z"),
+    ]);
+    const target = deskPlanReviewTargetId(plan);
+    assert.equal(findDeskPlanReview(reviews, [plan], target).id, "rv1");
+    assert.equal(findDeskPlanReview([{ ...reviews[0], script: "别的口播" }], [plan], target), null);
+    assert.equal(findDeskPlanReview([{ ...reviews[0], planId: "b" }], [plan], target), null);
+    const moved = [{ id: "rv2", planId: target, script: "第一版口播" }];
+    const { plan: restored } = removeCurrentDeskPlanVersion(plan);
+    assert.equal(findDeskPlanReview(moved, [restored], "a").id, "rv2");
+    // 当前版仍是已发布时，它自己的复盘不会被内容相同的历史版认走。
+    const same = { ...plan, published: true, voice: first.voice };
+    assert.equal(findDeskPlanReview(reviews, [same], target), null);
+  });
+
+  it("has no review target when nothing is published", () => {
+    assert.equal(deskPlanReviewTargetId(null), "");
+    assert.equal(deskPlanReviewTargetId(old), "");
+    assert.equal(deskPlanReviewTargetId({ ...old, versions: [{ id: "v1", published: false }] }), "");
+    assert.equal(resolveDeskPlanReviewId([old], "a"), "a");
+    assert.equal(resolveDeskPlanReviewId([old], "missing"), "missing");
+    assert.equal(resolveDeskPlanReviewId([old], ""), "");
   });
 
   it("survives a snapshot rewrite that changes other fields", () => {

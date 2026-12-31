@@ -2,15 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
 import { scriptFromCaptionFile, snapshotPayload } from "../../../shared/experience.js";
 import {
-  findReviewForPlan,
   mergePostLessons,
   normalizeReviewRecord,
   upsertComparison,
   upsertPostReview,
 } from "../../../shared/post-review.js";
-import { publishedDeskPlans } from "../../../shared/desk-plan.js";
+import { findDeskPlanReview, publishedDeskPlans, resolveDeskPlanReviewId } from "../../../shared/desk-plan.js";
 import { displayTopics } from "../../../shared/exemplars.js";
-import { applyDecision, attachReviewToLoop, findLoopItemByName, normalizeLoopItems, suggestDecision, upsertLoopItem } from "../../../shared/loop.js";
+import { applyDecision, attachReviewToLoop, findLoopItemByName, loopPlanMatches, normalizeLoopItems, suggestDecision, upsertLoopItem } from "../../../shared/loop.js";
 import { usePasteImages } from "../paste-image.js";
 
 function fileToDataUrl(file) {
@@ -32,22 +31,23 @@ async function readImages(fileList, max = 4) {
   return out;
 }
 
-export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapshot, notify, planId, reviewId, onOpen }) {
+export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapshot, notify, planId: requestedPlanId, reviewId, onOpen }) {
   const payload = snapshot?.payload && typeof snapshot.payload === "object" ? snapshot.payload : {};
+  const planId = resolveDeskPlanReviewId(payload.deskPlans, requestedPlanId);
   const plans = publishedDeskPlans(payload.deskPlans);
   const reviews = Array.isArray(payload.postReviews) ? payload.postReviews : [];
   const comparisons = Array.isArray(payload.postComparisons) ? payload.postComparisons : [];
   const existing = reviewId
     ? reviews.find((item) => item.id === reviewId)
     : planId
-      ? findReviewForPlan(reviews, planId)
+      ? findDeskPlanReview(reviews, payload.deskPlans, planId)
       : null;
   const allPlans = Array.isArray(payload.deskPlans) ? payload.deskPlans : [];
-  const linkedPlan = existing?.planId
-    ? allPlans.find((item) => item.id === existing.planId)
-    : planId
-      ? allPlans.find((item) => item.id === planId)
-      : null;
+  const linkedId = planId || existing?.planId;
+  // 历史版本的 id 是「产品 id:版本 id」，只在已发布列表里找得到。
+  const linkedPlan = linkedId
+    ? allPlans.find((item) => item.id === linkedId) || plans.find((item) => item.id === linkedId)
+    : null;
   const [mode, setMode] = useState(existing?.analysis ? "detail" : existing || planId ? "form" : "list");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState("");
@@ -309,12 +309,12 @@ export function ReviewPage({ client, session, snapshot, setSnapshot, whenSnapsho
           <p className="hint">成交 {existing.metrics?.dealCount ?? "未识别"} · 播放 {existing.metrics?.playCount ?? "未识别"} · 小黄车 {existing.metrics?.cartOpenCount ?? "未识别"}</p>
         </article>
         <LoopDecision
-          item={findLoopItemByName(normalizeLoopItems(payload.loopItems), existing.productName, existing.category) || normalizeLoopItems(payload.loopItems).find((row) => row.planId && row.planId === existing.planId)}
+          item={findLoopItemByName(normalizeLoopItems(payload.loopItems), existing.productName, existing.category) || normalizeLoopItems(payload.loopItems).find((row) => loopPlanMatches(row.planId, existing.planId))}
           metrics={existing.metrics}
           busy={busy}
           onDecide={async (decision) => {
             const items = normalizeLoopItems(payload.loopItems);
-            const item = findLoopItemByName(items, existing.productName, existing.category) || items.find((row) => row.planId && row.planId === existing.planId);
+            const item = findLoopItemByName(items, existing.productName, existing.category) || items.find((row) => loopPlanMatches(row.planId, existing.planId));
             if (!item) { setNote("这个品还不在候选清单里，先到今日留下它。"); return; }
             const suggested = suggestDecision(existing.metrics || {});
             setBusy(true);

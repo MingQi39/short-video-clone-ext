@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
-import { applyDeskPlanRegeneration, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, reviseDeskPlanCover, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
+import { applyDeskPlanRegeneration, deskPlanReviewTargetId, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, reviseDeskPlanCover, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
@@ -199,7 +199,7 @@ export function DeskPage({ client, session, payload, snapshot, setSnapshot, noti
                 <strong>{item.name || "未命名"}</strong>
                 <span className="hint">{productHistoryHint(item)}</span>
               </button>
-              {isDeskPlanPublished(item) ? (
+              {deskPlanReviewTargetId(item) ? (
                 <button type="button" className="secondary" onClick={() => { location.hash = "analyze-plan/" + item.id; }}>发布后分析</button>
               ) : null}
             </div>
