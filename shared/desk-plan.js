@@ -3693,6 +3693,42 @@ export function reviseDeskPlanCover(plan, versionId, fields) {
   return found ? { plan: { ...plan, versions: nextVersions }, found: true } : { plan, found: false };
 }
 
+/**
+ * 单独重新生成封面或发布信息后，直接写回正在看的这一版，不另存一版。
+ * 这一版的时间、已发布标记和其他内容都保留。
+ * savedAt 是开始生成时当前版的时间：生成期间当前版被挤进历史，就跟着写到那一版。
+ */
+export function applyDeskPartRegeneration(plan, { versionId = "", savedAt = "", kind, result } = {}) {
+  if (!plan || typeof plan !== "object") return { plan, found: false };
+  let apply;
+  if (kind === "cover") {
+    const poster = result?.cover;
+    if (!applyCoverPosterEdit({}, poster)) return { plan, found: false };
+    apply = (target) => {
+      const next = applyCoverPosterEdit(target, poster);
+      return { ...next, cover: { ...next.cover, hookReason: String(poster.hookReason || "").trim() } };
+    };
+  } else if (kind === "publish") {
+    if (publishMiss(result)) return { plan, found: false };
+    apply = (target) => ({ ...target, ...publishFieldsAfterRegeneration(result, target) });
+  } else {
+    return { plan, found: false };
+  }
+  const versions = deskPlanVersions(plan);
+  let key = String(versionId ?? "");
+  if (!key && savedAt && plan.savedAt && String(plan.savedAt) !== String(savedAt)) {
+    const moved = versions.find((item) => String(item.savedAt || "") === String(savedAt));
+    if (!moved) return { plan, found: false };
+    key = String(moved.id);
+  }
+  if (!key) return { plan: apply(plan), found: true };
+  if (!versions.some((item) => String(item.id) === key)) return { plan, found: false };
+  return {
+    plan: { ...plan, versions: versions.map((item) => (String(item.id) === key ? apply(item) : item)) },
+    found: true,
+  };
+}
+
 /** 在正在看的这一版上直接改文案并保存，不重新生成，也不另存一版。 */
 export function reviseDeskPlanCopy(plan, versionId, text) {
   if (!plan || typeof plan !== "object") return { plan, found: false };

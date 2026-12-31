@@ -1,6 +1,8 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
+  applyDeskPartRegeneration,
+  applyDeskPlanRegeneration,
   buildDeskPlanMessages,
   coverMiss,
   createDeskCover,
@@ -359,6 +361,45 @@ describe("已有封面可以按要求重新生成", () => {
     assert.equal(history.plan.cover.hook, existing.cover.hook);
     assert.equal(history.plan.versions[0].cover.hook, "旧版改大字");
     assert.equal(reviseDeskPlanCover(plan, "", { hook: "", shot: "手掰开近景" }).found, false);
+  });
+
+  describe("重新生成封面或发布信息不另存一版", () => {
+    const plan = {
+      ...existing,
+      id: "p1",
+      savedAt: "2026-12-30T00:00:00.000Z",
+      published: true,
+      publishedAt: "2026-12-30T01:00:00.000Z",
+      versions: [{ ...existing, id: "old", savedAt: "2026-12-29T00:00:00.000Z", published: true }],
+    };
+    const cover = { ...existing.cover, line: "过时的全程文案", hook: "工位饿了就拆这包", shot: "手捏起饼干近景。", hookReason: "给办公室场景" };
+    const publish = { postTitle: "独立小包装", brief: "一包一包拆着吃。", topics: "办公室零食" };
+
+    it("封面写回当前版，版本数、时间和已发布标记不变", () => {
+      const { plan: next, found } = applyDeskPartRegeneration(plan, { savedAt: plan.savedAt, kind: "cover", result: { cover } });
+      assert.equal(found, true);
+      assert.deepEqual(next, { ...plan, cover: { ...cover, line: existing.cover.line } });
+    });
+
+    it("发布信息写回正在看的历史版本，当前版不动", () => {
+      const { plan: next, found } = applyDeskPartRegeneration(plan, { versionId: "old", kind: "publish", result: publish });
+      assert.equal(found, true);
+      assert.deepEqual(next, { ...plan, versions: [{ ...plan.versions[0], ...publish }] });
+    });
+
+    it("生成期间当前版被挤进历史时，写到原来那一版", () => {
+      const moved = applyDeskPlanRegeneration(plan, { postTitle: "更新的一版" }, "2026-12-31T00:00:00.000Z");
+      const { plan: next } = applyDeskPartRegeneration(moved, { savedAt: plan.savedAt, kind: "publish", result: publish });
+      assert.equal(next.postTitle, "更新的一版");
+      assert.equal(next.versions[0].postTitle, publish.postTitle);
+      assert.equal(next.versions.length, 2);
+    });
+
+    it("结果不全或那一版已删除时不保存", () => {
+      assert.equal(applyDeskPartRegeneration(plan, { kind: "cover", result: {} }).found, false);
+      assert.equal(applyDeskPartRegeneration(plan, { kind: "publish", result: {} }).found, false);
+      assert.equal(applyDeskPartRegeneration(plan, { versionId: "gone", kind: "publish", result: publish }).found, false);
+    });
   });
 });
 

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { askConfirm } from "../confirm.jsx";
-import { applyDeskPlanRegeneration, deskPlanReviewTargetId, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, reviseDeskPlanCover, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
+import { applyDeskPartRegeneration, applyDeskPlanRegeneration, deskPlanReviewTargetId, deskPlanVersionAsPlan, deskPlanVersionLabel, deskPlanVersions, findDeskPlan, mergeDeskPlansByProduct, preferredDeskPlanOpenVersionId, productNameKey, publishFieldsAfterRegeneration, isDeskPlanPublished, removeCurrentDeskPlanVersion, removeDeskPlanVersion, reviseDeskPlanCopy, reviseDeskPlanCover, setDeskPlanVersionPublished, trimDeskPlans, voiceFitParts, voiceMarkupParts, writingRequestChecked, writingRequestMiss } from "../../../shared/desk-plan.js";
 import { citationLabel } from "../../../shared/knowledge.js";
 import { snapshotPayload } from "../../../shared/experience.js";
 import { displayTopics } from "../../../shared/exemplars.js";
@@ -557,39 +557,20 @@ export function PlanPage({ plan, client, session, payload, snapshot, setSnapshot
         token: session.current.accessToken,
         body: { plan: base, extraPrompt: String(extraPrompt || "").trim(), force: true },
       });
-      const result = data.result || {};
-      const nextPlan = applyDeskPlanRegeneration(plan, {
-        category: base.category,
-        durationSec: base.durationSec,
-        form: base.form,
-        name: base.name,
-        sellingPoint: base.sellingPoint,
-        visibleFacts: base.visibleFacts,
-        shots: base.shots,
-        extraPrompt: "",
-        beats: base.beats,
-        cover: kind === "cover" ? result.cover : base.cover,
-        voice: base.voice,
-        postTitle: kind === "publish" ? result.postTitle : base.postTitle,
-        brief: kind === "publish" ? result.brief : base.brief,
-        topics: kind === "publish" ? result.topics : base.topics,
-        compliance: base.compliance,
-        citations: base.citations,
-      });
-      await persistDeskPlan({
+      // 只重生成封面或发布信息时，直接改正在看的这一版，不另存新版本。
+      await persistDeskPart({
         client,
         session,
         snapshot,
         payload,
-        plans: Array.isArray(payload?.deskPlans) ? payload.deskPlans : [],
         whenSnapshot,
         setSnapshot,
-        plan: nextPlan,
+        id: plan.id,
+        change: { versionId: viewVersion ? viewVersion.id : "", savedAt: plan.savedAt || "", kind, result: data.result || {} },
       });
       setVersionsOpen(false);
       setRepublishOpen(false);
-      setViewVersionId("");
-      setRegenMark(kind === "cover" ? "刚刚重新生成了封面。旧版留在生成历史里。" : "刚刚重新生成了发布信息。旧版留在生成历史里。");
+      setRegenMark(kind === "cover" ? "刚刚重新生成了这一版的封面。" : "刚刚重新生成了这一版的发布信息。");
     } catch (error) {
       setNote(error.message || (kind === "cover" ? "封面重新生成失败" : "发布信息重新生成失败"));
       throw error;
@@ -1101,7 +1082,7 @@ function PartRegenBox({ label, placeholder, busy, disabled, onRegen, triggerRef 
           onChange={(event) => setExtraPrompt(event.target.value)}
         />
       </label>
-      <p className="hint">写在这里的话只用这一次。不写也可以直接重新生成{label}，其它内容不动。</p>
+      <p className="hint">写在这里的话只用这一次。不写也可以直接重新生成{label}。结果直接替换这一版的{label}，其它内容不动。</p>
       {note ? <p className="status">{note}</p> : null}
       <button type="button" className="secondary" disabled={busy || disabled} onClick={regen}>
         {busy ? "正在重新生成…" : "重新生成" + label}
@@ -1394,6 +1375,34 @@ async function persistDeskPlanPublished({ client, session, snapshot, payload, wh
       });
       const next = { revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload };
       setSnapshot(next);
+      return;
+    } catch (error) {
+      if (attempt > 0 || error.status !== 409) throw error;
+      const data = await client.request("/v1/snapshot", { token: session.current.accessToken });
+      current = { revision: data.revision, updatedAt: data.updatedAt, payload: data.payload || {} };
+    }
+  }
+}
+
+async function persistDeskPart({ client, session, snapshot, payload, whenSnapshot, setSnapshot, id, change }) {
+  let current = snapshot || (await whenSnapshot?.());
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const base = current?.payload && typeof current.payload === "object" ? current.payload : payload;
+    const existing = mergeDeskPlansByProduct(base?.deskPlans);
+    const currentPlan = findDeskPlan(existing, id);
+    if (!currentPlan) throw new Error("这条脚本已经不在历史记录里");
+    const revised = applyDeskPartRegeneration(currentPlan, change);
+    if (!revised.found) throw new Error("这次没保存上，请再点一次重新生成");
+    const nextPayload = snapshotPayload(base, {
+      deskPlans: existing.map((item) => (String(item.id) === String(currentPlan.id) ? revised.plan : item)),
+    });
+    try {
+      const saved = await client.request("/v1/snapshot", {
+        method: "PUT",
+        token: session.current.accessToken,
+        body: { revision: current?.revision, payload: nextPayload },
+      });
+      setSnapshot({ revision: saved.revision, updatedAt: saved.updatedAt, payload: nextPayload });
       return;
     } catch (error) {
       if (attempt > 0 || error.status !== 409) throw error;
