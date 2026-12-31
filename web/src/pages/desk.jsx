@@ -1070,7 +1070,7 @@ function ScriptCopyEditor({ plan, versionId = "", client, session, payload, snap
   );
 }
 
-function PartRegenBox({ label, placeholder, busy, disabled, onRegen }) {
+function PartRegenBox({ label, placeholder, busy, disabled, onRegen, triggerRef }) {
   const [extraPrompt, setExtraPrompt] = useState("");
   const [note, setNote] = useState("");
   useEffect(() => {
@@ -1087,6 +1087,8 @@ function PartRegenBox({ label, placeholder, busy, disabled, onRegen }) {
       setNote(error.message || "重新生成失败");
     }
   }
+  // 标题栏上的按钮也走这里，下面写了要求就一起带上。
+  if (triggerRef) triggerRef.current = regen;
   return (
     <div className="part-revise">
       <label className="field">
@@ -1116,6 +1118,17 @@ function CoverEditor({ plan, versionId = "", client, session, payload, snapshot,
   const [saving, setSaving] = useState(false);
   const [note, setNote] = useState("");
   const [editing, setEditing] = useState(false);
+  const [regenerating, setRegenerating] = useState(false);
+  const regenRef = useRef(null);
+  async function regen(extraPrompt) {
+    setRegenerating(true);
+    try {
+      await onRegen?.(extraPrompt);
+      setEditing(false);
+    } finally {
+      setRegenerating(false);
+    }
+  }
   useEffect(() => {
     setHook(savedHook);
     setShot(savedShot);
@@ -1168,6 +1181,7 @@ function CoverEditor({ plan, versionId = "", client, session, payload, snapshot,
         <h2 className="section-title">封面</h2>
         <div className="pub-head-actions">
           <CopyIconButton text={[savedHook, savedShot].filter(Boolean).join("\n")} label="封面" notify={notify} />
+          <button type="button" className="text-btn" title="只重新生成封面，其它内容不动" disabled={busy || saving || regenerating} onClick={() => regenRef.current?.()}>{regenerating ? "生成中…" : "重新生成"}</button>
           <button type="button" className="text-btn" disabled={busy || saving} onClick={() => { setHook(savedHook); setShot(savedShot); setNote(""); setEditing((open) => !open); }}>{editing ? "收起" : "编辑"}</button>
         </div>
       </div>
@@ -1191,7 +1205,8 @@ function CoverEditor({ plan, versionId = "", client, session, payload, snapshot,
         placeholder="比如：大字改成办公室解馋，不要写追剧。"
         busy={busy}
         disabled={saving}
-        onRegen={onRegen}
+        onRegen={regen}
+        triggerRef={regenRef}
       />
     </section>
   );

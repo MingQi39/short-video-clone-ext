@@ -1782,6 +1782,26 @@ body.sheet-open .tabbar { visibility: hidden; }
   margin-right: 2px;
   border-right: 1px solid var(--line);
 }
+.plan-cover {
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #fff;
+}
+.plan-cover .cover-shot { margin: 0; }
+.plan-cover .pub-head-actions { gap: 12px; }
+.plan-cover .pub-head-actions .text-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.plan-cover .part-revise {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.plan-cover .part-revise .secondary {
+  border-radius: 8px;
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+.plan-cover .status { background: var(--field); }
 .plan-script {
   gap: 10px;
   padding: 16px 18px;
